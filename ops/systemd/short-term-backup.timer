@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly backup of short-term market history
+
+[Timer]
+OnCalendar=*-*-* *:10:00 Asia/Shanghai
+Persistent=true
+AccuracySec=30s
+Unit=short-term-backup.service
+
+[Install]
+WantedBy=timers.target

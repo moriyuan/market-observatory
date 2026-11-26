@@ -1,0 +1,29 @@
+[Unit]
+Description=Online SQLite backups of the short-term market dashboard
+StartLimitIntervalSec=55min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=short-term-dashboard
+Group=short-term-dashboard
+ExecStart=/usr/bin/python3 /opt/short-term-dashboard/ops/backup.py
+Environment=BORG_BASE_DIR=/var/cache/short-term-backup
+Environment=TZ=Asia/Shanghai
+StateDirectory=short-term-backup
+StateDirectoryMode=0700
+CacheDirectory=short-term-backup
+CacheDirectoryMode=0700
+ReadWritePaths=/var/lib/short-term-dashboard
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+UMask=0077
+Nice=15
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=50min
+Restart=on-failure
+RestartSec=5min

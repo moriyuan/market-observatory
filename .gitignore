@@ -1,0 +1,16 @@
+.venv/
+runtime/
+__pycache__/
+.pytest_cache/
+.DS_Store
+
+# Local configuration, credentials and generated data
+.env
+.env.*
+*.pem
+*.key
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.tar.gz

@@ -1,0 +1,25 @@
+[Unit]
+Description=Standalone short-term market dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=short-term-dashboard
+Group=short-term-dashboard
+WorkingDirectory=/opt/short-term-dashboard
+ExecStart=/opt/short-term-dashboard/.venv/bin/python -m short_term --port 8796
+Environment=SHORT_TERM_DATA_DIR=/var/lib/short-term-dashboard
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TZ=Asia/Shanghai
+StateDirectory=short-term-dashboard
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

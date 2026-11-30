@@ -44,6 +44,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             service.close()
 
     app = FastAPI(title='短线观察台', lifespan=lifespan)
+    app.state.data_dir = data_dir
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1'])
     app.include_router(router)
 

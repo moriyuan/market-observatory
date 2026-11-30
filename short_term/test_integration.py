@@ -20,6 +20,8 @@ def test_standalone_dashboard(tmp_path, monkeypatch):
         assert page.url.path == '/api/short-term/'
         assert page.status_code == 200 and '短线观察台' in page.text
         assert '__REFRESH_TOKEN__' not in page.text
+        assert 'href="./auction"' in page.text
+        assert client.get('/api/short-term/auction').status_code == 200
         assert client.get('/api/short-term/live').json()['data']['noData']
         assert client.get('/api/short-term/status').json()['automatic']['interval_seconds'] == 60
         for resource in ('cores', 'storage', 'broadcast'):

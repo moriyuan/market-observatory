@@ -78,6 +78,27 @@ def authenticated_write(request: Request, app=Depends(dashboard)):
 router = APIRouter(prefix='/api/short-term')
 
 
+@router.get('/auction', response_class=HTMLResponse)
+def opening_auction(request: Request, day: date | None = None, demo: bool = False):
+    from .auction_page import payload, render
+    data = payload((day or now().date()).isoformat(), demo, request.app.state.data_dir)
+    return HTMLResponse(render(data), headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/auction/rules/replay')
+def replay_auction_rules(request: Request, day: date, body: dict = Body(...), demo: bool = False):
+    from .auction import validated_rules
+    from .auction_page import replay
+    try:
+        if body.keys() - {'rules', 'compare_to'}:
+            raise ValueError('未知试算字段')
+        rules = validated_rules(body.get('rules'))
+        compare_to = validated_rules(body['compare_to']) if 'compare_to' in body else None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return replay(day.isoformat(), demo, request.app.state.data_dir, rules, compare_to)
+
+
 @router.get('/', response_class=HTMLResponse)
 def page(app=Depends(dashboard)):
     return HTMLResponse(build_page(app.view()).replace(b'__REFRESH_TOKEN__', app.token.encode()),

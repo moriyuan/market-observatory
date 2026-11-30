@@ -1,3 +1,5 @@
+from xml.etree import ElementTree
+
 from fastapi.testclient import TestClient
 
 from .api import Dashboard
@@ -20,8 +22,16 @@ def test_standalone_dashboard(tmp_path, monkeypatch):
         assert page.url.path == '/api/short-term/'
         assert page.status_code == 200 and '短线观察台' in page.text
         assert '__REFRESH_TOKEN__' not in page.text
-        assert 'href="./auction"' in page.text
-        assert client.get('/api/short-term/auction').status_code == 200
+        auction = client.get('/api/short-term/auction?demo=true&view=result')
+        assert auction.status_code == 200
+        for response, expected in (
+            (page, [('盘中全景', '', 'page'), ('竞价观察', './auction', None)]),
+            (auction, [('盘中全景', './', None), ('竞价观察', '', 'page')]),
+        ):
+            start = response.text.index('<nav class="observatory-nav"')
+            end = response.text.index('</nav>', start) + len('</nav>')
+            nav = ElementTree.fromstring(response.text[start:end])
+            assert [(a.text, a.get('href'), a.get('aria-current')) for a in nav] == expected
         assert client.get('/api/short-term/live').json()['data']['noData']
         assert client.get('/api/short-term/status').json()['automatic']['interval_seconds'] == 60
         for resource in ('cores', 'storage', 'broadcast'):

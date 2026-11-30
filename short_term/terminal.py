@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent
 from .sources.kaipanla import KaipanlaSource, code_value
 from .sources.base import SourceError
 from .clock import TZ
+from .navigation import with_navigation
 from .ten_day_source import PreviewSource
 from .retention import cutoff_day
 REFRESH_SECONDS = 60
@@ -480,6 +481,7 @@ class RefreshEngine:
 
 def build_page(seed):
     template = (ROOT/'terminal-template.html').read_text(encoding='utf-8')
+    template = with_navigation(template, 'overview')
     reading_start = template.index('      <section class="kt-reading">')
     reading_end = template.index('      <section class="kt-panel kt-trend-panel">', reading_start)
     template = template[:reading_start] + (ROOT/'broadcast-card.html').read_text(encoding='utf-8') + '\n' + template[reading_end:]

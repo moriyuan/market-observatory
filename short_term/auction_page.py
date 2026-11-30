@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from collections import defaultdict
 from .auction import TZ, read_runs, scan, valid_number
+from .navigation import with_navigation
 
 
 def final_snapshot(root, day):
@@ -209,6 +210,7 @@ def default_view(day, at):
 
 def render(data):
     source=Path(__file__).with_name('auction.html').read_text(encoding='utf8')
+    source=with_navigation(source, 'auction')
     data={**data,'default_view':default_view(data['day'],datetime.now(TZ))}
     encoded=json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(',',':')).replace('<',r'\u003c')
     script = Path(__file__).with_name('auction_rules.js').read_text(encoding='utf8')

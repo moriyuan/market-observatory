@@ -44,8 +44,16 @@
       </section>
     </main>
     <aside class="kt-right">
-      <section class="kt-panel kt-tape-panel">
+      <section id="limit-up-tape" class="kt-panel kt-tape-panel">
         <header class="kt-section-head"><h3>今日涨停时间流</h3><span data-tape-count></span></header>
+        <fieldset class="kt-tape-markets"><legend class="kt-sr">按上市市场筛选</legend>
+          <label><input type="radio" name="tape-market" value="全部" checked><span>全部 <b>—</b></span></label>
+          <label><input type="radio" name="tape-market" value="主板"><span>主板 <b>—</b></span></label>
+          <label><input type="radio" name="tape-market" value="创业板"><span>创业板 <b>—</b></span></label>
+          <label><input type="radio" name="tape-market" value="科创板"><span>科创板 <b>—</b></span></label>
+          <label><input type="radio" name="tape-market" value="北交所"><span>北交所 <b>—</b></span></label>
+        </fieldset>
+        <p class="kt-tape-coverage" data-tape-coverage hidden></p>
         <div class="kt-tape-controls"><span>按时间查看先后顺序</span><button data-order aria-pressed="false">切换为最新在前</button></div>
         <div class="kt-tape" data-tape></div>
         <div class="kt-tape-end">当前涨停名单的时间排序<br>不包含全部瞬时炸板与回封事件</div>
@@ -180,10 +188,29 @@ function renderLadder(){
  }).join('');
 }
 function renderTape(){
- const rows=filtered().slice();if(state.descending)rows.reverse();
- $('[data-tape-count]').textContent=`${rows.length} 只`;
+ const candidates=filtered();
+ const market=$('.kt-tape-markets input:checked').value;
+ const available=D.ladderComplete===true||D.stocks.length>0;
+ const totals=new Map();
+ for(const stock of candidates){
+   const key=stock.listing_market||'待识别';
+   totals.set(key,(totals.get(key)||0)+1);
+ }
+ for(const input of root.querySelectorAll('.kt-tape-markets input')){
+   const n=input.value==='全部'?candidates.length:totals.get(input.value)||0;
+   input.parentElement.querySelector('b').textContent=available?n:'—';
+ }
+ const rows=market==='全部'?candidates:candidates.filter(s=>s.listing_market===market);
+ if(state.descending)rows.reverse();
+ $('[data-tape-count]').textContent=available?`${rows.length} 只`:'—';
+ const notes=[];
+ if(available&&!D.ladderComplete)notes.push('仅统计已获取样本');
+ if(totals.has('待识别'))notes.push(`全部中有 ${totals.get('待识别')} 只市场待识别`);
+ const coverage=$('[data-tape-coverage]');
+ coverage.textContent=notes.join(' · ');coverage.hidden=!notes.length;
  $('[data-order]').textContent=state.descending?'切换为时间升序':'切换为最新在前';$('[data-order]').setAttribute('aria-pressed',String(state.descending));
- $('[data-tape]').innerHTML=rows.map(s=>`<button class="kt-tape-item ${state.stock===s.code?'is-active':''}" data-stock="${s.code}"><time>${s.limit_time.slice(0,5)}</time><span><strong>${esc(s.name)}</strong><small>${esc(s.theme)} · ${s.code}</small></span><em>${s.boards}板</em></button>`).join('')||'<p class="kt-empty">本板块暂无当前涨停股</p>';
+ const empty=available?'当前题材与市场范围内暂无涨停股':'涨停名单待获取';
+ $('[data-tape]').innerHTML=rows.map(s=>`<button class="kt-tape-item ${state.stock===s.code?'is-active':''}" data-stock="${s.code}"><time>${s.limit_time.slice(0,5)}</time><span><strong>${esc(s.name)}</strong><small>${esc(s.theme)} · ${s.code}</small></span><em>${s.boards}板</em></button>`).join('')||`<p class="kt-empty">${empty}</p>`;
 }
 function renderDetail(){
  const s=D.stocks.find(r=>r.code===state.stock);if(!s)return;
@@ -205,11 +232,14 @@ function render(){
   $('[data-loss-count]').textContent='—';
   $('[data-core-scope]').textContent='日内数据待获取';
   $('[data-core-note]').textContent='日内前排与10日榜待获取，近期核心名单独立保留。';
-  $('[data-tape-count]').textContent='—';
   $('[data-ladder-caption]').textContent='涨停名单待获取';
   root.querySelectorAll('.kt-tier-head b').forEach(el=>el.textContent='—');
  }
 }
+$('.kt-tape-markets').addEventListener('change',()=>{
+ renderTape();
+ $('[data-tape]').scrollTop=0;
+});
 root.addEventListener('click',event=>{
  const button=event.target.closest('button');if(!button||!root.contains(button))return;
  if(button.hasAttribute('data-theme')){state.theme=button.dataset.theme;const b=D.boards.find(b=>b.name===state.theme);if(b&&D.trends[b.code])state.trend=b.code;const first=filtered()[0];if(first)state.stock=first.code;render();remember();}

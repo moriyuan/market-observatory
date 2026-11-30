@@ -17,6 +17,7 @@ from .sources.kaipanla import KaipanlaSource, code_value
 from .sources.base import SourceError
 from .clock import TZ
 from .navigation import with_navigation
+from .listing_market import listing_market
 from .ten_day_source import PreviewSource
 from .retention import cutoff_day
 REFRESH_SECONDS = 60
@@ -190,7 +191,11 @@ class RefreshEngine:
 
     def data(self):
         with self.lock:
-            return {'revision': self.revision, 'data': copy.deepcopy(self.latest)}
+            revision, view = self.revision, copy.deepcopy(self.latest)
+        # Classify the returned copy so previously recorded snapshots work without a migration.
+        for stock in view.get('stocks', []):
+            stock['listing_market'] = listing_market(stock.get('code'), view.get('date'))
+        return {'revision': revision, 'data': view}
 
     def request(self, selected=None, trigger='manual'):
         if selected is not None:

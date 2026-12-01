@@ -25,8 +25,9 @@ def test_standalone_dashboard(tmp_path, monkeypatch):
         auction = client.get('/api/short-term/auction?demo=true&view=result')
         assert auction.status_code == 200
         for response, expected in (
-            (page, [('盘中全景', '', 'page'), ('竞价观察', './auction', None)]),
-            (auction, [('盘中全景', './', None), ('竞价观察', '', 'page')]),
+            (page, [('盘中全景', '', 'page'), ('竞价观察', './auction', None), ('复盘', './review', None)]),
+            (auction, [('盘中全景', './', None), ('竞价观察', '', 'page'), ('复盘', './review', None)]),
+            (client.get('/api/short-term/review'), [('盘中全景', './', None), ('竞价观察', './auction', None), ('复盘', '', 'page')]),
         ):
             start = response.text.index('<nav class="observatory-nav"')
             end = response.text.index('</nav>', start) + len('</nav>')

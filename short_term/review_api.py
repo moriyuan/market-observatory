@@ -1,0 +1,607 @@
+"""Read-only daily facts and isolated, versioned personal workspaces."""
+
+import json
+from datetime import date
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .api import authenticated_write
+from .navigation import with_navigation
+from .review_data import chart_series, dashboard_data, detail, node_lookup
+from .review_store import Conflict, owner_id
+from .review_archives import (
+    archive_detail,
+    directory,
+    save_description,
+    attach_stock_quotes,
+    day_quotes,
+)
+from .terminal import now
+
+ROOT = Path(__file__).parent
+
+
+def private_response(response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+router = APIRouter(
+    prefix="/api/short-term/review", dependencies=[Depends(private_response)]
+)
+Text = Annotated[str, Field(max_length=6000)]
+Short = Annotated[str, Field(max_length=150)]
+Names = Annotated[list[Short], Field(max_length=100)]
+Money = Annotated[float, Field(gt=0, lt=1e12, allow_inf_nan=False)]
+Cost = Annotated[float, Field(ge=0, lt=1e12, allow_inf_nan=False)]
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Node(Model):
+    start: bool = False
+    confirmed: bool = False
+    carriers_ready: bool = False
+    tags: Names = []
+    carriers: Names = []
+    forms: Names = []
+    leaders: Short = ""
+    assessment: Text = ""
+    links: dict[Short, Short] = {}
+    theme_states: Annotated[
+        dict[
+            Short,
+            Literal["启动", "延续", "主升", "分歧", "回流", "高潮", "退潮", "轮动"],
+        ],
+        Field(max_length=120),
+    ] = {}
+
+
+class Plan(Model):
+    target: date | None = None
+    confirmed: bool = False
+    market: Text = ""
+    themes: Text = ""
+    modes: Text = ""
+    actions: Text = ""
+    comparison: Text = ""
+
+
+class Opportunity(Model):
+    mode: Short
+    version: Short
+    code: Annotated[str, Field(pattern=r"^[0-9]{6}$")]
+    theme: Short = ""
+    carrier: Short = ""
+    rule: Text = ""
+    exit_rule: Text = ""
+    state: Literal["候选", "未触发", "不可成交", "已触发可成交", "待核验"] = "候选"
+    executed: bool = False
+    source: Literal["事前计划", "盘中登记", "盘后补记"] = "事前计划"
+    sim_in: Money | None = None
+    sim_out: Money | None = None
+    sim_cost: Cost | None = None
+    real_in: Money | None = None
+    real_out: Money | None = None
+    real_cost: Cost | None = None
+    memo: Text = ""
+
+    @model_validator(mode="after")
+    def valid_trade(self):
+        if not self.mode or not self.version:
+            raise ValueError("请输入模式名称和版本")
+        if self.executed and self.state != "已触发可成交":
+            raise ValueError("已执行样本须核对触发与可成交状态")
+        if self.real_out is not None and not self.executed:
+            raise ValueError("实际退出须有真实执行")
+        return self
+
+
+class Note(Model):
+    node: Node = Node()
+    plan: Plan = Plan()
+    origins: dict[Short, date | None] = {}
+    opportunities: Annotated[list[Opportunity], Field(max_length=200)] = []
+
+
+class Save(Model):
+    revision: int = Field(ge=0)
+    note: Note
+
+
+class DescriptionEdit(Model):
+    revision: int = Field(ge=0)
+    description: Text
+
+
+class CarrierStock(Model):
+    code: Annotated[str, Field(pattern=r"^([0-9]{6})?$")] = ""
+    name: Short = ""
+
+    @model_validator(mode="after")
+    def identified(self):
+        if not (self.code or self.name):
+            raise ValueError("请输入代表标的的代码或名称")
+        return self
+
+
+class ProfitGroup(Model):
+    theme: Short = ""
+    form: Short = ""
+    evidence: Text = ""
+    stocks: Annotated[list[CarrierStock], Field(max_length=100)] = []
+
+    @model_validator(mode="after")
+    def has_direction(self):
+        if not (self.theme or self.form):
+            raise ValueError("每个赚钱方向请至少填题材或赚钱形式")
+        return self
+
+
+class JournalEdit(Model):
+    revision: int = Field(ge=0)
+    market: Text = ""
+    profit: Text = ""
+    groups: Annotated[list[ProfitGroup], Field(max_length=50)] = []
+
+
+def owner(request: Request):
+    try:
+        return owner_id(request.headers.get("X-Review-Key"))
+    except ValueError as exc:
+        raise HTTPException(403, str(exc)) from exc
+
+
+@router.get("", response_class=HTMLResponse)
+def page(request: Request, day: date | None = None):
+    template = with_navigation(
+        (ROOT / "review.html").read_text(encoding="utf-8"), "review"
+    )
+    for slot, file in [
+        ("REVIEW_STYLE", "review.css"),
+        ("REVIEW_CHARTS", "review_charts.js"),
+        ("REVIEW_CYCLE", "review_cycle.js"),
+        ("REVIEW_JOURNAL", "review_journal.js"),
+        ("REVIEW_SCRIPT", "review.js"),
+    ]:
+        template = template.replace(
+            "/* " + slot + " */", (ROOT / file).read_text(encoding="utf-8")
+        )
+    return HTMLResponse(
+        template.replace("__TOKEN__", request.app.state.short_term.token).replace(
+            "__DAY_QUERY__", "&amp;day=" + day.isoformat() if day else ""
+        ),
+        headers={
+            "Cache-Control": "private, no-store",
+            "Referrer-Policy": "same-origin",
+        },
+    )
+
+
+@router.get("/chart", response_class=HTMLResponse)
+def chart_page(
+    request: Request, kind: Literal["emotion", "height"], day: date | None = None
+):
+    store = request.app.state.short_term.review
+    with store.connect() as db:
+        if day:
+            asof = day.isoformat()
+        else:
+            dates = store.dates(db)
+            asof = dates[-1] if dates else None
+        model = dict(
+            day=asof,
+            series=chart_series(db, asof) if asof else [],
+            score=store.get(db, "scores", asof, {}) if asof else {},
+        )
+    template = (ROOT / "review_chart.html").read_text(encoding="utf-8")
+    for slot, filename in (
+        ("REVIEW_STYLE", "review.css"),
+        ("REVIEW_CHARTS", "review_charts.js"),
+    ):
+        template = template.replace(
+            "/* " + slot + " */", (ROOT / filename).read_text(encoding="utf-8")
+        )
+    title = "市场情绪" if kind == "emotion" else "市场高度"
+    return HTMLResponse(
+        template.replace("__TITLE__", title)
+        .replace("__KIND__", "scorechart" if kind == "emotion" else "heightchart")
+        .replace("__ASOF__", "?day=" + asof if asof else "")
+        .replace(
+            "__MODEL__",
+            json.dumps(model, separators=(",", ":")).replace("<", "\\u003c"),
+        ),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/assets/echarts-5.6.0.min.js", include_in_schema=False)
+def chart_library():
+    return FileResponse(
+        ROOT / "vendor" / "echarts-5.6.0" / "echarts.min.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@router.get("/score")
+def day_score(request: Request, day: date):
+    store = request.app.state.short_term.review
+    with store.connect() as db:
+        return store.get(db, "scores", day.isoformat(), {})
+
+
+@router.get("/data")
+def data(
+    request: Request,
+    day: date | None = None,
+    overview: bool = False,
+    user=Depends(owner),
+):
+    with request.app.state.short_term.review.connect() as db:
+        db.execute("BEGIN")
+        result = dashboard_data(
+            db, user, day.isoformat() if day else None, include_track=not overview
+        )
+        if overview:
+            result["archives"] = directory(db, user)
+        return result
+
+
+@router.get("/archive")
+def read_archive(request: Request, start: date, user=Depends(owner)):
+    with request.app.state.short_term.review.connect() as db:
+        db.execute("BEGIN")
+        result = archive_detail(db, user, start.isoformat())
+        if result is None:
+            raise HTTPException(404, "该空间没有这份周期档案")
+        return result
+
+
+@router.post("/archive")
+def edit_archive(
+    start: date,
+    body: DescriptionEdit,
+    user=Depends(owner),
+    app=Depends(authenticated_write),
+):
+    with app.review.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            return dict(
+                revision=save_description(
+                    db, user, start.isoformat(), body.revision, body.description
+                )
+            )
+        except KeyError as exc:
+            raise HTTPException(404, "该空间没有这份周期档案") from exc
+        except Conflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/archive/history")
+def archive_history(request: Request, start: date, user=Depends(owner)):
+    with request.app.state.short_term.review.connect() as db:
+        return [
+            dict(row)
+            for row in db.execute(
+                "SELECT rev,stamp,body FROM cycle_descriptions WHERE owner=? AND start=? ORDER BY rev DESC",
+                (user, start.isoformat()),
+            )
+        ]
+
+
+@router.get("/journal")
+def read_journal(request: Request, day: date, user=Depends(owner)):
+    store = request.app.state.short_term.review
+    ds = day.isoformat()
+    with store.connect() as db:
+        record = store.notes(db, user, ds, since=ds).get(ds, {})
+        return dict(
+            revision=record.get("rev", 0),
+            journal=record.get("journal", {}),
+            assessment=record.get("node", {}).get("assessment", ""),
+        )
+
+
+@router.get("/journal/history")
+def journal_history(request: Request, day: date, user=Depends(owner)):
+    with request.app.state.short_term.review.connect() as db:
+        return [
+            dict(rev=r[0], stamp=r[1], journal=json.loads(r[2]))
+            for r in db.execute(
+                """
+            SELECT min(rev),json_extract(body,'$.journal.stamp'),json_extract(body,'$.journal')
+            FROM notes WHERE owner=? AND day=? AND json_type(body,'$.journal')='object'
+            GROUP BY json_extract(body,'$.journal') ORDER BY min(rev) DESC""",
+                (user, day.isoformat()),
+            )
+        ]
+
+
+@router.get("/journal/stocks")
+def stock_choices(request: Request, day: date, q: Short = "", user=Depends(owner)):
+    with request.app.state.short_term.review.connect() as db:
+        prices = day_quotes(db, day.isoformat())
+    return [
+        dict(code=c, name=p.get("name") or c)
+        for c, p in prices.items()
+        if q in c or q.casefold() in (p.get("name") or "").casefold()
+    ][:30]
+
+
+@router.post("/journal")
+def edit_journal(
+    day: date, body: JournalEdit, user=Depends(owner), app=Depends(authenticated_write)
+):
+    store, ds, stamp = app.review, day.isoformat(), now()
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if (
+            day > stamp.date()
+            or not db.execute("SELECT 1 FROM sessions WHERE day=?", (ds,)).fetchone()
+        ):
+            raise HTTPException(422, "只能为已到的交易日填写复盘")
+        record = store.notes(db, user, ds, since=ds).get(ds, {})
+        revision = record.pop("rev", 0)
+        record.pop("stamp", None)
+        value = body.model_dump(exclude={"revision"})
+        try:
+            if value["groups"]:
+                attach_stock_quotes(value["groups"], day_quotes(db, ds))
+            old = record.get("journal", {})
+            if old and value == {k: old[k] for k in value}:
+                return dict(revision=revision, journal=old)
+            if revision != body.revision:
+                raise Conflict("当日日评已更新，请保留草稿并核对最新版本")
+            value["stamp"] = stamp.isoformat()
+            record["journal"] = value
+            return dict(
+                revision=store.write(db, user, ds, revision, record), journal=value
+            )
+        except Conflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/theme")
+def theme(request: Request, day: date, name: str):
+    with request.app.state.short_term.review.connect() as db:
+        return detail(db, day.isoformat(), name)
+
+
+@router.get("/pool")
+def pool(request: Request, day: date, revision: int | None = None):
+    with request.app.state.short_term.review.connect() as db:
+        ds = day.isoformat()
+        versions = [
+            dict(r)
+            for r in db.execute(
+                "SELECT revision,stamp FROM pool_versions WHERE day=? ORDER BY revision DESC",
+                (ds,),
+            )
+        ]
+        if revision is None:
+            fact = request.app.state.short_term.review.get(db, "facts", ds, {})
+        else:
+            row = db.execute(
+                "SELECT body FROM pool_versions WHERE day=? AND revision=?",
+                (ds, revision),
+            ).fetchone()
+            if not row:
+                raise HTTPException(404, "该日无此名单版本")
+            fact = json.loads(row["body"])
+        return dict(
+            stocks=fact.get("stocks", []),
+            complete=bool(fact.get("complete")),
+            versions=versions,
+        )
+
+
+@router.get("/history")
+def versions(request: Request, day: date, user=Depends(owner)):
+    with request.app.state.short_term.review.connect() as db:
+        rows = db.execute(
+            "SELECT rev,stamp,body FROM notes WHERE owner=? AND day=? ORDER BY rev DESC LIMIT 100",
+            (user, day.isoformat()),
+        )
+        return [dict(revision=r[0], stamp=r[1], note=json.loads(r[2])) for r in rows]
+
+
+@router.post("/note")
+def save(
+    request: Request,
+    day: date,
+    body: Save,
+    user=Depends(owner),
+    app=Depends(authenticated_write),
+):
+    stamp = now()
+    ds = day.isoformat()
+    note = body.note.model_dump(mode="json")
+    for key in ["tags", "carriers", "forms"]:
+        note["node"][key] = list(dict.fromkeys(filter(None, note["node"][key])))
+    try:
+        store = app.review
+        # Validate and write under the same lock, including the dates of referenced nodes.
+        with store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM sessions WHERE day=?", (ds,)).fetchone():
+                raise ValueError("该交易日尚未经核验")
+            notes = store.notes(db, user, ds)
+            old = notes.get(ds, {})
+            if "journal" in old:
+                note["journal"] = old["journal"]
+            if day > stamp.date():
+                if (
+                    note["node"]["confirmed"]
+                    or note["node"]["start"]
+                    or note["plan"]["confirmed"]
+                    or any(
+                        t["state"] != "候选"
+                        or t["executed"]
+                        or any(
+                            t.get(k) is not None
+                            for k in ("sim_in", "sim_out", "real_in", "real_out")
+                        )
+                        for t in note["opportunities"]
+                    )
+                ):
+                    raise ValueError("未来交易日仅可提前登记候选及计划草稿")
+            # Autosaved edits do not move a confirmed historical boundary until confirmed again.
+            published = old.get("published_node") or (
+                old.get("node", {}) if old.get("node", {}).get("confirmed") else {}
+            )
+            note["published_node"] = (
+                note["node"] if note["node"]["confirmed"] else published
+            )
+            notes[ds] = note
+            nodes = dict(node_lookup(notes, ds))
+            for name, d in note["origins"].items():
+                if d and d not in nodes and old.get("origins", {}).get(name) != d:
+                    raise ValueError("手选来源须为当日或以前的有效起点")
+            target = note["plan"]["target"]
+            _, upcoming = store.neighbors(db, ds)
+            if target and target <= ds:
+                raise ValueError("计划目标必须晚于复盘日")
+            if note["plan"]["confirmed"] and (not upcoming or target != upcoming):
+                raise ValueError("下一交易日尚未核实，计划可先存为草稿")
+            old_trades = {trade_key(t): t for t in old.get("opportunities", [])}
+            seen = set()
+            for t in note["opportunities"]:
+                k = trade_key(t)
+                if k in seen:
+                    raise ValueError("当日同模式版本与股票重复")
+                seen.add(k)
+                previous = old_trades.get(k, {})
+                t["registered"] = previous.get("registered", stamp.isoformat())
+                t["rule_at"] = previous.get("rule_at", t["registered"])
+                if previous and (previous["rule"], previous["exit_rule"]) != (
+                    t["rule"],
+                    t["exit_rule"],
+                ):
+                    t["rule_at"] = stamp.isoformat()
+                t["trigger_at"] = previous.get("trigger_at")
+                if t["state"] in ("已触发可成交", "不可成交") and not t["trigger_at"]:
+                    t["trigger_at"] = stamp.isoformat()
+                if t["rule"] and t["exit_rule"]:
+                    db.execute(
+                        "INSERT OR IGNORE INTO modes VALUES(?,?,?,?,?)",
+                        (user, t["mode"], t["version"], t["rule"], t["exit_rule"]),
+                    )
+                    rules = db.execute(
+                        "SELECT entry_rule,exit_rule FROM modes WHERE owner=? AND name=? AND version=?",
+                        (user, t["mode"], t["version"]),
+                    ).fetchone()
+                    if tuple(rules) != (t["rule"], t["exit_rule"]):
+                        raise ValueError(
+                            "该模式版本已有固定进出规则，修改规则请使用新版本"
+                        )
+                t["environment"] = previous.get("environment", [])
+                if not previous:
+                    confirmed = [
+                        x
+                        for d, x in notes.items()
+                        if d < ds
+                        and x.get("node", {}).get("confirmed")
+                        and x.get("stamp", "") <= stamp.isoformat()
+                    ]
+                    t["environment"] = (
+                        confirmed[-1]["node"]["tags"] if confirmed else []
+                    )
+            return {"revision": store.write(db, user, ds, body.revision, note)}
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def trade_key(t):
+    return (t["mode"], t["version"], t["code"])
+
+
+@router.get("/modes")
+def modes(request: Request, user=Depends(owner)):
+    with request.app.state.short_term.review.connect() as db:
+        return [
+            dict(r)
+            for r in db.execute(
+                "SELECT name,version,entry_rule,exit_rule FROM modes WHERE owner=? ORDER BY name,version",
+                (user,),
+            )
+        ]
+
+
+def net(t, prefix):
+    entry, exited, fee = (t.get(prefix + k) for k in ("_in", "_out", "_cost"))
+    if entry and exited and fee is not None:
+        return (exited - entry - fee) / entry * 100
+    return None
+
+
+@router.get("/stats")
+def stats(
+    request: Request,
+    user=Depends(owner),
+    start: date | None = None,
+    end: date | None = None,
+    mode: str = "",
+    theme: str = "",
+    environment: str = "",
+    carrier: str = "",
+):
+    with request.app.state.short_term.review.connect() as db:
+        notes = request.app.state.short_term.review.notes(db, user)
+    rows = []
+    for day, n in notes.items():
+        if (start and day < start.isoformat()) or (end and day > end.isoformat()):
+            continue
+        for t in n.get("opportunities", []):
+            if mode and mode != t["mode"] + " / " + t["version"]:
+                continue
+            if theme and t["theme"] != theme or carrier and carrier != t["carrier"]:
+                continue
+            if environment and environment not in t.get("environment", []):
+                continue
+            eligible = t["state"] == "已触发可成交"
+            before = (
+                t.get("rule_at", t["registered"])[:16] <= day + "T15:00"
+                and t["source"] != "盘后补记"
+                and (t["source"] != "事前计划" or t["registered"][:16] < day + "T09:15")
+            )
+            rows.append(
+                dict(
+                    day=day,
+                    **t,
+                    eligible=eligible,
+                    prospective=before,
+                    sim=net(t, "sim")
+                    if before and eligible and t["rule"] and t["exit_rule"]
+                    else None,
+                    real=net(t, "real") if t["executed"] else None,
+                )
+            )
+
+    def metric(key):
+        vals = [r[key] for r in rows if r[key] is not None]
+        return dict(
+            count=len(vals),
+            wins=sum(x > 0 for x in vals),
+            flat=sum(x == 0 for x in vals),
+            loss=sum(x < 0 for x in vals),
+            mean=sum(vals) / len(vals) if vals else None,
+        )
+
+    return dict(
+        rows=rows,
+        sim=metric("sim"),
+        real=metric("real"),
+        eligible=sum(r["eligible"] for r in rows),
+        executed=sum(r["executed"] for r in rows),
+    )

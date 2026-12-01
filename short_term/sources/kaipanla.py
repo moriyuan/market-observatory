@@ -158,7 +158,7 @@ class KaipanlaSource(SourceClient):
         return {'code': code, 'rank': int(row[0]), 'strength': number(row[1]), 'date': day}
 
     @checked
-    def fetch_resumption(self, day):
+    def fetch_resumption(self, day, *, allow_partial=False):
         # Realtime can return yesterday's `date` alongside Day=[today]. Trust only `date`.
         errors = []
         for host, controller, date_key in ((_HIS, 'HisLimitResumption', 'Date'),
@@ -167,13 +167,13 @@ class KaipanlaSource(SourceClient):
                 payload = self._post(host, {'c': controller, 'a': 'GetPlateInfo_w38',
                                            date_key: day, 'st': 100, 'Index': 0, 'apiv': 'w42'})
                 source_date(payload.get('date'), day)
-                return self._parse_resumption(payload, day)
+                return self._parse_resumption(payload, day, allow_partial=allow_partial)
             except SourceError as exc:
                 errors.append(str(exc))
         raise SourceError('复盘不可用: ' + ' / '.join(errors))
 
     @checked
-    def _parse_resumption(self, payload, day):
+    def _parse_resumption(self, payload, day, *, allow_partial=False):
         nums = payload['nums']
         if not isinstance(nums, dict) or not isinstance(payload['list'], list):
             raise SourceError('复盘统计或题材列表结构异常')
@@ -203,9 +203,10 @@ class KaipanlaSource(SourceClient):
                     'reason_full': str(s[17] or s[16] or '').strip() or None})
             themes.append({'code': t['ZSCode'], 'name': t['ZSName'],
                            'explain': (t.get('TCExplain') or '').strip() or None, 'stocks': stocks})
-        if len(unique) != stats['limit_up']:
+        complete = len(unique) == stats['limit_up']
+        if not complete and not (allow_partial and 0 < len(unique) < stats['limit_up']):
             raise SourceError(f'复盘覆盖不足：{len(unique)}/{stats["limit_up"]}')
-        return {'date': day, 'stats': stats, 'themes': themes, 'complete': True}
+        return {'date': day, 'stats': stats, 'themes': themes, 'complete': complete}
 
     @checked
     def fetch_sector_ladder(self, day):

@@ -35,7 +35,7 @@ class PreviewSource(KaipanlaSource):
 
     @checked
     def fetch_interval_leaders(self, day, window=20, directory=False):
-        if window not in (10, 20):
+        if window not in (1, 10, 20):
             raise SourceError('不支持的排名区间')
         # The history is a sequence of market sessions, not calendar weekdays.
         cached = getattr(self, '_ranking_calendar', None)
@@ -48,7 +48,10 @@ class PreviewSource(KaipanlaSource):
                 # Never add weekdays by guessing, and never synthesize a past missing session.
                 self.fetch_emotion(day)
                 days=[day]+days
-            if len(days) < window or days != sorted(set(days), reverse=True) or days[0] != day:
+            if days != sorted(set(days), reverse=True):
+                raise SourceError('交易日序列重复或乱序')
+            days = [value for value in days if value <= day]
+            if len(days) < window or days[0] != day:
                 raise SourceError('最近交易日序列缺失、重复或未更新，无法确认10日区间')
             for value in days:
                 date.fromisoformat(value)

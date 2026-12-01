@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><link rel="icon" href="data:,"><title>收盘复盘 · 短线观察台</title><style>/* OBSERVATORY_NAV_CSS */
+/* REVIEW_STYLE */</style></head><body>
+<header class="site"><!-- OBSERVATORY_NAV --><button id="workspace">私人复盘空间</button></header>
+<main>
+<header class="pagehead"><div><h1>收盘复盘</h1><p id="asof">正在读取归档…</p></div><div class="dates"><button id="prev" aria-label="上个交易日">‹</button><input id="day" type="date" aria-label="复盘交易日"><button id="next" aria-label="下个交易日">›</button></div></header>
+<div id="message" role="status" aria-live="polite"></div>
+<div id="content" hidden>
+<div class="charts">
+  <section class="curve-card"><header><h2>市场情绪</h2><div class="curve-tools"><select id="chartRange" aria-label="两图显示区间"><option value="20">近 20 日</option><option value="60" selected>近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select><a class="curve-link" data-enlarge="scorechart" target="_blank" rel="noopener" href="./review/chart?kind=emotion__DAY_QUERY__">新标签打开 ↗</a></div></header>
+    <div id="scores" class="numbers"></div><a class="curve-plot" aria-label="打开市场情绪大图" href="./review/chart?kind=emotion__DAY_QUERY__"><div id="scorechart" class="chart"></div></a>
+    <details><summary>当日冰点与高潮分项</summary><div id="dims"></div></details></section>
+  <section class="curve-card"><header><h2>市场高度</h2><a class="curve-link" data-enlarge="heightchart" target="_blank" rel="noopener" href="./review/chart?kind=height__DAY_QUERY__">新标签打开 ↗</a></header>
+    <div id="heights" class="numbers"></div><a class="curve-plot" aria-label="打开市场高度大图" href="./review/chart?kind=height__DAY_QUERY__"><div id="heightchart" class="chart"></div></a><p id="leaders" class="foot"></p></section>
+</div>
+<section><header><div><h2>主线演变</h2><p id="breadth"></p></div><button id="scope" title="打开当日涨停名单"></button></header><div id="themes" class="themes"></div><p id="dropped" class="foot"></p></section>
+<div class="twocol"><section><header><h2>昨日梯队去向</h2><span>按昨日连板数</span></header><div id="tiers"></div></section>
+<section><header><h2>赚钱效应载体</h2><span>收盘证据</span></header><div id="styles"></div></section></div>
+<section id="cycleTrail" aria-labelledby="cycleTitle">
+  <header><div><h2 id="cycleTitle">周期档案</h2><p id="cycleMeta"></p></div><button id="markCycle" type="button">标记周期起点</button></header>
+  <div id="archiveList"></div>
+  <div id="archiveDetail" hidden>
+    <div class="archive-section-title"><h3>周期描述</h3><div><button id="editDescription">编辑描述</button> <button id="descriptionHistory">修改记录</button></div></div>
+    <p id="archiveDescription" class="journal-text"></p><small id="descriptionStamp"></small>
+    <div id="archiveTrack"><div class="archive-section-title"><h3>逐日演绎</h3><div class="cycle-controls"><button id="cycleBack" type="button" aria-label="向前浏览交易日">‹</button><button id="cycleForward" type="button" aria-label="向后浏览交易日">›</button></div></div>
+    <ol id="cycleDays" aria-label="逐日周期轨迹" tabindex="0"></ol></div>
+  </div>
+</section>
+<div class="twocol journal"><section><header><h2>周期节点日历</h2><div><button id="monthPrev" aria-label="上月">‹</button><b id="month"></b><button id="monthNext" aria-label="下月">›</button></div></header><div id="calendar"></div><p class="foot"><i class="key"></i> 周期起点　● 已确认日评</p><label>跨月查找节点、载体或龙头<input id="searchCalendar" type="search"></label><div id="calendarResults" class="actions"></div></section>
+<section><header><h2>当日判断</h2><span id="currentNode"></span></header>
+<label class="start"><input type="checkbox" id="start"> 周期起点</label><div id="tags" class="pills"></div>
+<label>节点载体 · 收盘强度前五</label><div id="carriers" class="pills"></div>
+<div class="inline"><input id="custom" placeholder="手动添加题材" maxlength="100"><button id="addCarrier">添加</button></div><div id="manual" class="pills"></div>
+<fieldset class="cycle-states"><legend>题材当日状态</legend><div id="themeStates"></div></fieldset>
+<label>赚钱形式</label><div id="forms" class="pills"></div><label>龙头与代表标的<input id="lead" placeholder="代码或名称，可记录多个"></label><div id="tagLinks"></div><label>今日赚钱效应与判断依据<textarea id="assessment" rows="2"></textarea></label>
+<button id="confirmNode" class="accent">确认当日节点与载体</button></section></div>
+<section id="dailyJournal"><header><div><h2>当日盘面与赚钱效应</h2><p id="journalDate"></p></div><button id="editDaily" class="accent">编辑当日记录</button></header><div id="dailyContent"></div></section>
+<section><header><h2>节点日涨停股跟踪</h2><span id="poolMeta"></span></header><div id="nodePool"></div></section>
+<section><header><div><h2>次日交易计划</h2><p id="planMeta"></p></div><span id="saveStatus"></span></header><div id="priorPlan"></div><div id="plan" class="plan"></div><label>原计划与实际表现<textarea id="comparison" rows="2"></textarea></label>
+<div class="actions"><button id="save">保存草稿</button><button id="confirmPlan" class="accent">确认次日计划</button><button id="planOpportunity">为目标日登记机会</button><button id="history">查看历史版本</button></div></section>
+<section><header><div><h2>模式内机会</h2><p>按信号交易日登记，分别记录规则模拟与实际执行。</p></div><button id="newTrade" class="accent">登记机会</button></header><div id="trades"></div><div id="statistics"></div></section>
+</div></main>
+<dialog id="drawer"><header><h2 id="drawerTitle"></h2><button id="close" aria-label="关闭">关闭</button></header><div id="drawerBody"></div></dialog>
+<dialog id="journalDialog" aria-labelledby="journalTitle"><header><h2 id="journalTitle"></h2></header>
+<form id="journalForm"><div id="journalFields"></div><p id="journalError" role="alert"></p><div class="actions"><button class="accent" id="journalSave" type="submit">保存</button><button id="journalCancel" type="button">取消</button><button id="journalVersions" type="button">修改记录</button></div><div id="journalHistory"></div></form></dialog>
+<script id="chartLibrary" src="./review/assets/echarts-5.6.0.min.js"></script>
+<script>const writeToken='__TOKEN__';/* REVIEW_CHARTS */
+/* REVIEW_CYCLE */
+/* REVIEW_JOURNAL */
+/* REVIEW_SCRIPT */</script></body></html>

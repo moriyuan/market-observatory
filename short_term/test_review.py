@@ -1,0 +1,594 @@
+import sqlite3
+from datetime import datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from . import review_api
+from .api import Dashboard
+from .app import create_app
+from .clock import TZ
+from .live_broadcast import BroadcastService
+from .review_quotes import actual_turnover
+from .review_legacy import _kline_stats
+from .review_store import ReviewStore
+from .review_sync import compute_scores, import_legacy, ingest, save_scores
+from .terminal import RefreshEngine
+
+DAYS = [
+    "2026-11-23",
+    "2026-11-24",
+    "2026-11-25",
+    "2026-11-26",
+    "2026-11-27",
+    "2026-11-30",
+    "2026-12-01",
+]
+
+
+def populate(store):
+    with store.connect() as db:
+        store.calendar(db, DAYS)
+    for day in DAYS[:-1]:
+        stocks = [
+            dict(
+                code="600111",
+                name="一",
+                theme="芯片",
+                boards=2,
+                time="09:30",
+                change=10,
+            ),
+            dict(
+                code="600112",
+                name="二",
+                theme="芯片",
+                boards=1,
+                time="10:00",
+                change=10,
+            ),
+        ]
+        ingest(
+            store,
+            dict(
+                date=day,
+                stocks=stocks,
+                complete=True,
+                highest=2,
+                source="测试",
+                strength=[],
+                up=4000,
+                down=300,
+                limit_up=2,
+                limit_down=0,
+                broken=4,
+            ),
+        )
+    with store.connect() as db:
+        store.put(
+            db,
+            "universe",
+            DAYS[5],
+            dict(
+                complete=True,
+                rows={
+                    "600113": dict(
+                        code="600113",
+                        name="仅20日",
+                        theme="芯片",
+                        return_10d=30,
+                        return_20d=50.01,
+                        change=-4,
+                    ),
+                    "600114": dict(
+                        code="600114",
+                        name="边界",
+                        theme="芯片",
+                        return_10d=50,
+                        return_20d=50,
+                        change=3,
+                    ),
+                },
+            ),
+        )
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    for cls, method in [
+        (Dashboard, "track"),
+        (RefreshEngine, "schedule"),
+        (BroadcastService, "schedule"),
+    ]:
+        monkeypatch.setattr(cls, method, lambda service: service.stop.wait())
+    monkeypatch.setattr(
+        review_api, "now", lambda: datetime(2026, 11, 30, 10, tzinfo=TZ)
+    )
+    app = create_app(tmp_path)
+    with TestClient(app, base_url="http://localhost") as c:
+        populate(app.state.short_term.review)
+        c.headers.update(
+            {"X-Review-Key": "a" * 64, "X-Preview-Token": app.state.short_term.token}
+        )
+        yield c
+
+
+def write(client, day, note, revision=0):
+    return client.post(
+        "/api/short-term/review/note",
+        params=dict(day=day),
+        json=dict(note=note, revision=revision),
+    )
+
+
+def view(client, day):
+    return client.get("/api/short-term/review/data", params=dict(day=day)).json()
+
+
+def test_nodes_top_five_sources_and_isolation(client):
+    for i, carrier in enumerate(["旧主线", "芯片", "算力", "机器人"]):
+        assert write(
+            client,
+            DAYS[i],
+            dict(
+                node=dict(
+                    start=True, confirmed=True, carriers_ready=True, carriers=[carrier]
+                )
+            ),
+        ).is_success
+    data = view(client, DAYS[5])
+    assert (
+        data["nodeDays"][0] == DAYS[3] and data["themes"][0]["origin"]["day"] == DAYS[1]
+    )
+    assert len(data["members"]) == 2
+    note = {"origins": {"芯片": DAYS[0]}}
+    assert write(client, DAYS[5], note).is_success
+    assert view(client, DAYS[5])["themes"][0]["origin"] == {
+        "day": DAYS[0],
+        "kind": "手选",
+    }
+    assert write(client, DAYS[5], {"origins": {}}, 0).status_code == 409
+    assert write(client, DAYS[5], {"origins": {"芯片": DAYS[6]}}, 1).status_code == 422
+    assert write(
+        client,
+        DAYS[3],
+        dict(node=dict(start=True, confirmed=False, carriers=["草稿"])),
+        1,
+    ).is_success
+    assert view(client, DAYS[5])["nodeDays"][0] == DAYS[3]
+    client.headers["X-Review-Key"] = "b" * 64
+    assert view(client, DAYS[5])["nodeDays"] == []
+    assert view(client, DAYS[5])["note"] == {}
+
+
+def test_theme_union_partial_evidence_and_confirmed_plan(client):
+    table = client.get(
+        "/api/short-term/review/theme", params={"day": DAYS[5], "name": "芯片"}
+    ).json()
+    assert set(r["code"] for r in table["rows"]) == {"600111", "600113"}
+    only = next(r for r in table["rows"] if r["code"] == "600113")
+    assert only["time"] == "" and only["turnover"] is None and only["change"] == -4
+    assert len(table["pool"]) == 2
+    assert write(
+        client,
+        DAYS[4],
+        dict(plan=dict(target=DAYS[5], confirmed=True, actions="条件 A")),
+    ).is_success
+    assert (
+        write(
+            client, DAYS[4], dict(plan=dict(target=DAYS[6], confirmed=True)), 1
+        ).status_code
+        == 422
+    )
+    assert (
+        len(
+            client.get(
+                "/api/short-term/review/history", params=dict(day=DAYS[4])
+            ).json()
+        )
+        == 1
+    )
+
+
+def test_statistics_different_denominators(client):
+    base = dict(
+        mode="接力",
+        version="1",
+        rule="事前规则",
+        exit_rule="约定退出",
+        state="已触发可成交",
+        sim_in=100,
+        sim_cost=1,
+    )
+    items = []
+    for i, (out, executed, state) in enumerate(
+        [
+            (106, True, "已触发可成交"),
+            (96, False, "已触发可成交"),
+            (101, False, "已触发可成交"),
+            (None, False, "已触发可成交"),
+            (None, False, "不可成交"),
+        ]
+    ):
+        t = dict(
+            base,
+            code=f"60000{i}",
+            sim_out=out,
+            executed=executed,
+            state=state,
+            source="盘中登记",
+        )
+        if executed:
+            t.update(real_in=100, real_out=105, real_cost=1)
+        items.append(t)
+    assert write(client, DAYS[5], {"opportunities": items}).is_success
+    stats = client.get("/api/short-term/review/stats").json()
+    assert (stats["sim"]["wins"], stats["sim"]["count"], stats["sim"]["flat"]) == (
+        1,
+        3,
+        1,
+    )
+    assert stats["real"]["count"] == 1 and stats["real"]["mean"] == 4
+    assert (stats["executed"], stats["eligible"]) == (1, 4)
+    assert (
+        write(client, DAYS[5], {"opportunities": items + [items[0]]}, 1).status_code
+        == 422
+    )
+
+
+def test_import_preserves_legacy_and_actual_turnover_checks(tmp_path):
+    store = ReviewStore(tmp_path)
+    populate(store)
+    row = dict(
+        date=DAYS[0], ice=14, climax=2, source="pool", subs=dict(ice=[], climax=[])
+    )
+    save_scores(store, [row])
+    compute_scores(store)
+    with store.connect() as db:
+        assert store.get(db, "scores", DAYS[0])["ice"] == 14
+    q = dict(
+        day="20261130",
+        code="600814",
+        real=dict(
+            last_px=10,
+            total_amount=100,
+            circulation_amount=100000,
+            circulation_value=1000000,
+            actualcirculation_value=500000,
+            turnover_ratio=10,
+            time=150100000,
+        ),
+    )
+    assert actual_turnover(q, "600814", DAYS[5]) == 20
+    assert actual_turnover(q, "600814", DAYS[0]) is None
+    q["real"]["total_amount"] = 10000
+    assert actual_turnover(q, "600814", DAYS[5]) is None
+
+
+def test_half_year_import_preserves_existing_records_and_reports_shortfall(tmp_path):
+    import gzip
+    import json
+    from .review_sync import import_close_history
+
+    store = ReviewStore(tmp_path)
+    day, existing = DAYS[:2]
+    stock = dict(code="600001", name="甲", boards=2, theme="芯片")
+    partial = dict(date=day, stocks=[stock], limit_up=2, highest=2, complete=False, source="收盘池")
+    closed = dict(partial, date=existing, complete=True, limit_up=1)
+    ingest(store, dict(closed, source="本机收盘"))
+    with store.connect() as db:
+        store.put(db, "universe", existing, {"rows": {}, "scope": "本机报价"})
+        store.write(db, "owner", day, 0, {"memo": "私人复盘"})
+    archive = tmp_path / "history.json.gz"
+    def write_packet(rows):
+        with gzip.open(archive, "wt", encoding="utf-8") as fp:
+            json.dump(dict(rows=rows, universes={existing: {"rows": {}}}), fp)
+
+    write_packet([partial, dict(closed, stocks=[stock, stock])])
+    with pytest.raises(ValueError, match="涨停池校验失败"):
+        import_close_history(store, archive)
+    with store.connect() as db:
+        assert store.get(db, "facts", day) is None
+    write_packet([partial, closed])
+    score = dict(date=day, ice=11, climax=3, source="pool", subs=dict(ice=[], climax=[]))
+    save_scores(store, [score])
+    for _ in range(2):
+        import_close_history(store, archive)
+        save_scores(store, [dict(score, ice=8)], fill_only=True)
+    with store.connect() as db:
+        assert store.get(db, "facts", day) == partial
+        assert store.get(db, "facts", existing)["source"] == "本机收盘"
+        assert store.get(db, "universe", existing)["scope"] == "本机报价"
+        assert store.get(db, "scores", day)["ice"] == 11
+        assert db.execute("SELECT count(*) FROM pool_versions").fetchone()[0] == 2
+        assert store.notes(db, "owner")[day]["memo"] == "私人复盘"
+
+
+def test_resumption_partial_requires_explicit_opt_in_and_checked_stock_counts():
+    from .sources.kaipanla import KaipanlaSource
+    from .sources.base import SourceError
+
+    item = ["600001", "甲", None, None, 10, None, None, None, 0, "2连板"] + [None] * 8
+    packet = {"nums": dict(ZT=2, DT=0, SZJS=50, XDJS=70),
+              "list": [dict(ZSCode="x", ZSName="芯片", StockList=[item], num=1)]}
+    source = KaipanlaSource()
+    try:
+        with pytest.raises(SourceError, match="覆盖不足"):
+            source._parse_resumption(packet, DAYS[0])
+        result = source._parse_resumption(packet, DAYS[0], allow_partial=True)
+        assert result["complete"] is False and result["themes"][0]["stocks"][0]["boards"] == 2
+        packet["nums"]["ZT"] = 0
+        with pytest.raises(SourceError, match="覆盖不足"):
+            source._parse_resumption(packet, DAYS[0], allow_partial=True)
+    finally:
+        source.close()
+
+
+def test_read_only_legacy_missing_inputs(tmp_path):
+    import json
+    from contextlib import closing
+
+    path = tmp_path / "archive.sqlite"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "CREATE TABLE snapshots(id INTEGER PRIMARY KEY,kind,trade_date,mode,payload)"
+        )
+        db.execute(
+            "INSERT INTO snapshots VALUES(1,?,?,?,?)",
+            ("market", DAYS[0], "close", json.dumps({"stats": {"down": 4200}})),
+        )
+        db.execute("CREATE TABLE emotion_scores(trade_date,ice,climax,source,subs)")
+        db.execute(
+            "INSERT INTO emotion_scores VALUES(?,?,?,?,?)",
+            (DAYS[1], 1, 7, "pool", '{"ice":[],"climax":[]}'),
+        )
+    original = path.read_bytes()
+    store = ReviewStore(tmp_path)
+    import_legacy(store, path)
+    with store.connect() as db:
+        row = store.get(db, "scores", DAYS[0])
+        assert row["ice"] > 0 and row["climax"] is None
+        assert store.get(db, "scores", DAYS[1])["published"]
+    assert path.read_bytes() == original
+    facts = _kline_stats([{"code": "600111", "price": 10, "change": 10}])
+    assert all(facts[k] is None for k in ["drawdown", "broken", "lu_amount"])
+
+
+def test_pool_revisions_are_dated_and_latest_read_is_private(client):
+    store = client.app.state.short_term.review
+    day = DAYS[0]
+    with store.connect() as db:
+        fact = store.get(db, "facts", day)
+    fact["stocks"] = fact["stocks"][:1]
+    ingest(store, fact)
+    ingest(store, fact)
+    url = "/api/short-term/review/pool"
+    current = client.get(url, params={"day": day}).json()
+    assert len(current["stocks"]) == 1 and [
+        r["revision"] for r in current["versions"]
+    ] == [2, 1]
+    assert (
+        len(client.get(url, params={"day": day, "revision": 1}).json()["stocks"]) == 2
+    )
+    assert (
+        client.get("/api/short-term/review/data").headers["cache-control"]
+        == "private, no-store"
+    )
+
+
+def test_chart_history_keeps_names_and_local_close_together(client):
+    from .review_sync import import_board_history
+
+    store = client.app.state.short_term.review
+    old = "2026-11-20"
+    packet = {"source": "kline", "tiers": [{"boards": 4, "names": ["甲", "乙", "甲"]}]}
+    import_board_history(store, [dict(packet, date=d) for d in (old, DAYS[0])])
+    with store.connect() as db:
+        assert store.get(db, "heights", old)["leaders"] == ["甲", "乙"]
+        assert store.get(db, "heights", old)["board_source"] == "原系统日 K 近似回补"
+        assert store.get(db, "heights", DAYS[0])["leaders"] == ["一"]
+    assert client.get("/api/short-term/review/score", params={"day": old}).json() == {}
+
+
+def test_full_chart_links_keep_review_day_and_load_without_private_workspace(client):
+    import json
+    import re
+
+    day = DAYS[0]
+    root = "/api/short-term/review"
+    client.headers.pop("X-Review-Key")
+    page = client.get(root, params={"day": day}).text
+    for kind in ("emotion", "height"):
+        href = f"./review/chart?kind={kind}&amp;day={day}"
+        assert page.count(f'href="{href}"') == 2
+        response = client.get(root + "/chart", params={"day": day, "kind": kind})
+        assert response.is_success and 'id="largeCurve"' in response.text
+        model = json.loads(
+            re.search(r'id="curveModel">(.*?)</script>', response.text).group(1)
+        )
+        assert set(model) == {"day", "series", "score"}
+        assert model["day"] == model["series"][-1]["day"] == day
+
+
+def test_cycle_cards_follow_confirmed_starts_and_owner(client):
+    default = view(client, DAYS[5])["cycle"]
+    assert default["start"] is None
+    assert [row["day"] for row in default["days"]] == DAYS[1:6]
+    node = dict(
+        confirmed=True,
+        start=True,
+        tags=["拐点", "分歧"],
+        carriers=["芯片", "手填"],
+        leaders="人工龙头",
+        theme_states={"芯片": "回流", "手填": "分歧"},
+    )
+    assert write(client, DAYS[4], {"node": node}).is_success
+    assert write(
+        client, DAYS[4], {"node": dict(node, confirmed=False, theme_states={})}, 1
+    ).is_success
+    track = view(client, DAYS[5])["cycle"]
+    assert track["start"] == DAYS[4]
+    a, b = track["days"]
+    assert [a["day"], b["day"]] == [DAYS[4], DAYS[5]]
+    assert a["tags"] == ["拐点", "分歧"] and a["leaders"] == "人工龙头"
+    chip, manual = a["themes"]
+    assert (
+        chip["state"] == "回流"
+        and chip["scope"] == "涨停池领涨"
+        and len(chip["leaders"]) == 2
+    )
+    assert chip["count"] == 2 and chip["delta"] == 0
+    assert manual["state"] == "分歧" and not manual["leaders"]
+    assert b["themes"][0]["state"] is None and b["themes"][0]["scope"] == "成分领涨"
+    assert write(
+        client, DAYS[5], {"node": dict(confirmed=True, start=True, tags=["主升"])}
+    ).is_success
+    assert [d["day"] for d in view(client, DAYS[5])["cycle"]["days"]] == [DAYS[5]]
+    assert view(client, DAYS[4])["cycle"]["start"] == DAYS[4]
+    # An archived trading day with no close facts remains visible after crossing the month.
+    missing = view(client, DAYS[6])["cycle"]["days"][-1]
+    assert (
+        missing["day"] == DAYS[6]
+        and missing["indices"] == {}
+        and missing["themes"] == []
+    )
+    client.headers["X-Review-Key"] = "b" * 64
+    assert view(client, DAYS[5])["cycle"]["start"] is None
+
+
+def test_cycle_index_pair_requires_matching_symbol_and_verified_prior():
+    from .review_indices import closing_rows
+
+    symbol = "sh000001"
+    bars = [
+        [DAYS[0], "ignored", "100"],
+        [DAYS[1], "ignored", "98"],
+        [DAYS[3], "ignored", "102"],
+    ]
+    packet = {"code": 0, "data": {symbol: {"day": bars}}}
+    assert closing_rows(packet, symbol, list(zip(DAYS[1:], DAYS))) == [
+        (DAYS[1], symbol, 98, 100, -2.0)
+    ]
+    with pytest.raises(KeyError):
+        closing_rows(packet, "sz399006", [])
+    bars.append(bars[0])
+    with pytest.raises(ValueError):
+        closing_rows(packet, symbol, [])
+
+
+def test_archive_migration_split_revoke_and_private_history(client):
+    root = "/api/short-term/review"
+    store = client.app.state.short_term.review
+    early, middle, later = DAYS[0], DAYS[2], DAYS[4]
+
+    def mark(day, enabled=True, rev=0):
+        return write(client, day, {"node": {"confirmed": True, "start": enabled}}, rev)
+
+    assert mark(early).is_success
+    with store.connect() as db:
+        db.execute("DELETE FROM cycle_archives")
+        db.execute("DELETE FROM sync_state WHERE key='cycle_archives_v1'")
+    ReviewStore(store.path.parent)
+    assert mark(later).is_success
+
+    def listing():
+        result = client.get(
+            root + "/data", params={"day": DAYS[1], "overview": "true"}
+        ).json()
+        assert "cycle" not in result
+        return result["archives"]
+
+    assert [a["start"] for a in listing()] == [later, early]
+    assert [a["end"] for a in listing()] == [DAYS[5], DAYS[3]]
+    desc = root + "/archive?start=" + early
+    assert client.post(
+        desc, json={"revision": 0, "description": "第一轮观察"}
+    ).is_success
+    assert (
+        client.post(desc, json={"revision": 0, "description": "过期修改"}).status_code
+        == 409
+    )
+    assert client.post(
+        desc, json={"revision": 1, "description": "收盘后补记"}
+    ).is_success
+    data = client.get(desc).json()
+    assert (
+        data["name"] == "2026.11.23周期"
+        and [d["day"] for d in data["days"]] == DAYS[:4]
+    )
+    assert mark(middle).is_success
+    assert client.get(desc).json()["end"] == DAYS[1]
+    assert mark(early, False, 1).is_success
+    retired = client.get(desc).json()
+    assert (
+        retired["status"] == "起点已撤销"
+        and retired["description"] == "收盘后补记"
+        and not retired["days"]
+    )
+    assert mark(early, True, 2).is_success and len(listing()) == 3
+    assert (
+        len(client.get(root + "/archive/history", params={"start": early}).json()) == 2
+    )
+    client.headers["X-Review-Key"] = "b" * 64
+    assert not listing() and client.get(desc).status_code == 404
+    assert (
+        client.post(desc, json={"revision": 2, "description": "跨空间"}).status_code
+        == 404
+    )
+
+
+def test_journal_is_shared_across_day_and_archive(client):
+    root = "/api/short-term/review"
+    start, day = DAYS[4], DAYS[5]
+    assert write(client, start, {"node": {"confirmed": True, "start": True}}).is_success
+    url = root + "/journal?day=" + day
+    assert (
+        client.get(root + "/journal/stocks", params=dict(day=day, q="600113")).json()[
+            0
+        ]["name"]
+        == "仅20日"
+    )
+    note = dict(
+        revision=0,
+        market="盘面观察",
+        profit="强弱切换",
+        groups=[
+            dict(
+                theme="芯片",
+                form="趋势",
+                stocks=[dict(code="600113")],
+                evidence="当日回撤",
+            ),
+            dict(theme="自选", form="连板", stocks=[dict(name="池外手填")]),
+        ],
+    )
+    saved = client.post(url, json=note).json()
+    assert saved["revision"] == 1
+    stock = saved["journal"]["groups"][0]["stocks"][0]
+    assert stock == {"name": "仅20日", "code": "600113", "change": -4}
+    assert saved["journal"]["groups"][1]["stocks"][0]["change"] is None
+    assert write(
+        client, day, {"node": {"confirmed": True, "assessment": "旧日评原文"}}, 1
+    ).is_success
+    assert client.post(url, json=dict(note, profit="冲突")).status_code == 409
+    assert client.post(url, json=dict(note, revision=2, profit="补记")).is_success
+    card = client.get(root + "/archive", params={"start": start}).json()["days"][-1]
+    assert (
+        card["assessment"] == "旧日评原文"
+        and card["journal"] == view(client, day)["note"]["journal"]
+    )
+    assert [
+        r["journal"]["profit"]
+        for r in client.get(root + "/journal/history", params={"day": day}).json()
+    ] == ["补记", "强弱切换"]
+    assert write(
+        client, day, {"node": {"confirmed": True, "start": True}}, 3
+    ).is_success
+    assert client.get(root + "/archive", params={"start": start}).json()["end"] == start
+    assert (
+        client.get(root + "/archive", params={"start": day}).json()["days"][0][
+            "journal"
+        ]
+        == card["journal"]
+    )
+    assert client.post(root + "/journal?day=" + DAYS[6], json=note).status_code == 422

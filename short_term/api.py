@@ -20,6 +20,8 @@ from .wind_core import WindService, WindStore
 class Dashboard:
     def __init__(self, root):
         root.mkdir(exist_ok=True, parents=True)
+        from .review_store import ReviewStore
+        self.review = ReviewStore(root)
         self.archive = SnapshotArchive(root / 'refresh-history.sqlite3')
         self.engine = RefreshEngine(self.archive, {})
         self.broadcast = BroadcastService(root / 'broadcast-original.sqlite3')

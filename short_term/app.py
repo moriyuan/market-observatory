@@ -10,6 +10,7 @@ from fastapi.responses import RedirectResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .api import Dashboard, router
+from .review_api import router as review_router
 
 
 async def notify_watchdog(service, address, interval):
@@ -47,6 +48,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.state.data_dir = data_dir
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1'])
     app.include_router(router)
+    app.include_router(review_router)
 
     @app.get('/', include_in_schema=False)
     def home():

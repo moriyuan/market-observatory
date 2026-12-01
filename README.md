@@ -39,6 +39,34 @@ node --test short_term/test-*.cjs
 
 Node.js 仅用于运行前端测试。
 
+## 收盘复盘
+
+2026-12-01 版本纳入周期日历、次日计划、模式内机会统计、节点日涨停池、题材个股明细、周期轨迹及独立周期档案（REQ-046 至 REQ-052 已开发）。双分和高度图支持点击查看独立大图。REQ-044 的高峰性能复核及 REQ-045 的部分历史区间榜、赚钱载体仍在跟踪。
+
+页面入口为 `/short-term/review`，后端路由为 `/api/short-term/review`。以 `python -m short_term` 正常启动后，独立子进程在盘后读取已归档的收盘快照，写入数据目录内的 `review.sqlite3`。复盘页面只查询已准备好的行情。个人日评、模式记录和历史版本按私人空间保存，可在自己的设备间通过页面的「私人复盘空间」连接。
+
+初始化历史时使用同一数据目录。原系统的已发布双分可由 `--scores` 导入，文件为含 `rows` 的 JSON 或 gzip；持有原系统 SQLite 快照库时也可使用 `--legacy-db` 只读导入。交易日历文件使用按日期升序的完整开市日列表，包含下一交易日后方可确认次日计划。
+
+    python -m short_term.review_sync --root runtime --scores scores.json.gz --calendar trading-days.json
+    python -m short_term.review_sync --root runtime --board-history boards-history.json
+    python -m short_term.review_sync --root runtime --day 2026-11-30 --market --height-days 60
+
+自动任务可通过 `SHORT_TERM_REVIEW_CALENDAR` 和 `SHORT_TERM_REVIEW_LEGACY_DB` 指向相应文件。若部署使用 `SHORT_TERM_DATA_DIR`，手工同步时将同一路径传给 `--root`。数据源未覆盖的历史榜单、实际换手或评分分项均在页面保留缺口。
+
+部署 REQ-044 至 REQ-052 时，在盘后以服务账号运行一次历史导入。先确认运行实例的备份可恢复，将四份行情文件放在同一目录，核对随包提供的 SHA-256，再指定正式服务的数据目录。
+
+    cd /path/to/history-package
+    sha256sum -c SHA256SUMS
+    cd /opt/short-term-dashboard
+    HISTORY=/path/to/history-package
+    .venv/bin/python -m short_term.review_sync --root /var/lib/short-term-dashboard \
+      --calendar "$HISTORY/calendar.json" --scores "$HISTORY/scores.json.gz" \
+      --board-history "$HISTORY/boards.json" --close-history "$HISTORY/close-history.json.gz"
+
+`--close-history` 读取每日收盘涨停名单及包内已有的当日报价，检查日期和去重数量。已有收盘记录、已发布评分和报价优先保留。原系统最高板名单用于填缺，个人日评和周期档案仍在正式库内。部分覆盖的日期保留已核实的个股和供应商总数。导入后在复盘页选择区间首尾交易日，核对双分分项、最高板名单和收盘池覆盖数。
+
+2026-06-01 至 2026-11-30 的部署包在空库验证了 124 个交易日。121 天沿用旧版已发布双分，其中 120 天为日 K 近似口径。最后 3 天按可得收盘分项计算。124 天均有最高板及股票名称，108 天的涨停池数量核对一致，另外 16 天合计缺 18 条个股记录。逐日差额在包内 `coverage.json`。
+
 ## 服务器备份和恢复
 
 服务器每小时第 10 分钟通过 short-term-backup.timer 启动独立备份进程。每个 SQLite 库通过在线备份接口生成事务一致的副本，各库的取样时刻可能略有不同。Borg 仓库位于 /var/lib/short-term-backup/repo。保留 24 个小时、14 个日、8 个周和 12 个月恢复点，轮换只作用于备份。每份包含 SHA-256 清单，每周检查最新归档及回收备份空间。网页存储栏显示最近成功备份时间。该仓库与业务数据在同一台机器。

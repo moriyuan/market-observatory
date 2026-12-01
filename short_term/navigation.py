@@ -3,7 +3,8 @@ from pathlib import Path
 
 def with_navigation(template, current):
     links = []
-    for key, label, target in (('overview', '盘中全景', './'), ('auction', '竞价观察', './auction')):
+    for key, label, target in (('overview', '盘中全景', './'), ('auction', '竞价观察', './auction'),
+                               ('review', '复盘', './review')):
         if key == current:
             links.append(f'<a href="" aria-current="page" onclick="event.preventDefault()">{label}</a>')
         else:

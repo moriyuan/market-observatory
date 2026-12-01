@@ -29,6 +29,12 @@ python3 -m venv .venv
 
 竞价看板从数据目录读取 `auction/runs/<批次>/cycles.ndjson`、同批次的 `snapshots/` 以及 `auction/final/YYYY-MM-DD.json`。已有录制也可通过 `SECTOR_AUCTION_RUNS` 指定。缺少录制或最终截面时，页面提示缺失。可使用[合成样例](http://127.0.0.1:8796/api/short-term/auction?day=2026-11-25&demo=true&view=process)核对规则效果。
 
+使用正常入口 `python -m short_term` 启动服务后，内置录制器在北京时间 09:15 至 09:25 前按三秒采样，保存通过日期和字段校验的委买榜。配置外部录制路径时，过程采样由外部录制器负责，服务可将自行补取的最终截面存入 `auction/collected-final/`，有效的外部最终截面优先展示。最终撮合成交额与过程委买额分开归档，结果页标明样本范围。可通过 `/api/short-term/auction/status?day=YYYY-MM-DD` 核对时段目标、最近成功、失败原因和最终截面版本。
+
+正式服务默认独立向开盘啦读取涨停委买榜。只有日期、金额、分页完整性和接收时间通过校验的快照才参与加单与回落计算。分页中断会保留已取得的部分记录。另一条采集任务按昨日连板高度选取最多 24 只涨停股，逐股从开盘啦 `GetStockBid` 取得竞价参考价。两页都能查看样本范围、行情分钟和服务器接收时间。`/api/short-term/auction/paths?day=YYYY-MM-DD` 返回这份观察池。采集在浏览器关闭时继续运行。
+
+09:25 至连续交易前，服务器向腾讯查询候选名册，仅保留行情日期、撮合时段、开盘价和成交量额均已核验的股票。开盘啦历史榜到达后按代码合并并标示来源。若需收盘后核对指定日期的参考价，可运行 `python -m short_term.auction_paths --day YYYY-MM-DD --pool-root /path/to/data --root /path/to/data`。成功的回看单独写入 `auction/paths/YYYY-MM-DD.replay.json`，页面保留「盘后回看」标识。
+
 ## 测试
 
 ```sh
@@ -41,9 +47,13 @@ Node.js 仅用于运行前端测试。
 
 ## 收盘复盘
 
-2026-12-01 版本纳入周期日历、次日计划、模式内机会统计、节点日涨停池、题材个股明细、周期轨迹及独立周期档案（REQ-046 至 REQ-052 已开发）。双分和高度图支持点击查看独立大图。REQ-044 的高峰性能复核及 REQ-045 的部分历史区间榜、赚钱载体仍在跟踪。
+昨日梯队的「今日涨幅」表头支持降序和升序排列，缺报价的个股排在末尾。节点日股票池可用「补取全池报价」获取当前所选复盘日的行情，并查看已补与仍缺的数量。返回浏览器前台时，页面核对服务端版本后刷新行情，保留手动选择的日期和未保存的私人草稿。
+
+2026-12-01 版本纳入周期日历、次日计划、模式内机会统计、节点日涨停池、题材个股明细、周期轨迹及独立周期档案（REQ-046 至 REQ-052 已开发）。复盘首页并排展示情绪和市场高度，点击绘图区可在原页放大。大图可在支持的桌面 Chrome 中置顶，也可用「新标签打开」单独查看。三页导航共用深浅配色，浏览器会记住选择。REQ-044 的高峰性能复核及 REQ-045 的部分历史区间榜、赚钱载体仍在跟踪。
 
 页面入口为 `/short-term/review`，后端路由为 `/api/short-term/review`。以 `python -m short_term` 正常启动后，独立子进程在盘后读取已归档的收盘快照，写入数据目录内的 `review.sqlite3`。复盘页面只查询已准备好的行情。个人日评、模式记录和历史版本按私人空间保存，可在自己的设备间通过页面的「私人复盘空间」连接。
+
+「跟随最新」随盘后归档切换交易日，带有 `?day=YYYY-MM-DD` 的链接固定查看指定日期。Chrome 切回前台或网络恢复后会核对行情版本，保留编辑中的日评和图表选区。同日公开行情可独立更新。查看盘中全景时，可从快照时刻和模块采集状态判断行情的新鲜程度。
 
 初始化历史时使用同一数据目录。原系统的已发布双分可由 `--scores` 导入，文件为含 `rows` 的 JSON 或 gzip；持有原系统 SQLite 快照库时也可使用 `--legacy-db` 只读导入。交易日历文件使用按日期升序的完整开市日列表，包含下一交易日后方可确认次日计划。
 
@@ -52,6 +62,16 @@ Node.js 仅用于运行前端测试。
     python -m short_term.review_sync --root runtime --day 2026-11-30 --market --height-days 60
 
 自动任务可通过 `SHORT_TERM_REVIEW_CALENDAR` 和 `SHORT_TERM_REVIEW_LEGACY_DB` 指向相应文件。若部署使用 `SHORT_TERM_DATA_DIR`，手工同步时将同一路径传给 `--root`。数据源未覆盖的历史榜单、实际换手或评分分项均在页面保留缺口。
+
+盘后可分别设置 `SHORT_TERM_REVIEW_LEGACY_SCORE_URL`（发布双分的旧服务）、`SHORT_TERM_REVIEW_LEGACY_QUOTES_URL`（提供按日收盘个股榜的旧服务）和 `SHORT_TERM_REVIEW_LEGACY_LEADERS_URL`（情绪核心池服务）。值为各服务的根地址。收盘个股榜按同一日期、修订和总数核验，恢复大面、涨停股成交额和昨日涨停池反馈。只有当日盘后可以采集活动核心池，历史日保留原有快照。
+
+开盘啦的 1、10、20 日目录分别入库。盘后任务也可读取数据目录里的 `review-market.sqlite3` 或 `SHORT_TERM_REVIEW_TDX_DB` 指定的文件。以下命令在数据准备机运行，获取公司行为需要 `xmtdx==4.0.0`。生产网页读取已准备好的数据。
+
+    python -m short_term.review_tdx --catalog stocks_list.csv --delisted exchange-delist.csv --actions actions.sqlite3 --end YYYY-MM-DD --server HOST:PORT
+    python -m short_term.review_tdx --catalog stocks_list.csv --delisted exchange-delist.csv --actions actions.sqlite3 --end YYYY-MM-DD --zip hsjday.zip --calendar trading-days.json --start YYYY-MM-DD --output review-market.sqlite3
+    python -m short_term.review_sync --root runtime --market-archive review-market.sqlite3
+
+输入使用[通达信沪深京日线包](https://www.tdx.com.cn/article/vipdata.html)、对应日期的公司行为缓存，以及包含上市和退市日期的 A 股名册。补充名册字段为 `symbol,exchange,name,list_date,delist_date`，市场为 SH、SZ、BJ，日期为 YYYYMMDD。交易日历需覆盖首日前至少 20 个交易日。可用 `--reference` 指定逐日独立行情 CSV 目录，校验字段为 symbol、trade_date、close、pre_close。重算采用截至观察日的前复权基期收盘价，要求有完整上市窗口。观察日无成交仍可有区间收益，其当日涨幅留空。未能归类的历史股票、无法解释的公司行为或交叉核价冲突会阻止该日重算榜首发布。供应商已提供的区间榜优先。
 
 部署 REQ-044 至 REQ-052 时，在盘后以服务账号运行一次历史导入。先确认运行实例的备份可恢复，将四份行情文件放在同一目录，核对随包提供的 SHA-256，再指定正式服务的数据目录。
 

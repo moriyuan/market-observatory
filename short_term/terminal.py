@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 from .sources.kaipanla import KaipanlaSource, code_value
 from .sources.base import SourceError
 from .clock import TZ
-from .navigation import with_navigation
+from .navigation import appearance_head, with_navigation
 from .listing_market import listing_market
 from .ten_day_source import PreviewSource
 from .retention import cutoff_day
@@ -42,6 +42,14 @@ def slim(data):
 def active_time(current):
     clock = current.strftime('%H:%M')
     return current.weekday() < 5 and ('09:30' <= clock <= '11:30' or '13:00' <= clock <= '15:00')
+
+
+def has_market_data(view):
+    # Successfully sampled empty lists are valid readings (e.g. zero drawdowns).
+    statuses = view.get('sectionStatus') or {}
+    return (any(view.get(name) for name in ('market', 'emotion', 'riseFall', 'stocks', 'boards', 'drawdowns', 'tenDay'))
+            or any(statuses.get(name, {}).get('ok') or statuses.get(name, {}).get('last_success_at')
+                   for name in ('boards', 'drawdowns')))
 
 
 class SnapshotArchive:
@@ -139,24 +147,31 @@ class RefreshEngine:
         self.workers = ThreadPoolExecutor(max_workers=3, thread_name_prefix='preview-feed')
         self.runner = ThreadPoolExecutor(max_workers=1, thread_name_prefix='preview-refresh')
         today = now().date().isoformat()
-        restored, feeds = None, {}
+        restored, latest_empty, feeds = None, None, {}
         candidate = archive.latest_day(today)
         while candidate:
             try:
                 restored, recovered_feeds = archive.restore(candidate)
-                if restored:
+                if restored and has_market_data(restored):
                     if candidate == today:
                         feeds = recovered_feeds
                     break
+                if restored and latest_empty is None:
+                    latest_empty = restored
+                restored = None
             except (ValueError, TypeError, KeyError, zlib.error):
                 pass
             candidate = archive.latest_day((date.fromisoformat(candidate)-timedelta(days=1)).isoformat())
         valid_seed = cutoff_day(now()) <= seed.get('date', '') <= today
-        self.latest = restored or (copy.deepcopy(seed) if valid_seed else {
+        self.latest = restored or (copy.deepcopy(seed) if valid_seed and has_market_data(seed) else latest_empty) or {
             'date': today, 'capturedAt': '', 'source': '暂无已归档行情，待获取',
             'noData': True, 'market': {}, 'emotion': {}, 'riseFall': {}, 'boards': [],
-            'stocks': [], 'drawdowns': [], 'trends': {}, 'sectionStatus': {}, 'ladderComplete': False})
+            'stocks': [], 'drawdowns': [], 'trends': {}, 'sectionStatus': {}, 'ladderComplete': False}
         self.feeds = feeds
+        self.latest['hasMarketData'] = has_market_data(self.latest)
+        if not self.latest['hasMarketData']:
+            self.latest['noData'] = True
+        self.instance = secrets.token_hex(12)
         self.revision = 1
         self.job = {'state': 'idle', 'completed': 0, 'total': 0, 'errors': []}
         self.last_started = -float('inf')
@@ -179,7 +194,13 @@ class RefreshEngine:
         with self.lock:
             current = now()
             day = current.date().isoformat()
-            result = {'revision': self.revision, 'job': copy.deepcopy(self.job), 'server_day': day,
+            clock = current.strftime('%H:%M')
+            phase = ('休市' if current.weekday() >= 5 else '盘前' if clock < '09:30'
+                     else '盘中' if active_time(current) else '午休' if clock < '13:00' else '已收盘')
+            if current.weekday()<5 and clock>='09:30' and self.verified_day != day:
+                phase = '交易日待核验'
+            result = {'instance': self.instance, 'revision': self.revision, 'job': copy.deepcopy(self.job),
+                      'server_day': day, 'server_time': current.isoformat(), 'market_phase': phase,
                       'cooldown_seconds': max(0, round(10 - (time.monotonic() - self.last_started), 1)),
                       'automatic': {'interval_seconds': REFRESH_SECONDS, 'active': active_time(current)
                           and self.verified_day == day,
@@ -195,7 +216,7 @@ class RefreshEngine:
         # Classify the returned copy so previously recorded snapshots work without a migration.
         for stock in view.get('stocks', []):
             stock['listing_market'] = listing_market(stock.get('code'), view.get('date'))
-        return {'revision': revision, 'data': view}
+        return {'instance': self.instance, 'revision': revision, 'data': view}
 
     def request(self, selected=None, trigger='manual'):
         if selected is not None:
@@ -236,10 +257,13 @@ class RefreshEngine:
                 if (reference-source_time).total_seconds() > 180:
                     raise SourceError('盘口价格时间过旧')
             received = data.get('observed_at') if name=='tenDay' and isinstance(data,dict) else None
-            return name, {'ok': True, 'data': data, 'received_at': received or stamp(),
+            checked = stamp()
+            return name, {'ok': True, 'data': data, 'checked_at': checked, 'received_at': received or checked,
+                          'source_time': data.get('source_time') if isinstance(data, dict) else None,
                           'seconds': round(time.monotonic()-start, 3), 'cached': False}
         except Exception as exc:
-            return name, {'ok': False, 'data': None, 'received_at': stamp(),
+            checked = stamp()
+            return name, {'ok': False, 'data': None, 'checked_at': checked, 'received_at': checked,
                           'error': str(exc)[:240], 'seconds': round(time.monotonic()-start, 3), 'cached': False}
         finally:
             if transport:
@@ -308,7 +332,18 @@ class RefreshEngine:
                     detail_source_time=q['source_time'])
         trends = {name[6:]: f['data']['raw'] for name, f in feeds.items() if name.startswith('trend_') and f.get('ok')}
         view.setdefault('trends', {}).update(trends)
-        view['sectionStatus'] = {name: {k:v for k,v in f.items() if k != 'data'} for name,f in feeds.items()}
+        statuses = view.setdefault('sectionStatus', {})
+        for name, feed in feeds.items():
+            previous_status = statuses.get(name, {})
+            item = {k:v for k,v in feed.items() if k != 'data'}
+            if not feed.get('ok') and not item.get('last_success_at'):
+                item['last_success_at'] = previous_status.get('last_success_at') or (
+                    previous_status.get('received_at') if previous_status.get('ok') else None)
+                item['source_time'] = previous_status.get('source_time')
+            statuses[name] = item
+        view['hasMarketData'] = has_market_data(view)
+        if view['hasMarketData']:
+            view['source'] = '开盘啦公开接口'
         view['ladderComplete'] = bool(pool_validated)
         view['capturedAt'] = stamp()
         view['mode'] = 'progressive_refresh'
@@ -345,7 +380,8 @@ class RefreshEngine:
                     _, result = future.result()
                     if not result['ok'] and old_feeds.get(name, {}).get('data') is not None:
                         result.update(data=old_feeds[name]['data'], cached=True,
-                                      last_success_at=old_feeds[name].get('last_success_at'))
+                                      last_success_at=old_feeds[name].get('last_success_at'),
+                                      source_time=old_feeds[name].get('source_time'))
                     elif result['ok']:
                         result['last_success_at'] = result['received_at']
                     feeds[name] = result
@@ -417,19 +453,21 @@ class RefreshEngine:
                         if self.job['core_ms'] is None:
                             self.job['core_ms'] = round((time.monotonic()-start)*1000)
                 with self.lock:
-                    self.latest = current_view
-                    self.revision += 1
+                    if current_view['hasMarketData'] or not has_market_data(previous):
+                        self.latest = current_view
+                        self.revision += 1
             elapsed = round((time.monotonic()-start)*1000)
             with self.lock:
                 metrics = {k:self.job[k] for k in ('first_data_ms','core_ms')}
                 metrics['total_ms'] = elapsed
-                view = copy.deepcopy(self.latest)
+                view = copy.deepcopy(current_view)
                 view['refreshMetrics'] = metrics
             revision = self.archive.save(day, trigger, self.job['started_at'], feeds, view, metrics)
             with self.lock:
                 self.feeds = feeds
-                self.latest = view
-                self.latest['archiveRevision'] = revision
+                if self.latest['date'] == day:
+                    self.latest = view
+                    self.latest['archiveRevision'] = revision
                 self.revision += 1
                 self.job.update(state='degraded' if self.job['errors'] else 'complete',
                                 phase='更新完成', elapsed_ms=elapsed, metrics=metrics, archive_revision=revision)
@@ -546,7 +584,12 @@ root.addEventListener('kpl-refresh-data',event=>{
   $('[data-session]').textContent=(D.capturedAt.slice(11,16)>='15:00'?'已收盘':'交易中')+' · 北京时间';
   $('[data-quality]').textContent=(D.ladderComplete?'涨停名单完整核验':'梯队本轮尚未完整核验')+' · '+D.boards.length+' 个板块';
   $('[data-footer]').textContent=D.source+' · 本轮观察 '+D.capturedAt.slice(11,19)+' · 交易时段每1分钟更新';
-  const times=Object.entries(D.sectionStatus||{}).map(([n,s])=>n+' '+(s.ok?'成功':'未更新')+' '+(s.last_success_at||s.received_at||'').slice(11,19)).join('；');
+  const names={market:'市场概况',emotion:'情绪强度',riseFall:'涨跌停',boards:'板块',drawdowns:'大幅回撤',tenDay:'10日榜'};
+  const clock=t=>t?t.slice(11,19):'未提供';
+  const times=Object.entries(D.sectionStatus||{}).map(([n,s])=>
+    (names[n]||n)+' '+(s.ok?'成功':'未更新')+' · 检查 '+clock(s.checked_at||s.received_at)+
+    ' · 上次成功 '+clock(s.last_success_at||(s.ok?s.received_at:null))+' · 行情时刻 '+clock(s.source_time)
+  ).join('；');
   $('[data-source-note]').textContent='涨停股价格、涨幅和成交额取自本轮涨停池；10日榜新增个股取自独立盘口，盘口信息单独标明来源时间。'+times;
   metrics();renderLoss();render();
 });
@@ -562,24 +605,24 @@ metrics();renderLoss();render();''')
     recent_js = (ROOT/'wind-ui.js').read_text(encoding='utf-8')
     return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>短线观察台</title><style>body{margin:0;padding:12px;background:#0a0e10}'
-            '#kpl-today [data-refresh]{background:#274d43;border-color:#4f7e70;--kt-ink:#ddf7ed;min-width:112px}'
-            '#kpl-today .kt-refresh-status{--kt-ink:#bed3ca;max-width:230px;white-space:normal}'
+            '<title>短线观察台</title><style>body{margin:0;padding:12px;background:var(--ui-base,#0a0e10)}'
+            '#kpl-today [data-refresh]{background:var(--ui-active,#274d43);border-color:var(--ui-edge,#4f7e70);--kt-ink:var(--ui-accent,#ddf7ed);min-width:112px}'
+            '#kpl-today .kt-refresh-status{--kt-ink:var(--ui-muted,#bed3ca);max-width:230px;white-space:normal}'
             '#kpl-today .kt-core-panel .kt-table-scroll{max-height:580px}'
             '#kpl-today .kt-tape{max-height:clamp(320px,calc(100vh - 340px),1050px)}'
             '#kpl-today .kt-core-panel .kt-table-scroll,#kpl-today .kt-tape{overflow-y:auto;'
-            'scrollbar-width:auto;scrollbar-color:#789295 #10181c;scrollbar-gutter:stable;overscroll-behavior-y:contain}'
+            'scrollbar-width:auto;scrollbar-color:var(--ui-edge,#789295) var(--ui-raised,#10181c);scrollbar-gutter:stable;overscroll-behavior-y:contain}'
             '#kpl-today .kt-core-panel .kt-table-scroll::-webkit-scrollbar,#kpl-today .kt-tape::-webkit-scrollbar{width:12px}'
-            '#kpl-today .kt-core-panel .kt-table-scroll::-webkit-scrollbar-track,#kpl-today .kt-tape::-webkit-scrollbar-track{background:#10181c}'
-            '#kpl-today .kt-core-panel .kt-table-scroll::-webkit-scrollbar-thumb,#kpl-today .kt-tape::-webkit-scrollbar-thumb{background:#789295;border:2px solid #10181c;border-radius:8px;min-height:36px}'
-            '#kpl-today .kt-core-panel .kt-table-scroll:focus-visible,#kpl-today .kt-tape:focus-visible{outline:2px solid #8cd9c8;outline-offset:-2px}'
-            '#kpl-today .kt-core-panel .kt-table button .kt-core-labels{--kt-ink:#edc17b;white-space:normal}'
+            '#kpl-today .kt-core-panel .kt-table-scroll::-webkit-scrollbar-track,#kpl-today .kt-tape::-webkit-scrollbar-track{background:var(--ui-raised,#10181c)}'
+            '#kpl-today .kt-core-panel .kt-table-scroll::-webkit-scrollbar-thumb,#kpl-today .kt-tape::-webkit-scrollbar-thumb{background:var(--ui-edge,#789295);border:2px solid var(--ui-raised,#10181c);border-radius:8px;min-height:36px}'
+            '#kpl-today .kt-core-panel .kt-table-scroll:focus-visible,#kpl-today .kt-tape:focus-visible{outline:2px solid var(--ui-accent,#8cd9c8);outline-offset:-2px}'
+            '#kpl-today .kt-core-panel .kt-table button .kt-core-labels{--kt-ink:var(--ui-warm,#edc17b);white-space:normal}'
             '#kpl-today .kt-core-panel .kt-table{font-size:14px}'
             '#kpl-today .kt-core-panel .kt-table th{font-size:12px}'
             '#kpl-today .kt-core-panel .kt-table button span{font-size:12px;max-width:125px;overflow:hidden;text-overflow:ellipsis}'
             '#kpl-today .kt-core-panel .kt-panel-note{font-size:12px;line-height:1.7}'
             '#kpl-today .kt-core-panel strong{font-weight:600}'
-            '@media(max-width:650px){body{padding:0}}'+recent_css+'</style></head><body>' + template
+            '@media(max-width:650px){body{padding:0}}'+recent_css+'</style>'+appearance_head()+'</head><body>' + template
             + '<script>' + (ROOT/'broadcast-card.js').read_text(encoding='utf-8') + '</script><script>' + bridge + '</script><script>'+recent_js+'</script></body></html>').encode()
 
 

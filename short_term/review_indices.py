@@ -66,7 +66,10 @@ def archive_indices(store, end, count):
             rows = closing_rows(response.json(), symbol, sessions)
             with store.connect() as db:
                 db.executemany(
-                    "INSERT OR REPLACE INTO review_indices VALUES(?,?,?,?,?)", rows
+                    """INSERT INTO review_indices VALUES(?,?,?,?,?)
+                       ON CONFLICT(day,symbol) DO UPDATE SET close=excluded.close,
+                       previous_close=excluded.previous_close,change=excluded.change
+                       WHERE close!=excluded.close OR previous_close!=excluded.previous_close OR change!=excluded.change""", rows
                 )
             if len(rows) < len(sessions):
                 errors.append(f"{symbol} 仅覆盖 {len(rows)}/{len(sessions)} 日")

@@ -1,5 +1,6 @@
 """Minute dashboard routes and collection lifecycle."""
 import asyncio
+import hashlib
 import secrets
 import threading
 from datetime import date
@@ -22,9 +23,11 @@ class Dashboard:
         root.mkdir(exist_ok=True, parents=True)
         from .review_store import ReviewStore
         self.review = ReviewStore(root)
+        from .review_node_quotes import NodeQuotes
+        self.node_quotes = NodeQuotes(self.review)
         self.archive = SnapshotArchive(root / 'refresh-history.sqlite3')
         self.engine = RefreshEngine(self.archive, {})
-        self.broadcast = BroadcastService(root / 'broadcast-original.sqlite3')
+        self.broadcast = BroadcastService(root / 'broadcast-original.sqlite3',verified_day=lambda: self.engine.verified_day)
         self.registry = WindStore(root / 'wind-core.sqlite3', root / 'recent-cores.sqlite3')
         self.recent = WindService(self.registry)
         self.quotes = FullPoolQuotes(root / 'core-quotes.sqlite3', self.registry)
@@ -73,11 +76,20 @@ def dashboard(request: Request):
 
 def authenticated_write(request: Request, app=Depends(dashboard)):
     if not secrets.compare_digest(request.headers.get('X-Preview-Token', '').encode(), app.token.encode()):
-        raise HTTPException(403, '刷新页面后重试')
+        raise HTTPException(403, '页面凭据已更新', headers={'X-Observatory-Token-Expired':'1'})
     return app
 
 
 router = APIRouter(prefix='/api/short-term')
+
+
+@router.get('/write-session')
+def write_session(request: Request, app=Depends(dashboard)):
+    # A same-origin script renews the same CSRF token initially delivered in the page.
+    if request.headers.get('X-Observatory-Handshake') != '1' or request.headers.get('Sec-Fetch-Site') == 'cross-site':
+        raise HTTPException(403, '需要来自当前观察台页面的请求')
+    return Response(encode({'token':app.token}), media_type='application/json',
+                    headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
 
 
 @router.get('/auction', response_class=HTMLResponse)
@@ -99,6 +111,28 @@ def replay_auction_rules(request: Request, day: date, body: dict = Body(...), de
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return replay(day.isoformat(), demo, request.app.state.data_dir, rules, compare_to)
+
+
+@router.get('/auction/status')
+def auction_status(request: Request, response: Response, day: date | None = None):
+    from .auction_recorder import archive_status
+    clock = now()
+    response.headers['Cache-Control'] = 'no-store'
+    return archive_status(request.app.state.data_dir,(day or clock.date()).isoformat(),clock)
+
+
+@router.get('/auction/data')
+def auction_result_data(request: Request, response: Response, day: date):
+    from .auction_page import payload
+    response.headers['Cache-Control'] = 'no-store'
+    return payload(day.isoformat(),False,request.app.state.data_dir)
+
+
+@router.get('/auction/paths')
+def auction_paths(request: Request, response: Response, day: date):
+    from .auction_paths import read_path_observation
+    response.headers['Cache-Control'] = 'no-store'
+    return read_path_observation(request.app.state.data_dir, day.isoformat())
 
 
 @router.get('/', response_class=HTMLResponse)
@@ -131,8 +165,13 @@ def storage(app=Depends(dashboard)):
 
 
 @router.get('/cores')
-def cores(app=Depends(dashboard)):
-    return app.recent.payload(app.view(), app.quotes)
+def cores(request: Request,app=Depends(dashboard)):
+    body=encode(app.recent.payload(app.view(),app.quotes))
+    tag='"'+app.engine.instance+':'+hashlib.sha256(body).hexdigest()+'"'
+    headers={'Cache-Control':'private, no-cache','ETag':tag}
+    if request.headers.get('if-none-match')==tag:
+        return Response(status_code=304,headers=headers)
+    return Response(body,media_type='application/json',headers=headers)
 
 
 @router.get('/cores/search')
@@ -146,26 +185,33 @@ def search(q: str, app=Depends(dashboard)):
 
 
 @router.get('/broadcast')
-def broadcast(day: date | None = None, app=Depends(dashboard)):
+def broadcast(request: Request,day: date | None = None, app=Depends(dashboard)):
     app.broadcast.touch()
-    return app.broadcast.payload((day or now().date()).isoformat())
+    selected=(day or now().date()).isoformat()
+    tag=f'"{app.broadcast.instance}:{selected}:{app.broadcast.revision}"'
+    if request.headers.get('if-none-match')==tag:
+        return Response(status_code=304,headers={'Cache-Control':'private, no-cache','ETag':tag})
+    data=app.broadcast.payload(selected)
+    tag=f'"{data["instance"]}:{selected}:{data["revision"]}"'
+    return Response(encode(data),media_type='application/json',headers={'Cache-Control':'private, no-cache','ETag':tag})
 
 
 @router.get('/broadcast/events')
-async def events(day: date | None = None, app=Depends(dashboard)):
+async def events(request: Request, day: date | None = None, cursor: str | None = None, app=Depends(dashboard)):
     if not app.streams.acquire(blocking=False):
         raise HTTPException(503, '直播订阅已满')
     app.broadcast.touch()
     async def stream():
-        previous = None
+        previous = request.headers.get('last-event-id') or cursor
         try:
             for _ in range(30):
                 if app.stop.is_set():
                     break
-                if previous != app.broadcast.revision:
-                    data = await asyncio.to_thread(app.broadcast.payload, (day or now().date()).isoformat())
-                    previous = data['revision']
-                    yield b'event: broadcast\ndata: ' + encode(data) + b'\n\n'
+                selected = (day or now().date()).isoformat()
+                if previous != f'{app.broadcast.instance}:{selected}:{app.broadcast.revision}':
+                    data = await asyncio.to_thread(app.broadcast.payload, selected)
+                    previous = f'{data["instance"]}:{selected}:{data["revision"]}'
+                    yield f'id: {previous}\nevent: broadcast\ndata: '.encode() + encode(data) + b'\n\n'
                 else:
                     yield b': heartbeat\n\n'
                 await asyncio.sleep(1)

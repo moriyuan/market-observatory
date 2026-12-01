@@ -109,7 +109,7 @@ function marketClock() {
   return new Date(Date.now()+8*3600000).toISOString();
 }
 function isToday() { return marketClock().slice(0,10)===D.day; }
-async function calculate(rules, compare) {
+async function calculate(rules, compare, signal) {
   const endpoint = new URL(location.href);
   endpoint.pathname = endpoint.pathname.replace(/\/$/,'')+'/rules/replay';
   endpoint.hash = ''; endpoint.search = '';
@@ -118,7 +118,7 @@ async function calculate(rules, compare) {
   const body = {rules};
   if (compare) body.compare_to = compare;
   const response = await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
-    cache:'no-store',body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
+    cache:'no-store',body:JSON.stringify(body),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(30000)]):AbortSignal.timeout(30000)});
   if (!response.ok) throw Error('试算服务返回 '+response.status);
   return response.json();
 }
@@ -222,30 +222,15 @@ try {
 } catch { persistenceNote='本机规则不可读取，使用标准规则'; }
 summary();
 
-// Only the ongoing real session polls. Replay dates and synthetic examples stay still.
-if (!D.demo && isToday()) {
-  async function poll() {
-    const clock = marketClock();
-    const time = clock.slice(11,19);
-    if (clock.slice(0,10)!==D.day) return;
-    if (time<'09:15:00') {
-      setTimeout(poll,Math.min(60000,Date.parse(D.day+'T09:15:00+08:00')-Date.now()+10));
-      return;
-    }
-    const version = generation;
-    try {
-      if (!busy) {
-        const {process} = await calculate(active);
-        if (version===generation && !busy) {
-          const fresh = process.events.filter(e=>Date.parse(e.observed_at)>watermark);
-          if (fresh.length) q('new-alerts').textContent = '新提醒　'+fresh.map(e=>
-            e.time+' '+(process.stocks[e.code]?.name||e.code)+' · '+name(e)).join('　');
-          watermark = Math.max(watermark,Date.parse(process.last_frame_at)||-Infinity);
-          renderProcess(process);
-        }
-      }
-    } catch { if(version===generation) q('new-alerts').textContent='更新失败 · 显示上次有效录制'; }
-    if (time<'09:25:12') setTimeout(poll,3000);
-  }
-  if (marketClock().slice(11,19)<'09:25:12') setTimeout(poll,3000);
-}
+updateProcess = async (silent, epoch, signal) => {
+  if (busy) return false;
+  const version = generation;
+  const {process} = await calculate(active,null,signal);
+  if (version!==generation || epoch!==wakeEpoch || busy || document.hidden) return false;
+  const fresh = process.events.filter(e=>Date.parse(e.observed_at)>watermark);
+  q('new-alerts').textContent = !silent && fresh.length ? '新提醒　'+fresh.map(e=>
+    e.time+' '+(process.stocks[e.code]?.name||e.code)+' · '+name(e)).join('　') : '';
+  watermark = Math.max(watermark,Date.parse(process.last_frame_at)||-Infinity);
+  renderProcess(process);
+  return true;
+};

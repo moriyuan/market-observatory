@@ -27,7 +27,7 @@ function trackSelect(code){
 }
 function trackPriority(){
  clearTimeout(tracking.priorityTimer);const row=trackingRow();if(!row||tracking.temporary)return;
- tracking.priorityTimer=setTimeout(()=>fetch('./tracking/select',{method:'POST',headers:{'Content-Type':'application/json','X-Preview-Token':'__REFRESH_TOKEN__'},body:JSON.stringify({code:row.code})}).catch(()=>{}),160);
+ tracking.priorityTimer=setTimeout(()=>(window.observatoryWake?.write||fetch)('./tracking/select',{method:'POST',headers:{'Content-Type':'application/json','X-Preview-Token':'__REFRESH_TOKEN__'},body:JSON.stringify({code:row.code})}).catch(()=>{}),160);
 }
 function trackNext(direction){
  if(tracking.busy)return;

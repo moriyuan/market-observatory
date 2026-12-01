@@ -2,15 +2,17 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="review-public-version" content="__PUBLIC_VERSION__">
   <link rel="icon" href="data:,"><title>__TITLE__ · 短线观察台</title>
   <style>/* REVIEW_STYLE */</style>
 </head>
 <body>
   <main class="full-chart">
     <header><div><a id="backReview" href="../review__ASOF__">‹ 返回复盘</a><h1>__TITLE__</h1></div>
-      <label>显示区间 <select id="chartRange"><option value="20">近 20 日</option><option value="60" selected>近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select></label>
+      <div class="curve-tools"><!-- OBSERVATORY_APPEARANCE --><label>显示区间 <select id="chartRange"><option value="20">近 20 日</option><option value="60" selected>近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select></label></div>
     </header>
     <div id="largeCurve" class="chart" aria-label="__TITLE__"></div>
+    <p id="chartSync" role="status"></p>
     <a href="#pointDetails">查看所选日明细 ↓</a>
     <div class="curve-by-day"><div id="pointDetails" aria-live="polite"></div><a id="visitPoint" href="../review__ASOF__">打开该日复盘</a></div>
   </main>
@@ -18,5 +20,6 @@
   <script type="application/json" id="curveModel">__MODEL__</script>
   <script>/* REVIEW_CHARTS */
     reviewCharts.drawPage(JSON.parse(document.getElementById('curveModel').textContent), '__KIND__');
+    reviewCharts.watchPage();
   </script>
 </body></html>

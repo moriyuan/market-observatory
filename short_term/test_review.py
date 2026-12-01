@@ -125,6 +125,132 @@ def view(client, day):
     return client.get("/api/short-term/review/data", params=dict(day=day)).json()
 
 
+def test_refill_uses_observation_date_preserves_pool_and_is_private(
+    client, monkeypatch
+):
+    from .review_node_quotes import PreviewSource, SourceError
+
+    day, start = DAYS[4], DAYS[0]
+    assert (
+        write(client, start, {"node": {"start": True, "confirmed": True}}).status_code
+        == 200
+    )
+    store = client.app.state.short_term.review
+    with store.connect() as db:
+        fact = store.get(db, "facts", day)
+        fact["stocks"] = []
+        store.put(db, "facts", day, fact)
+    seen = []
+
+    def window(self, requested, n, directory):
+        seen.append(requested)
+        if len(seen) == 2:
+            raise SourceError("供应商未归档")
+        code = "600111" if len(seen) == 1 else "600112"
+        return dict(
+            end=requested,
+            start=requested,
+            directory=[dict(code=code, name="样本", price=10, return_1d=0)],
+        )
+
+    monkeypatch.setattr(PreviewSource, "fetch_interval_leaders", window)
+    endpoint = "/api/short-term/review/node-quotes"
+    params = dict(day=day, start=start)
+    for known, added, missing in ((1, 1, 1), (1, 0, 1), (2, 1, 0), (2, 0, 0)):
+        res = client.post(endpoint, params=params)
+        assert res.status_code == 200
+        obj = res.json()
+        assert (obj["known"], obj["added"], obj["missing"]) == (known, added, missing)
+        assert [s["code"] for s in obj["members"]] == ["600111", "600112"]
+        assert obj["members"][0]["change"] == 0
+    assert seen == [day] * 3
+    assert (
+        client.post(
+            endpoint, params=params, headers={"X-Review-Key": "b" * 64}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            endpoint, params=params, headers={"X-Preview-Token": "wrong"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(endpoint, params=dict(start=start, day=DAYS[-1])).status_code == 422
+    )
+    assert len(view(client, day)["members"]) == 2
+
+
+def test_one_missing_interval_keeps_other_ranks_and_quotes(tmp_path):
+    from .review_sync import fetch_market
+    from .sources.base import SourceError
+
+    store = ReviewStore(tmp_path)
+    day = DAYS[4]
+    with store.connect() as db:
+        store.put(db, "heights", day, {"ten": {"name": "原榜首"}})
+        store.put(db, "universe", day, {"rows": {"600111": {"actual_turnover": 12}}})
+
+    class Intervals:
+        def fetch_interval_leaders(self, d, n, directory):
+            if n == 10:
+                raise SourceError("空区间")
+            row = dict(
+                code="600111", name="一", theme="芯片", price=22, **{f"return_{n}d": n}
+            )
+            return dict(
+                directory=[row],
+                rows=[row],
+                scope="测试",
+                basis="日历",
+                trading_days=[day],
+                universe_count=1,
+            )
+
+    fetch_market(store, Intervals(), day)
+    with store.connect() as db:
+        h = store.get(db, "heights", day)
+        assert h["ten"]["name"] == "原榜首" and h["twenty"]["return_20d"] == 20
+        q = store.get(db, "universe", day)["rows"]["600111"]
+        assert (q["change"], q["return_20d"], q["actual_turnover"]) == (1, 20, 12)
+
+
+def test_dated_sector_membership_includes_nonsealed_height_stock(client):
+    from .review_data import detail
+    from .sources.base import SourceError
+    from .ten_day_source import PreviewSource
+
+    day = DAYS[5]
+    source = PreviewSource()
+    pages = {0: [["600113", "仅20日"]], 1: [["600114", "边界"]]}
+    source._post = lambda host, params: {
+        "Day": [day],
+        "Count": 2,
+        "list": pages[params["Index"]],
+    }
+    try:
+        book = source.review_members(day, "801464")
+        source._post = lambda *args: {
+            "Day": [DAYS[3]],
+            "Count": 1,
+            "list": [["600113", "错日"]],
+        }
+        with pytest.raises(SourceError):
+            source.review_members(day, "801464")
+    finally:
+        source.close()
+    store = client.app.state.short_term.review
+    with store.connect() as db:
+        u = store.get(db, "universe", day)
+        u["theme_books"] = {"算力": book}
+        store.put(db, "universe", day, u)
+        result = detail(db, day, "算力")
+    assert result["membership_count"] == 2
+    assert [r["code"] for r in result["rows"]] == ["600113"]
+    assert result["rows"][0]["hits"] == ["20日 >50%"]
+
+
 def test_nodes_top_five_sources_and_isolation(client):
     for i, carrier in enumerate(["旧主线", "芯片", "算力", "机器人"]):
         assert write(

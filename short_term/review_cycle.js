@@ -97,16 +97,16 @@ const cycleTimeline = (() => {
         lane.replaceChildren();
         for (const row of $('archiveList').querySelectorAll('[aria-expanded]')) row.setAttribute('aria-expanded','false');
     }
-    async function open(start) {
+    async function open(start,signal) {
         collapse();
         const row = $('archiveList').querySelector('[data-archive-start="' + CSS.escape(start) + '"]');
         if (!row) { $('cycleMeta').textContent = '当前空间未找到所选周期'; return; }
         const serial = ticket;
         row.setAttribute('aria-busy','true');
         let result;
-        try { result = await api('archive?start=' + encodeURIComponent(start)); }
+        try { result = await api('archive?start=' + encodeURIComponent(start),null,signal); }
         finally { row.removeAttribute('aria-busy'); }
-        if (serial !== ticket) return;
+        if (signal?.aborted || serial !== ticket) return;
         opened = result;
         row.insertAdjacentElement('afterend', detailPanel);
         row.setAttribute('aria-expanded','true');
@@ -141,6 +141,35 @@ const cycleTimeline = (() => {
         refreshNode();
     };
     return {
+        async refreshMarkets(signal) {
+            if (!opened) return;
+            const start=opened.start, serial=ticket;
+            const result=await api('archive?start='+encodeURIComponent(start),null,signal);
+            if (signal.aborted || serial!==ticket || opened?.start!==start) return;
+            for (const day of result.days) {
+                const anchor=lane.querySelector('[data-cycle-day="'+CSS.escape(day.day)+'"]');
+                const existing=anchor?.closest('.cycle-stop');
+                const fragment=document.createElement('template');
+                fragment.innerHTML=card(day,start,data.day);
+                const fresh=fragment.content.firstElementChild;
+                if (!existing) {
+                    lane.append(fresh);
+                    continue;
+                }
+                for (const selector of ['.day-themes','.cycle-indices']) {
+                    const prior=existing.querySelector(selector), updated=fresh.querySelector(selector);
+                    if (prior.innerHTML===updated.innerHTML) continue;
+                    const expandedThemes=new Set([...prior.querySelectorAll('details[open]')].map(detail=>
+                        detail.closest('li')?.querySelector('.day-theme b')?.textContent));
+                    for (const detail of updated.querySelectorAll('details')) {
+                        detail.open=expandedThemes.has(detail.closest('li')?.querySelector('.day-theme b')?.textContent);
+                    }
+                    prior.replaceWith(updated);
+                }
+            }
+            opened.days=result.days;
+            controls();
+        },
         draw(model) {
             const list = $('archiveList');
             const rows = model.archives;
@@ -154,9 +183,9 @@ const cycleTimeline = (() => {
             if (active) { active.after(detailPanel); active.setAttribute('aria-expanded','true'); }
             else collapse();
         },
-        async restore() {
+        async restore(signal) {
             const start = new URL(location.href).searchParams.get('cycle');
-            if (start) await open(start);
+            if (start) await open(start,signal);
             else collapse();
         },
         editor(model, node) {

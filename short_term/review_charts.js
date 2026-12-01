@@ -10,15 +10,93 @@ const num = (v, end = '') => v == null ? '—' : Number(v).toLocaleString('zh-CN
     maximumFractionDigits: 2
 }) + end;
 const pct = v => num(v, '%');
+// Both chart windows and the workspace compare the cheap persistent public version.
+// A wake-up never starts an upstream collection or writes to a private workspace.
+function watchReviewPublication(state, update, status) {
+    const root = new URL('../',$('chartLibrary').src);
+    const timeout=12000;
+    let active, pending=false, retry, delay=2000;
+    const pipVisible=()=> {
+        const pip=window.documentPictureInPicture?.window;
+        return pip && !pip.closed && pip.document.visibilityState==='visible';
+    };
+    function invalidate() {
+        const old=active;
+        active=null;
+        pending=false;
+        clearTimeout(retry);
+        old?.controller.abort();
+    }
+    function suspend() {
+        if (!pipVisible()) invalidate();
+    }
+    async function check(reason) {
+        if (document.hidden && !pipVisible()) return;
+        if (navigator.onLine===false) { status('网络已断开，保留上次归档'); return; }
+        if (active) {
+            const resumed=['resume','pageshow','clockjump'].includes(reason);
+            if ((resumed && !pipVisible()) || Date.now()-active.started>=timeout) invalidate();
+            else { pending=true; return; }
+        }
+        const wanted=state();
+        if (!wanted) return;
+        clearTimeout(retry);
+        const controller=new AbortController();
+        const job={controller,started:Date.now()};
+        active=job;
+        const deadline=setTimeout(()=>controller.abort(),timeout);
+        try {
+            const url=new URL('version',root);
+            if(wanted.pin) url.searchParams.set('day',wanted.pin);
+            const response=await fetch(url,{cache:'no-store',signal:controller.signal});
+            if(!response.ok) throw new Error('version');
+            const pub=await response.json();
+            const current=state();
+            if(active!==job || !current || current.ticket!==wanted.ticket || current.pin!==wanted.pin) return;
+            controller.signal.throwIfAborted();
+            if(current.incomplete || pub.version!==current.version || pub.day!==current.day || ('latest' in current && pub.latest!==current.latest)) {
+                await update(pub,wanted,controller.signal);
+            }
+            else status('',pub);
+            if (active===job) delay=2000;
+        } catch {
+            if (active!==job) return;
+            status('归档暂未连通，保留上次数据，正在重试');
+            retry=setTimeout(check,delay);
+            delay=Math.min(delay*2,30000);
+        } finally {
+            clearTimeout(deadline);
+            if (active===job) {
+                active=null;
+                if(pending){pending=false;clearTimeout(retry);retry=setTimeout(check,0);}
+            }
+        }
+    }
+    window.observatoryWake?.subscribe(check);
+    window.addEventListener('review-pip-wake',e=>check(e.detail));
+    document.addEventListener('visibilitychange',()=>{ if (document.hidden) suspend(); });
+    document.addEventListener('freeze',suspend);
+    window.addEventListener('pagehide',suspend);
+    window.addEventListener('offline',()=>{
+        invalidate();
+        status('网络已断开，保留上次归档');
+    });
+    setInterval(check,60000);
+}
 /* Match the legacy canvas charts while keeping the daily journal on its selected date. */
 const reviewCharts = (() => {
-    const palette = {
+    const light = {
         ice: '#4a7a9a',
         climax: '#c8842a',
         boards: '#36583e',
         ten: '#b0523c',
-        twenty: '#6a6993'
+        twenty: '#6a6993', background:'#fafbf6', ink:'#485348', muted:'#70786e', grid:'#e6e9df',
+        tip:'#ffffff', handle:'#36583e', selection:'rgba(54,88,62,.12)'
     };
+    const dark = {ice:'#8bc8ed',climax:'#f0b96e',boards:'#96dcc0',ten:'#f4a695',twenty:'#c9b9fa',
+        background:'#182124',ink:'#e8eeeb',muted:'#abbbb4',grid:'#354440',tip:'#222e30',
+        handle:'#86b49d',selection:'rgba(126,177,151,.19)'};
+    const colors = () => document.documentElement.dataset.appearance === 'light' ? light : dark;
     const dimensions = {
         ice: [
             ['breadth', '下跌广度'],
@@ -44,8 +122,7 @@ const reviewCharts = (() => {
         ]
     };
     const instances = new Map();
-    const cache = new Map();
-    let model, selectionId = 0;
+    let model, expanded, pageKind, lastRange;
     const base = new URL('../', $('chartLibrary').src);
     const isScore = kind => kind === 'scorechart';
 
@@ -72,7 +149,7 @@ const reviewCharts = (() => {
             return '<div><h4>' + (k === 'ice' ? '冰点维度' : '高潮维度') + '　' + subs.size + '/' + dimensions[k].length + '</h4><dl>' + dimensions[k].map(([id, label]) => {
                 const item = subs.get(id);
                 return '<div><dt>' + label + '</dt><dd>' + (item ? num(item.score) + ' 分' : '待补') + '</dd>' +
-                    (item ? '<small>' + safe(observations(item)) + '</small>' : '') + '</div>';
+                    '<small>' + safe(item ? observations(item) : score.missing_reasons?.[id] || '') + '</small></div>';
             }).join('') + '</dl></div>';
         }).join('') + '</div></div>';
     }
@@ -80,24 +157,28 @@ const reviewCharts = (() => {
     function heightDetail(r) {
         return '<div class="curve-readout"><strong>' + safe(r.day) + '</strong><dl>' + [
             ['最高连板', num(r.boards, ' 板'), [r.leaders?.join('、') || '名单待补',r.board_source].filter(Boolean).join(' · ')],
-            ['10 日区间榜首', pct(r.ten?.return_10d), r.ten?.name],
-            ['20 日区间榜首', pct(r.twenty?.return_20d), r.twenty?.name]
+            ['10 日区间榜首', pct(r.ten?.return_10d), rankCaption(r.ten)],
+            ['20 日区间榜首', pct(r.twenty?.return_20d), rankCaption(r.twenty)]
         ].map(([title, value, name]) => '<div><dt>' + title + '</dt><dd>' + value + '</dd><small>' + safe(name || '名单待补') + '</small></div>').join('') + '</dl></div>';
     }
 
-    function getScore(day) {
-        if (day === model.day) return Promise.resolve(model.score);
-        if (!cache.has(day)) {
-            if (cache.size >= 80) cache.delete(cache.keys().next().value);
-            cache.set(day, fetch(new URL('score?day=' + encodeURIComponent(day), base)).then(response => {
-                if (!response.ok) throw new Error('分项读取失败');
-                return response.json();
-            }).catch(err => {
-                cache.delete(day);
-                throw err;
-            }));
-        }
-        return cache.get(day);
+    function rankCaption(rank) {
+        return rank ? [rank.name,rank.source || '开盘啦区间榜',rank.count ? num(rank.count) + ' 只' : ''].filter(Boolean).join(' · ') : '';
+    }
+
+    function scoreTip(row) {
+        const source = {kline:'日K近似回补', pool:'涨跌停池'}[row.source] || row.source;
+        const section = (key, title) => {
+            const items = row.subs?.[key] || [];
+            const have = new Set(items.map(item => item.key));
+            const missing = dimensions[key].filter(([id]) => !have.has(id)).map(([, name]) => name);
+            return '<h4 class="' + key + '">' + title + '</h4>' + items.map(item =>
+                '<div>' + safe(item.name || dimensions[key].find(([id])=>id===item.key)?.[1] || item.key) + ' <b>' + num(item.score) + '</b>（' + safe(observations(item)) + '）</div>'
+            ).join('') + (missing.length ? '<small>缺项：' + safe(missing.join('、')) + '</small>' : '');
+        };
+        return '<div class="score-tip"><div>' + safe(row.day) + (source ? '（' + safe(source) + '）' : '') +
+            '</div><div>冰点 <b>' + num(row.ice) + '</b> · 高潮 <b>' + num(row.climax) + '</b></div>' +
+            section('ice','冰点维度') + section('climax','高潮维度') + '</div>';
     }
 
     function scoreLines(rows, key, color) {
@@ -152,6 +233,7 @@ const reviewCharts = (() => {
     }
 
     function heightLines(rows) {
+        const palette = colors();
         return [
             ['boards', '最高连板', 'top'],
             ['ten', '10 日榜首', 'top'],
@@ -197,7 +279,8 @@ const reviewCharts = (() => {
         }));
     }
 
-    function option(kind, rows, range, large) {
+    function option(kind, rows, range, large, tooltipParent) {
+        const palette = colors();
         const scores = isScore(kind);
         const bounds = range || {
             startValue: Math.max(0, rows.length - Number($('chartRange').value)),
@@ -207,19 +290,20 @@ const reviewCharts = (() => {
             type: 'value',
             minInterval: 1,
             axisLabel: {
-                color: '#74796e',
+                color: palette.muted,
                 fontSize: 10
             },
             splitLine: {
                 lineStyle: {
-                    color: '#e6e9df'
+                    color: palette.grid
                 }
             }
         };
         const series = scores ? [...scoreLines(rows, 'ice', palette.ice), ...scoreLines(rows, 'climax', palette.climax)] : heightLines(rows);
         return {
             animation: false,
-            backgroundColor: '#fafbf6',
+            backgroundColor: palette.background,
+            textStyle: {color: palette.ink},
             grid: {
                 left: 37,
                 right: scores ? 28 : 55,
@@ -232,7 +316,7 @@ const reviewCharts = (() => {
                 data: scores ? ['冰点分', '高潮分'] : ['最高连板', '10 日榜首', '20 日榜首'],
                 textStyle: {
                     fontSize: 11,
-                    color: '#485348'
+                    color: palette.ink
                 }
             },
             xAxis: {
@@ -246,7 +330,7 @@ const reviewCharts = (() => {
                     show: false
                 },
                 axisLabel: {
-                    color: '#777e72',
+                    color: palette.muted,
                     fontSize: 10,
                     formatter: s => s.slice(5),
                     hideOverlap: true
@@ -281,12 +365,12 @@ const reviewCharts = (() => {
                 ...bounds,
                 borderColor: 'transparent',
                 backgroundColor: 'rgba(54,88,62,.05)',
-                fillerColor: 'rgba(54,88,62,.12)',
+                fillerColor: palette.selection,
                 handleStyle: {
-                    color: '#36583e'
+                    color: palette.handle
                 },
                 moveHandleStyle: {
-                    color: '#36583e'
+                    color: palette.handle
                 },
                 dataBackground: {
                     lineStyle: {
@@ -298,48 +382,46 @@ const reviewCharts = (() => {
                 },
                 textStyle: {
                     fontSize: 9,
-                    color: '#757b70'
+                    color: palette.muted
                 }
             }],
             tooltip: {
                 trigger: 'axis',
                 triggerOn: 'mousemove|click',
-                confine: true,
-                appendToBody: false,
+                confine: false,
+                appendTo: tooltipParent || 'body',
+                backgroundColor: palette.tip,
+                borderColor: palette.grid,
+                textStyle: {color:palette.ink},
+                transitionDuration: 0,
                 enterable: large,
                 hideDelay: 150,
                 className: 'curve-tip',
-                formatter: (ps, ticket, callback) => {
+                formatter: ps => {
                     const row = rows[ps[0]?.dataIndex];
                     if (!row) return '';
                     if (!scores) return heightDetail(row);
-                    if (row.day === model.day) return scoreDetail(row.day, model.score);
-                    getScore(row.day).then(s => callback(ticket, scoreDetail(row.day, s))).catch(() => callback(ticket, safe(row.day) + ' · 暂时无法读取分项'));
-                    return safe(row.day) + ' · 正在读取分项';
+                    return scoreTip(row);
                 }
             },
             series
         };
     }
 
-    function selectPoint(kind, row) {
-        const ticket = ++selectionId;
+    function selectPoint(kind, row, remember=true) {
         const review = new URL('../review', base);
         review.searchParams.set('day', row.day);
         $('visitPoint').href = review;
         const address = new URL(location.href);
-        address.searchParams.set('point', row.day);
-        history.replaceState(null, '', address);
+        if (remember) {
+            address.searchParams.set('point', row.day);
+            history.replaceState(null, '', address);
+        }
         if (!isScore(kind)) {
             $('pointDetails').innerHTML = heightDetail(row);
             return;
         }
-        $('pointDetails').textContent = row.day + ' · 正在读取分项';
-        getScore(row.day).then(score => {
-            if (ticket === selectionId) $('pointDetails').innerHTML = scoreDetail(row.day, score);
-        }).catch(() => {
-            if (ticket === selectionId) $('pointDetails').textContent = '分项暂不可用';
-        });
+        $('pointDetails').innerHTML = scoreDetail(row.day, row);
     }
 
     function makeChart(host, kind, range) {
@@ -355,11 +437,13 @@ const reviewCharts = (() => {
                 if (!chart.isDisposed() && element.clientWidth) chart.resize();
             });
             observer.observe(element);
-            if (host !== 'largeCurve') chart.group = 'review-curves';
+            if (host !== 'largeCurve') chart.on('datazoom', () => {
+                const other = instances.get(host === 'scorechart' ? 'heightchart' : 'scorechart');
+                const zoom = chart.getOption().dataZoom[0];
+                other?.dispatchAction({type:'dataZoom',start:zoom.start,end:zoom.end}, {silent:true});
+            });
         }
-        chart.setOption(option(kind, rows, range, host === 'largeCurve'), {
-            notMerge: true
-        });
+        renderOption(chart,option(kind, rows, range, host === 'largeCurve'));
         if (host === 'largeCurve') {
             const zr = chart.getZr();
             if (chart._reviewClick) zr.off('click', chart._reviewClick);
@@ -394,8 +478,161 @@ const reviewCharts = (() => {
         return url;
     }
 
-    // Leave the browser in charge of activating the links, including on touch and
-    // keyboard. The canvas event system is only used to resolve the trading date.
+    function visibleDays(chart) {
+        const settings = chart?.getOption(), zoom = settings?.dataZoom?.[0];
+        const axis = settings?.xAxis?.[0]?.data;
+        return axis && zoom ? [axis[zoom.startValue],axis[zoom.endValue]] : [];
+    }
+
+    function dateRange(days, rows) {
+        if (!days?.[0] || !days[1] || !rows.length) return undefined;
+        const start = rows.findIndex(r => r.day >= days[0]), end = rows.findLastIndex(r => r.day <= days[1]);
+        return start >= 0 && end >= start ? {startValue:start, endValue:end} : undefined;
+    }
+
+    function renderOption(chart, settings) {
+        const selected = chart.getOption()?.legend?.[0]?.selected;
+        if (selected) settings.legend.selected = selected;
+        chart.setOption(settings,{notMerge:true});
+    }
+
+    function updatePoint(view, row) {
+        view.point = row?.day;
+        view.root.querySelector('[data-curve-date]').textContent = row ? '交易日 ' + row.day : '尚无归档';
+        view.root.querySelector('[data-curve-details]').innerHTML = !row ? '' :
+            isScore(view.kind) ? scoreDetail(row.day,row) : heightDetail(row);
+    }
+
+    function paintExpanded(view, range, point) {
+        const rows = model.series;
+        view.root.querySelector('[data-curve-title]').textContent = isScore(view.kind) ? '冰点分 × 高潮分' : '市场高度';
+        renderOption(view.chart,option(view.kind,rows,dateRange(range,rows),true,view.root));
+        updatePoint(view, rows.find(r=>r.day===point) || rows.at(-1));
+    }
+
+    function mountViewer(view, container, lib, days, point) {
+        const doc = container.ownerDocument;
+        view.root = doc.importNode($('curveViewer').content.firstElementChild,true);
+        container.replaceChildren(view.root);
+        const find = selector => view.root.querySelector(selector);
+        const plot = find('[data-expanded-plot]');
+        view.chart = lib.init(plot);
+        view.observer = new doc.defaultView.ResizeObserver(() => {
+            if (!view.chart.isDisposed() && plot.clientWidth) view.chart.resize();
+        });
+        view.observer.observe(plot);
+        view.chart.getZr().on('click',e => {
+            const row = rowAt(view.chart,model.series,e.offsetX,e.offsetY);
+            if (row) {
+                view.followPoint=false;
+                updatePoint(view,row);
+            }
+        });
+        const range = find('[data-curve-range]');
+        let selectingRange=false;
+        range.onchange = () => {
+            if (!range.value) return;
+            selectingRange=true;
+            try {
+                view.chart.dispatchAction({type:'dataZoom',startValue:Math.max(0,model.series.length - Number(range.value)),endValue:model.series.length-1});
+            } finally { selectingRange=false; }
+        };
+        view.chart.on('datazoom',()=>{ if(!selectingRange) range.value=''; });
+        const close = find('[data-close]');
+        close.onclick = () => view.pip ? view.pip.close() : $('curveDialog').close();
+        const pin = find('[data-pin]');
+        pin.hidden = !!view.pip || !window.documentPictureInPicture || !window.isSecureContext || window.top!==window;
+        pin.onclick = () => pinViewer(view,pin);
+        paintExpanded(view,days,point);
+        close.focus({preventScroll:true});
+    }
+
+    function release(view) {
+        view.observer?.disconnect();
+        view.chart?.dispose();
+        view.root?.remove();
+    }
+
+    function endViewer(view) {
+        release(view);
+        if (expanded === view) {
+            expanded = null;
+            view.opener.focus({preventScroll:true});
+        }
+    }
+
+    async function pinViewer(view, button) {
+        const status = view.root.querySelector('[data-curve-status]');
+        let pip;
+        button.disabled=true;
+        try {
+            pip=await window.documentPictureInPicture.requestWindow({width:720,height:560});
+            const doc=pip.document;
+            doc.documentElement.lang='zh-CN';
+            doc.title=isScore(view.kind)?'冰点分 × 高潮分':'市场高度';
+            doc.body.className='curve-pip';
+            for (const style of document.querySelectorAll('head style, head link[rel="stylesheet"]')) {
+                doc.head.appendChild(doc.importNode(style,true));
+            }
+            // The child chart owns its document's events and tooltips. Its only
+            // script is the already-cached ECharts library; no workspace is loaded.
+            await new Promise((resolve,reject) => {
+                const script=doc.createElement('script');
+                script.src=$('chartLibrary').src;
+                const closed = () => reject(new Error('closed'));
+                pip.addEventListener('pagehide',closed,{once:true});
+                script.onload=()=>{pip.removeEventListener('pagehide',closed);resolve();};
+                script.onerror=()=>{pip.removeEventListener('pagehide',closed);reject(new Error('load'));};
+                doc.head.appendChild(script);
+            });
+            if (expanded!==view || !$('curveDialog').open || pip.closed) {
+                pip.close(); return;
+            }
+            const next={kind:view.kind,opener:view.opener,followPoint:view.followPoint,pip};
+            doc.documentElement.dataset.appearance=document.documentElement.dataset.appearance || 'dark';
+            mountViewer(next,doc.body,pip.echarts,visibleDays(view.chart),view.point);
+            expanded=next;
+            const wake=()=>window.dispatchEvent(new Event('review-pip-wake'));
+            pip.addEventListener('focus',wake);
+            pip.addEventListener('online',wake);
+            const tick=pip.setInterval(wake,60000);
+            pip.addEventListener('pagehide',()=>pip.clearInterval(tick),{once:true});
+            pip.addEventListener('pagehide',()=>endViewer(next),{once:true});
+            doc.addEventListener('keydown',e=>{if(e.key==='Escape')pip.close();});
+            release(view);
+            $('curveDialog').close();
+        } catch {
+            if (pip && !pip.closed) pip.close();
+            if (expanded===view) status.textContent='置顶小窗未打开，可继续在这里查看。';
+        } finally {
+            button.disabled=false;
+        }
+    }
+
+    function expand(kind, row, opener) {
+        const days=visibleDays(instances.get(kind));
+        if (expanded?.pip && !expanded.pip.closed) {
+            expanded.kind=kind;
+            expanded.opener=opener;
+            expanded.followPoint=!row;
+            paintExpanded(expanded,days,row?.day || model.day);
+            expanded.pip.document.title=isScore(kind)?'冰点分 × 高潮分':'市场高度';
+            expanded.pip.focus();
+            return;
+        }
+        const dialog=$('curveDialog');
+        const view={kind,opener,followPoint:!row};
+        dialog.showModal();
+        mountViewer(view,dialog,echarts,days,row?.day || days[1] || model.day);
+        expanded=view;
+        dialog.onclose=()=>{ if(!dialog.open && expanded===view) endViewer(view); };
+        dialog.onclick=e=>{
+            if(e.target!==dialog) return;
+            const r=dialog.getBoundingClientRect();
+            if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) dialog.close();
+        };
+    }
+
     function bindLinks(kind) {
         const chart = instances.get(kind);
         const plot = $(kind).closest('a');
@@ -412,36 +649,50 @@ const reviewCharts = (() => {
         chart.on('datazoom', updateLinks);
         plot.addEventListener('dragstart', e => e.preventDefault());
         plot.addEventListener('pointerdown', e => { pointerStart = [e.clientX, e.clientY]; });
-        plot.addEventListener('pointercancel', () => { pointerStart = null; });
+        plot.addEventListener('pointercancel', () => { pointerStart = [Infinity,Infinity]; });
         plot.addEventListener('click', e => {
-            if (!e.detail) { updateLinks(); return; }
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            if (!e.detail) { expand(kind,null,plot); return; }
             const rect = $(kind).getBoundingClientRect();
             const x = e.clientX - rect.left, y = e.clientY - rect.top;
             const dragged = pointerStart && Math.hypot(e.clientX - pointerStart[0], e.clientY - pointerStart[1]) > 6;
             pointerStart = null;
-            if (dragged || y < 35 || y >= rect.height - 28) {
-                e.preventDefault(); // Legend, slider and drag remain chart controls.
-                return;
-            }
-            plot.href = pageAddress(kind, rowAt(chart, model.series, x, y));
+            if (dragged) return;
+            const row = rowAt(chart,model.series,x,y);
+            if (row) expand(kind,row,plot);
         }, true);
     }
 
     function draw(data) {
-        if (model?.day !== data.day) cache.clear();
-        model = data;
+        const previous=model;
+        const largeDays=expanded && visibleDays(expanded.chart);
+        const rangeSetting=$('chartRange').value;
+        const retainZoom=previous?.day===data.day && rangeSetting===lastRange;
+        lastRange=rangeSetting;
+        model = {day:data.day,series:data.series};
         for (const kind of ['scorechart', 'heightchart']) {
             if (typeof echarts === 'undefined') {
                 $(kind).textContent = '图表组件加载失败，请刷新页面';
                 continue;
             }
-            makeChart(kind, kind);
+            makeChart(kind, kind, retainZoom ? dateRange(visibleDays(instances.get(kind)),data.series) : undefined);
             bindLinks(kind);
         }
-        if (typeof echarts !== 'undefined') echarts.connect('review-curves');
+        if(expanded) {
+            const last=previous?.series.at(-1)?.day;
+            const follow=expanded.followPoint && expanded.point===last;
+            if (largeDays[1]===last && model.series.at(-1)?.day!==last) {
+                const span=previous.series.length-previous.series.findIndex(r=>r.day===largeDays[0]);
+                largeDays[0]=model.series[Math.max(0,model.series.length-span)]?.day;
+                largeDays[1]=model.series.at(-1)?.day;
+            }
+            paintExpanded(expanded,largeDays,follow ? model.series.at(-1)?.day : expanded.point);
+        }
     }
 
     function drawPage(data, kind) {
+        pageKind=kind;
         model = data;
         if (typeof echarts === 'undefined' || !data.series.length) {
             $('largeCurve').textContent = data.series.length ? '图表组件加载失败，请刷新页面' : '暂无该区间的收盘归档';
@@ -453,18 +704,48 @@ const reviewCharts = (() => {
         const range = start >= 0 && end >= start ? {startValue:start, endValue:end} : null;
         const chart = makeChart('largeCurve', kind, range);
         const point = data.series.find(r => r.day === q.get('point')) || data.series.at(-1);
-        selectPoint(kind, point);
-        chart.on('datazoom', () => {
+        selectPoint(kind, point, false);
+        if (chart._reviewZoom) chart.off('datazoom',chart._reviewZoom);
+        chart._reviewZoom=() => {
             const zoom = chart.getOption().dataZoom[0];
             const url = new URL(location.href);
             url.searchParams.set('from', days[zoom.startValue]);
             url.searchParams.set('to', days[zoom.endValue]);
             history.replaceState(null, '', url);
-        });
+        };
+        chart.on('datazoom',chart._reviewZoom);
         $('chartRange').onchange = () => chart.dispatchAction({
             type:'dataZoom',startValue:Math.max(0, days.length - Number($('chartRange').value)), endValue:days.length-1
         });
     }
 
-    return {draw, drawPage, scoreDetail};
+    function watchPage() {
+        let version=document.querySelector('meta[name="review-public-version"]').content;
+        const pin=new URL(location.href).searchParams.get('day');
+        const status=(text)=>{$('chartSync').textContent=text;};
+        watchReviewPublication(()=>({ticket:0,pin,version,day:model?.day}),async (pub,wanted,signal)=>{
+            const url=new URL('chart-data',base);
+            if (pin) url.searchParams.set('day',pin);
+            const response=await fetch(url,{cache:'no-store',signal});
+            if (!response.ok) throw new Error('chart-data');
+            const packet=await response.json();
+            if (signal.aborted) return;
+            drawPage(packet,pageKind);
+            version=packet.publication.version;
+            status('');
+        },status);
+    }
+
+    window.addEventListener('observatory-themechange',()=>{
+        if(!model) return;
+        for (const [host,chart] of instances) {
+            const kind=host==='largeCurve'?pageKind:host;
+            makeChart(host,kind,dateRange(visibleDays(chart),model.series));
+        }
+        if(expanded){
+            if(expanded.pip) expanded.pip.document.documentElement.dataset.appearance=document.documentElement.dataset.appearance;
+            paintExpanded(expanded,visibleDays(expanded.chart),expanded.point);
+        }
+    });
+    return {draw, drawPage, scoreDetail, watchPage};
 })();

@@ -3,6 +3,40 @@ from datetime import datetime, timedelta
 import pytest
 
 from .test_fast_preview import engine, preview
+from .test_fast_preview import Fake
+
+
+def test_restarted_engine_sends_new_generation_even_if_revision_repeats(engine):
+    second = preview.RefreshEngine(engine.archive, {}, Fake())
+    try:
+        old, new = engine.state(), second.state()
+        assert old['revision'] == new['revision'] == 1
+        assert old['instance'] != new['instance'] == second.data()['instance']
+        assert datetime.fromisoformat(new['server_time']).date().isoformat() == new['server_day']
+    finally:
+        second.close()
+
+
+def test_partial_new_day_never_inherits_yesterday_and_empty_days_restore_last_valid(engine):
+    previous=engine.data()['data']
+    today=preview.now().date()
+    yesterday=(today-timedelta(days=1)).isoformat()
+    previous['date']=yesterday
+    previous['market']={'SZJS':998}
+    engine.archive.save(yesterday,'test','',{},previous,{})
+    feed={'ok':True, 'data':{'values':{'SZJS':12,'XDJS':34}}, 'received_at':today.isoformat()+'T09:31:00+08:00'}
+    day=today.isoformat()
+    partial=engine._view({'market':feed},previous,day,[],False)
+    assert partial['hasMarketData'] and partial['noData'] and partial['date']==day
+    assert partial['market']['SZJS']==12 and not partial['riseFall'] and not partial['stocks']
+    empty=engine._view({},previous,day,[],False)
+    assert empty['noData'] and not empty['hasMarketData']
+    engine.archive.save(day,'test','',{},empty,{})
+    cold=preview.RefreshEngine(engine.archive,{},Fake())
+    try:
+        assert cold.data()['data']['date']==yesterday
+    finally:
+        cold.close()
 
 
 @pytest.mark.parametrize('result',[{}, {'joined_existing_job':True}, {'reused_recent_result':True}])

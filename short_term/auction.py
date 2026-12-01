@@ -1,9 +1,10 @@
 """Read recorded opening auctions and replay limit-up bid changes in time order."""
-from collections import defaultdict, deque
+from collections import defaultdict, deque, OrderedDict
 from datetime import datetime, time, timedelta, timezone
 import json
 import math
 import re
+import threading
 
 TZ = timezone(timedelta(hours=8))
 RULES = dict(single_yuan=10_000_000, single_pct=20, window_yuan=20_000_000,
@@ -38,7 +39,7 @@ def local_time(value):
 def stock_rows(snapshot, day):
     raw = snapshot['records']
     if (snapshot.get('complete_for_response') is not True or
-            snapshot.get('trade_date') != day or not isinstance(raw, list) or
+            snapshot.get('trade_date') != day or not isinstance(raw, list) or not raw or
             snapshot.get('row_count', len(raw)) != len(raw) or
             snapshot.get('amount_unit', 'CNY yuan') != 'CNY yuan'):
         raise ValueError('incomplete frame')
@@ -54,12 +55,41 @@ def stock_rows(snapshot, day):
     return rows
 
 
+_row_cache = OrderedDict()
+_row_lock = threading.Lock()
+_row_cost = 0
+
+
+def recorded_rows(path, day):
+    """Retain normalized rows only. A replaced or corrected vendor file gets a new key."""
+    global _row_cost
+    stat = path.stat()
+    key = (path,day,stat.st_size,stat.st_mtime_ns,stat.st_ino)
+    with _row_lock:
+        cached = _row_cache.get(key)
+        if cached is not None:
+            _row_cache.move_to_end(key)
+            return cached[0]
+    rows = stock_rows(json.loads(path.read_text(encoding='utf-8-sig'))['snapshot'],day)
+    weight = max(1,len(rows))
+    with _row_lock:
+        if key not in _row_cache and weight <= 40_000:
+            _row_cache[key] = rows,weight
+            _row_cost += weight
+            while _row_cost > 40_000 or len(_row_cache) > 240:
+                _, (_, cost) = _row_cache.popitem(last=False)
+                _row_cost -= cost
+    return rows
+
+
 def read_runs(root, day):
     frames, rejected = [], 0
     if not root.is_dir():
         return frames, rejected
     # Run names use the UTC start instant. Filter on the recorded trading date.
     for directory in sorted(root.iterdir()):
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}',directory.name) and directory.name!=day:
+            continue
         cycles = directory / 'cycles.ndjson'
         if not cycles.is_file():
             continue
@@ -86,11 +116,13 @@ def read_runs(root, day):
                                 or cycle.get('source_date_matches') is False or cycle.get('source_date', day) != day):
                             raise ValueError('bad cycle')
                         received = local_time(cycle['received_at'])
-                        if received < ts or received.date() != ts.date():
+                        if received < ts or received.date() != ts.date() or (received-ts).total_seconds()>5:
                             raise ValueError('invalid receipt time')
+                        if ts.time()<time(9,25)<=received.time():
+                            raise ValueError('undated book received across opening match')
                         file = directory / 'snapshots' / f'{seq:06d}.json'
                         if file.is_file():
-                            rows = stock_rows(json.loads(file.read_text(encoding='utf-8-sig'))['snapshot'], day)
+                            rows = recorded_rows(file,day)
                         elif cycle.get('changed') is not False or rows is None or seq != prior_seq + 1:
                             raise ValueError('missing snapshot')
                         frames.append((ts, directory.name, seq, rows))
@@ -130,7 +162,8 @@ def scan(frames, rules=None):
         if not '09:15:00' <= t < '09:25:10' or (run,seq) in seen_frames or (previous and ts<=previous[0]):
             continue
         seen_frames.add((run, seq))
-        if ts.time() <= time(9,25):
+        before_match = ts.time() <= time(9,25)
+        if before_match:
             opening_bids, opening_bid_time = rows, t
         if first_time is None:
             first_time = t
@@ -160,12 +193,12 @@ def scan(frames, rules=None):
             if code in tracked:
                 peak = tracked[code]
                 if amount >= peak['amount']:
-                    if peak['active']:
+                    if peak['active'] and before_match:
                         state(code, '恢复至跟踪峰值', amount)
                     if amount > peak['amount']:
                         peak.update(amount=amount,time=t)
                     peak['active'] = False
-                elif not peak['active'] and amount*100 < peak['amount']*(100-cfg['drop_pct']):
+                elif before_match and not peak['active'] and amount*100 < peak['amount']*(100-cfg['drop_pct']):
                     emit('峰值回落', '回落', code, peak['amount'], amount, peak['time'])
                     peak['active'] = True
             fresh_entry = code not in first_seen and amount > 0 and amount >= cfg['entry_yuan']
@@ -176,7 +209,7 @@ def scan(frames, rules=None):
                 trail.popleft()
             old = before_rows.get(code,{}).get('amount')
             choices = []
-            if continuous and t<='09:25:00':
+            if continuous and before_match:
                 if old and amount>old and amount>=cfg['min_bid_yuan']:
                     checks = [('单次加单',previous[0],old,cfg['single_yuan'],cfg['single_pct'])]
                     point = next((p for p in reversed(trail) if (ts-p[0]).total_seconds()>=30),None)

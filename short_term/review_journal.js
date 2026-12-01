@@ -126,7 +126,7 @@ const reviewJournal = (() => {
             saving = false;
             close();
             history.replaceState({...history.state,cycleLeft:$('cycleDays').scrollLeft},'',location.href);
-            await load(data.day,false);
+            await load(data.day,false,followLatest);
             message('已保存');
         } catch (error) {
             if (dialog.open) $('journalError').textContent = error.message;

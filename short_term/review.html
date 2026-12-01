@@ -2,11 +2,12 @@
 /* REVIEW_STYLE */</style></head><body>
 <header class="site"><!-- OBSERVATORY_NAV --><button id="workspace">私人复盘空间</button></header>
 <main>
-<header class="pagehead"><div><h1>收盘复盘</h1><p id="asof">正在读取归档…</p></div><div class="dates"><button id="prev" aria-label="上个交易日">‹</button><input id="day" type="date" aria-label="复盘交易日"><button id="next" aria-label="下个交易日">›</button></div></header>
+<header class="pagehead"><div><h1>收盘复盘</h1><p id="asof">正在读取归档…</p><small id="reviewSyncStatus" role="status"></small></div><div class="dates"><button id="followReview" aria-pressed="false">跟随最新</button><button id="prev" aria-label="上个交易日">‹</button><input id="day" type="date" aria-label="复盘交易日"><button id="next" aria-label="下个交易日">›</button></div></header>
 <div id="message" role="status" aria-live="polite"></div>
+<p id="storageStatus" role="status"></p>
 <div id="content" hidden>
 <div class="charts">
-  <section class="curve-card"><header><h2>市场情绪</h2><div class="curve-tools"><select id="chartRange" aria-label="两图显示区间"><option value="20">近 20 日</option><option value="60" selected>近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select><a class="curve-link" data-enlarge="scorechart" target="_blank" rel="noopener" href="./review/chart?kind=emotion__DAY_QUERY__">新标签打开 ↗</a></div></header>
+  <section class="curve-card"><header><h2>冰点分 × 高潮分</h2><div class="curve-tools"><select id="chartRange" aria-label="两图显示区间"><option value="20">近 20 日</option><option value="60" selected>近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select><a class="curve-link" data-enlarge="scorechart" target="_blank" rel="noopener" href="./review/chart?kind=emotion__DAY_QUERY__">新标签打开 ↗</a></div></header>
     <div id="scores" class="numbers"></div><a class="curve-plot" aria-label="打开市场情绪大图" href="./review/chart?kind=emotion__DAY_QUERY__"><div id="scorechart" class="chart"></div></a>
     <details><summary>当日冰点与高潮分项</summary><div id="dims"></div></details></section>
   <section class="curve-card"><header><h2>市场高度</h2><a class="curve-link" data-enlarge="heightchart" target="_blank" rel="noopener" href="./review/chart?kind=height__DAY_QUERY__">新标签打开 ↗</a></header>
@@ -34,11 +35,21 @@
 <label>赚钱形式</label><div id="forms" class="pills"></div><label>龙头与代表标的<input id="lead" placeholder="代码或名称，可记录多个"></label><div id="tagLinks"></div><label>今日赚钱效应与判断依据<textarea id="assessment" rows="2"></textarea></label>
 <button id="confirmNode" class="accent">确认当日节点与载体</button></section></div>
 <section id="dailyJournal"><header><div><h2>当日盘面与赚钱效应</h2><p id="journalDate"></p></div><button id="editDaily" class="accent">编辑当日记录</button></header><div id="dailyContent"></div></section>
-<section><header><h2>节点日涨停股跟踪</h2><span id="poolMeta"></span></header><div id="nodePool"></div></section>
+<section><header><div><h2>节点日涨停股跟踪</h2><span id="poolMeta"></span></div><button id="fillQuotes" type="button" disabled>补取全池报价</button></header><p id="poolStatus" role="status" aria-live="polite"></p><div id="nodePool"></div></section>
 <section><header><div><h2>次日交易计划</h2><p id="planMeta"></p></div><span id="saveStatus"></span></header><div id="priorPlan"></div><div id="plan" class="plan"></div><label>原计划与实际表现<textarea id="comparison" rows="2"></textarea></label>
 <div class="actions"><button id="save">保存草稿</button><button id="confirmPlan" class="accent">确认次日计划</button><button id="planOpportunity">为目标日登记机会</button><button id="history">查看历史版本</button></div></section>
 <section><header><div><h2>模式内机会</h2><p>按信号交易日登记，分别记录规则模拟与实际执行。</p></div><button id="newTrade" class="accent">登记机会</button></header><div id="trades"></div><div id="statistics"></div></section>
 </div></main>
+<dialog id="curveDialog" aria-label="放大复盘曲线"></dialog>
+<template id="curveViewer">
+<section class="curve-viewer">
+  <header><div><h2 data-curve-title></h2><span data-curve-date></span></div>
+  <div class="curve-tools"><label>显示区间 <select data-curve-range><option value="">当前区间</option><option value="20">近 20 日</option><option value="60">近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select></label>
+  <button type="button" data-pin hidden>置顶小窗</button><button type="button" data-close>关闭</button></div></header>
+  <p data-curve-status role="status"></p><div class="expanded-plot" data-expanded-plot></div>
+  <div data-curve-details aria-live="polite"></div>
+</section>
+</template>
 <dialog id="drawer"><header><h2 id="drawerTitle"></h2><button id="close" aria-label="关闭">关闭</button></header><div id="drawerBody"></div></dialog>
 <dialog id="journalDialog" aria-labelledby="journalTitle"><header><h2 id="journalTitle"></h2></header>
 <form id="journalForm"><div id="journalFields"></div><p id="journalError" role="alert"></p><div class="actions"><button class="accent" id="journalSave" type="submit">保存</button><button id="journalCancel" type="button">取消</button><button id="journalVersions" type="button">修改记录</button></div><div id="journalHistory"></div></form></dialog>

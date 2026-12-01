@@ -35,8 +35,19 @@ def test_standalone_dashboard(tmp_path, monkeypatch):
             assert [(a.text, a.get('href'), a.get('aria-current')) for a in nav] == expected
         assert client.get('/api/short-term/live').json()['data']['noData']
         assert client.get('/api/short-term/status').json()['automatic']['interval_seconds'] == 60
-        for resource in ('cores', 'storage', 'broadcast'):
-            assert client.get('/api/short-term/' + resource).status_code == 200
+        assert client.get('/api/short-term/storage').status_code == 200
+        for resource in ('cores','broadcast'):
+            url='/api/short-term/'+resource
+            result=client.get(url)
+            assert result.status_code==200
+            again=client.get(url, headers={'If-None-Match':result.headers['etag']})
+            assert again.status_code==304 and not again.content
+        handshake='/api/short-term/write-session'
+        assert client.get(handshake).status_code==403
+        assert client.get(handshake, headers={'X-Observatory-Handshake':'1','Sec-Fetch-Site':'cross-site'}).status_code==403
+        session=client.get(handshake, headers={'X-Observatory-Handshake':'1','Sec-Fetch-Site':'same-origin'})
+        assert session.status_code==200 and 'no-store' in session.headers['cache-control']
+        assert session.json()['token'] in page.text
         assert client.post('/api/short-term/cores', json={'action':'remove','codes':['600001']}).status_code == 403
         assert client.get('/', headers={'Host':'invalid.example'}).status_code == 400
         assert (tmp_path / 'refresh-history.sqlite3').is_file()

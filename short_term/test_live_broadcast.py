@@ -111,6 +111,35 @@ def test_single_shared_background_request(tmp_path):
     finally:s.close()
 
 
+def test_zero_viewer_schedule_persists_each_minute_and_pauses_outside_session(tmp_path,monkeypatch):
+    from . import live_broadcast as live
+    current=datetime(2026,11,20,10,0,tzinfo=TZ)
+    s=BroadcastService(tmp_path/'live.db',Source([]),verified_day=lambda:'2026-11-20')
+    ticks=0
+    attempts=[]
+    def request():
+        s.last_attempt=ticks
+        attempts.append(ticks)
+    monkeypatch.setattr(live.time,'monotonic',lambda:ticks)
+    monkeypatch.setattr(s,'request',request)
+    try:
+        for ticks in range(1801):
+            s.schedule_tick(current+timedelta(seconds=ticks))
+        assert attempts==list(range(0,1801,60))
+        for hour,minute in ((11,31),(12,30),(15,11)):
+            ticks+=60
+            s.schedule_tick(current.replace(hour=hour,minute=minute))
+        assert len(attempts)==31
+        s.schedule_tick(current.replace(hour=15,minute=5))
+        assert len(attempts)==32
+        ticks+=60
+        s.schedule_tick(current+timedelta(days=1))
+        s.schedule_tick(current+timedelta(days=3))
+        assert len(attempts)==32
+    finally:
+        s.close()
+
+
 def test_page_contains_no_analysis_or_model_entry():
     from . import terminal as m
     seed=json.loads(Path(__file__).with_name('test-seed.json').read_text(encoding='utf-8'))

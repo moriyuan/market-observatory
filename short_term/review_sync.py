@@ -3,6 +3,7 @@
 import argparse
 import gzip
 import json
+import os
 import sqlite3
 import zlib
 from contextlib import closing
@@ -16,6 +17,8 @@ from .review_quotes import enrich_turnover
 from .review_indices import archive_indices
 from .sources.base import SourceError
 from .ten_day_source import PreviewSource
+from .review_tdx import SOURCE as TDX_SOURCE, apply_day
+from .review_themes import enrich_themes
 
 
 def save_scores(store, rows, *, fill_only=False):
@@ -121,6 +124,8 @@ def ingest(store, fact, ranking=None, *, fill_only=False):
         db.execute("BEGIN IMMEDIATE")
         if fill_only and store.get(db, "facts", day):
             return
+        old = store.get(db, "facts", day, {})
+        fact = {**{k: v for k, v in old.items() if k.startswith(("legacy_", "kline_", "leaders_")) or k == "emotion_pool"}, **fact}
         store.put(db, "facts", day, fact)
         store.calendar(db, fact.get("calendar", []))
         h = store.get(db, "heights", day, {})
@@ -231,8 +236,12 @@ def fetch_market(store, source, day):
     if len(sessions) >= 20 and sessions[0] == day:
         source._ranking_calendar = (day, sessions)
     for window in (1, 10, 20):
-        result = source.fetch_interval_leaders(day, window, directory=True)
-        windows[window] = result
+        try:
+            windows[window] = source.fetch_interval_leaders(day, window, directory=True)
+        except SourceError:
+            continue
+    if not windows:
+        raise SourceError("开盘啦该日三个区间均无可核验目录")
     merged = {}
     for window, result in windows.items():
         key = f"return_{window}d"
@@ -244,24 +253,23 @@ def fetch_market(store, source, day):
             if window == 1:
                 item["price"] = r["price"]
     with store.connect() as db:
-        existing = store.get(db, "universe", day, {}).get("rows", {})
+        db.execute("BEGIN IMMEDIATE")
+        u = store.get(db, "universe", day, {})
+        existing = u.setdefault("rows", {})
         for c, r in merged.items():
-            if existing.get(c, {}).get("actual_turnover") is not None:
-                r["actual_turnover"] = existing[c]["actual_turnover"]
-        store.put(
-            db,
-            "universe",
-            day,
-            dict(
-                rows=merged,
-                scope=windows[20]["scope"],
-                basis=windows[20]["basis"],
-                complete=set(r["code"] for r in windows[10]["directory"])
-                == set(r["code"] for r in windows[20]["directory"]),
-            ),
-        )
+            item = existing.setdefault(c, {})
+            if "tdx_fields" in item:
+                item["tdx_fields"] = [k for k in item["tdx_fields"] if k not in r]
+            item.update(r)
+        latest = windows[max(windows)]
+        u.update(scope=latest["scope"],basis=latest["basis"])
+        if 10 in windows and 20 in windows:
+            u["complete"] = {r["code"] for r in windows[10]["directory"]} == {r["code"] for r in windows[20]["directory"]}
+        store.put(db,"universe",day,u)
         h = store.get(db, "heights", day, {})
-        h.update(ten=windows[10]["rows"][0], twenty=windows[20]["rows"][0])
+        for window, key in ((10,"ten"),(20,"twenty")):
+            if window in windows:
+                h[key] = dict(windows[window]["rows"][0],source="开盘啦区间榜",count=windows[window]["universe_count"])
         store.put(db, "heights", day, h)
         for result in windows.values():
             store.calendar(db, result["trading_days"])
@@ -272,7 +280,7 @@ def history_close(store, source, day):
     grouped = {}
     for theme in packet["themes"]:
         for s in theme["stocks"]:
-            grouped.setdefault(
+            item = grouped.setdefault(
                 s["code"],
                 dict(
                     code=s["code"],
@@ -284,6 +292,8 @@ def history_close(store, source, day):
                     reason=s["reason_full"],
                 ),
             )
+            if theme["name"] not in item.setdefault("dated_themes",[]):
+                item["dated_themes"].append(theme["name"])
     stats = packet["stats"]
     mood = source.fetch_emotion(day)
     rise = source.fetch_rise_fall(day)
@@ -364,14 +374,13 @@ def compute_scores(store):
             def series(key):
                 return [p[key] for p in past if p and p.get(key) is not None]
 
-            ice = _ice_dims(
-                breadth, boards, None, None, series("limit_down"), yesterday
-            )
+            leaders, basis = f.get("leaders_close"), f.get("leaders_basis")
+            ice = _ice_dims(breadth, boards, leaders, basis, series("limit_down"), yesterday)
             high = _climax_dims(
                 breadth,
                 boards,
-                None,
-                None,
+                leaders,
+                basis,
                 f.get("highest"),
                 promote,
                 series("limit_up"),
@@ -391,8 +400,12 @@ def compute_scores(store):
                     ice=_sum(ice),
                     climax=_sum(high),
                     subs=dict(ice=ice, climax=high),
-                    source="开盘啦收盘池 · 已取得分项",
-                    version="close-pool-v1",
+                    source="开盘啦收盘池 + 原系统收盘行情" if f.get("legacy_close_revision") else "开盘啦收盘池 · 已取得分项",
+                    missing_reasons={
+                        "leaders": "当日核心池名单未留档" if "emotion_pool" not in f else "有效龙头不足三只或缺昨日梯队",
+                        "drawdown": "缺完整沪深非 ST 的当日最高价、收盘价及涨跌幅",
+                    },
+                    version="close-pool-legacy-quotes-v1" if f.get("legacy_close_revision") else "close-pool-v1",
                     published=False,
                 ),
             )
@@ -475,6 +488,7 @@ def run(
     board_history=None,
     index_days=0,
     close_history=None,
+    market_archive=None,
 ):
     root.mkdir(parents=True, exist_ok=True)
     store = ReviewStore(root)
@@ -501,6 +515,26 @@ def run(
             latest = db.execute("SELECT MAX(day) FROM facts").fetchone()[0]
             days = [latest] if latest else []
     errors = []
+    legacy_api = os.environ.get("SHORT_TERM_REVIEW_LEGACY_QUOTES_URL")
+    leaders_api = os.environ.get("SHORT_TERM_REVIEW_LEGACY_LEADERS_URL")
+    score_api = os.environ.get("SHORT_TERM_REVIEW_LEGACY_SCORE_URL")
+    if score_api and days:
+        import requests
+        try:
+            resp = requests.get(score_api.rstrip("/")+"/api/emotion-score",params={"limit":600},timeout=12)
+            resp.raise_for_status()
+            selected = set(days)
+            save_scores(store,[r for r in resp.json()["rows"] if r["date"] in selected])
+        except (requests.RequestException, KeyError, ValueError) as exc:
+            errors.append("旧双分接口: "+type(exc).__name__)
+    archive = Path(market_archive or os.environ.get("SHORT_TERM_REVIEW_TDX_DB") or root / "review-market.sqlite3")
+    if market_archive:
+        if not archive.is_file():
+            raise ValueError("指定的通达信行情库不存在")
+        with store.connect() as db:
+            archive_days = [r[0] for r in db.execute("SELECT day FROM facts ORDER BY day")]
+        for archive_day in archive_days:
+            apply_day(store,archive,archive_day)
     for day in days:
         valid_day(day)
         try:
@@ -509,7 +543,29 @@ def run(
             if not exists:
                 history_close(store, source, day)
             if market:
-                fetch_market(store, source, day)
+                fallback = apply_day(store, archive, day)
+                if legacy_api:
+                    import requests
+                    from .review_legacy_http import apply_close, current_pool, public_close
+                    try:
+                        with requests.Session() as session:
+                            snapshot = public_close(session,legacy_api,day)
+                            apply_close(store,snapshot)
+                            if leaders_api:
+                                pool = current_pool(session,leaders_api,day)
+                                if pool is not None:
+                                    apply_close(store,snapshot,pool)
+                    except (requests.RequestException, ValueError, KeyError) as exc:
+                        errors.append(f"{day} 原系统收盘快照: {type(exc).__name__}")
+                try:
+                    fetch_market(store, source, day)
+                except SourceError:
+                    if not fallback:
+                        raise
+                try:
+                    enrich_themes(store,source,day)
+                except SourceError as exc:
+                    errors.append(f"{day} 历史板块: {type(exc).__name__}")
                 if day == datetime.now(TZ).date().isoformat():
                     enrich_turnover(store, source, day)
         except Exception as exc:
@@ -524,16 +580,20 @@ def run(
                 )
             ]
         for i, d in list(enumerate(sessions))[-height_days:]:
-            if i < 19:
-                continue
             source._ranking_calendar = (
                 d,
                 list(reversed(sessions[max(0, i - 29) : i + 1])),
             )
             with store.connect() as db:
                 h = store.get(db, "heights", d, {})
+            if archive.is_file() and (not h.get("ten") or not h.get("twenty")):
+                apply_day(store, archive, d)
+                with store.connect() as db:
+                    h = store.get(db,"heights",d,{})
+            if i < 19:
+                continue
             for window, key in ((10, "ten"), (20, "twenty")):
-                if h.get(key):
+                if h.get(key) and h[key].get("source") != TDX_SOURCE:
                     continue
                 try:
                     packet = source.fetch_interval_leaders(d, window)
@@ -567,6 +627,7 @@ if __name__ == "__main__":
     parser.add_argument("--close-history", type=Path, help="补入缺失日期的已核验收盘涨停池，JSON 或 gzip")
     parser.add_argument("--day", action="append", default=[])
     parser.add_argument("--market", action="store_true")
+    parser.add_argument("--market-archive", type=Path, help="按复盘库已归档交易日批量补入经过核验的沪深京日线与区间排名")
     parser.add_argument("--index-days", type=int, choices=range(1, 501), metavar="1..500", default=0,
                         help="补齐最近指定数量交易日的三大指数收盘涨跌幅")
     parser.add_argument("--height-days", type=int, default=0)
@@ -586,4 +647,5 @@ if __name__ == "__main__":
         args.board_history,
         args.index_days,
         args.close_history,
+        args.market_archive,
     )

@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .api import authenticated_write
-from .navigation import with_navigation
+from .navigation import with_appearance, with_navigation
 from .review_data import chart_series, dashboard_data, detail, node_lookup
 from .review_store import Conflict, owner_id
 from .review_archives import (
@@ -183,23 +183,26 @@ def page(request: Request, day: date | None = None):
     )
 
 
+def public_chart_snapshot(store, requested):
+    with store.connect() as db:
+        db.execute("BEGIN")
+        publication = store.publication(db, requested)
+        asof = publication["day"]
+        return publication, dict(
+            day=asof,
+            series=chart_series(db, asof) if asof else [],
+            score=store.get(db, "scores", asof, {}) if asof else {},
+        )
+
+
 @router.get("/chart", response_class=HTMLResponse)
 def chart_page(
     request: Request, kind: Literal["emotion", "height"], day: date | None = None
 ):
     store = request.app.state.short_term.review
-    with store.connect() as db:
-        if day:
-            asof = day.isoformat()
-        else:
-            dates = store.dates(db)
-            asof = dates[-1] if dates else None
-        model = dict(
-            day=asof,
-            series=chart_series(db, asof) if asof else [],
-            score=store.get(db, "scores", asof, {}) if asof else {},
-        )
-    template = (ROOT / "review_chart.html").read_text(encoding="utf-8")
+    publication, model = public_chart_snapshot(store, day.isoformat() if day else None)
+    asof = publication["day"]
+    template = with_appearance((ROOT / "review_chart.html").read_text(encoding="utf-8"))
     for slot, filename in (
         ("REVIEW_STYLE", "review.css"),
         ("REVIEW_CHARTS", "review_charts.js"),
@@ -210,6 +213,7 @@ def chart_page(
     title = "市场情绪" if kind == "emotion" else "市场高度"
     return HTMLResponse(
         template.replace("__TITLE__", title)
+        .replace("__PUBLIC_VERSION__", publication["version"])
         .replace("__KIND__", "scorechart" if kind == "emotion" else "heightchart")
         .replace("__ASOF__", "?day=" + asof if asof else "")
         .replace(
@@ -241,16 +245,36 @@ def data(
     request: Request,
     day: date | None = None,
     overview: bool = False,
+    market_only: bool = False,
     user=Depends(owner),
 ):
-    with request.app.state.short_term.review.connect() as db:
+    store = request.app.state.short_term.review
+    requested = day.isoformat() if day else None
+    with store.connect() as db:
         db.execute("BEGIN")
         result = dashboard_data(
-            db, user, day.isoformat() if day else None, include_track=not overview
+            db, user, requested, include_track=not (overview or market_only)
         )
+        result["publication"] = store.publication(db, requested)
+        if market_only:
+            return {k: v for k, v in result.items() if k not in ("note", "calendar", "prevPlan")}
         if overview:
             result["archives"] = directory(db, user)
         return result
+
+
+@router.get("/version")
+def public_version(request: Request, day: date | None = None):
+    store = request.app.state.short_term.review
+    with store.connect() as db:
+        db.execute("BEGIN")
+        return store.publication(db, day.isoformat() if day else None)
+
+
+@router.get("/chart-data")
+def chart_data(request: Request, day: date | None = None):
+    pub, model = public_chart_snapshot(request.app.state.short_term.review, day.isoformat() if day else None)
+    return dict(**model, publication=pub)
 
 
 @router.get("/archive")
@@ -402,6 +426,19 @@ def pool(request: Request, day: date, revision: int | None = None):
             complete=bool(fact.get("complete")),
             versions=versions,
         )
+
+
+@router.post("/node-quotes")
+def refill_pool(day: date, start: date, user=Depends(owner), app=Depends(authenticated_write)):
+    clock = now()
+    if day > clock.date() or (day == clock.date() and clock.hour < 15):
+        raise HTTPException(422,"只能补取已收盘的观察日")
+    try:
+        return app.node_quotes.refill(user, day.isoformat(), start.isoformat())
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
+    except Conflict as exc:
+        raise HTTPException(409,str(exc)) from exc
 
 
 @router.get("/history")

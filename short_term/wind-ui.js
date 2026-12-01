@@ -15,7 +15,11 @@ pane.innerHTML=`<div class="rc-tools"><button data-w-add>＋增加</button><butt
 const dialog=document.createElement('dialog');dialog.className='rc-dialog';dialog.setAttribute('aria-label','增加近期核心');
 dialog.innerHTML=`<h3>增加近期核心</h3><p>输入代码、名称、拼音简写或全拼，选择证券后添加。</p><label>搜索股票<input data-w-query autocomplete="off" maxlength="60" placeholder="例如 北纬 / BWKJ / 002148"></label><div class="rc-search-results" data-w-results></div><p data-w-chosen>尚未选择证券</p><label>备注<textarea data-w-note maxlength="300"></textarea></label><p data-w-feedback role="status"></p><footer><button data-w-cancel>取消</button><button data-w-confirm disabled>添加</button></footer>`;
 root.append(dialog);const d=s=>dialog.querySelector(s);
-async function api(url,body){const response=await fetch(url,body?{signal:AbortSignal.timeout(6000),method:'POST',headers:{'Content-Type':'application/json','X-Preview-Token':'__REFRESH_TOKEN__'},body:JSON.stringify(body)}:{cache:'no-store',signal:AbortSignal.timeout(6000)});const result=await response.json();if(!response.ok)throw Error(result.error||'请求未完成');return result;}
+async function api(url,body){
+  const send=(body&&window.observatoryWake?.write)||fetch;
+  const response=await send(url,body?{signal:AbortSignal.timeout(6000),method:'POST',headers:{'Content-Type':'application/json','X-Preview-Token':'__REFRESH_TOKEN__'},body:JSON.stringify(body)}:{cache:'no-store',signal:AbortSignal.timeout(6000)});
+  const result=await response.json();if(!response.ok)throw Error(result.error||'请求未完成');return result;
+}
 const message=t=>$('[data-w-message]').textContent=t;
 function rows(){if(!data)return [];let values=(removed?data.removed:data.rows).slice();const q=$('[data-w-filter]').value.trim().toLowerCase(),kind=$('[data-w-source]').value;values=values.filter(r=>(!q||r.name.toLowerCase().includes(q)||r.code.includes(q))&&(!kind||r.sources.some(s=>s.kind===kind)));const sort=$('[data-w-sort]').value;if(sort!=='source'){const field=sort==='ten'?'return_10d':'return_20d';values.sort((a,b)=>{const av=sort==='change'?a.quote?.change:a[field],bv=sort==='change'?b.quote?.change:b[field];return valid(av)&&valid(bv)?bv-av:valid(av)?-1:valid(bv)?1:a.code.localeCompare(b.code);});}return values;}
 function detail(r){const v=r.detail||{},bars=v.bars||[];return `<tr><td colspan="5" class="rc-details"><p>${r.sources.map(s=>`${esc(s.label)}${s.rank?'第'+s.rank+'名':''} · ${esc(s.day||s.at?.slice(0,10))}`).join('<br>')}</p><p>题材：${esc(r.theme||'未提供')}<br>首次加入：${esc(r.first_seen||'—')}<br>备注：${esc(r.note||'无')}</p><p>${esc(v.message||'展开后后台读取近期日线')} · 已获取 ${bars.length} 个交易日<br>${esc(v.adjustment||'')}</p>${bars.length?`<div class="wc-bars"><table><thead><tr><th>日期</th><th>开</th><th>收</th><th>高</th><th>低</th></tr></thead><tbody>${bars.slice().reverse().map(b=>`<tr><td>${esc(b.day)}</td><td>${b.open}</td><td>${b.close}</td><td>${b.high}</td><td>${b.low}</td></tr>`).join('')}</tbody></table></div>`:''}<p>10/20日列仅展示已获取的区间涨幅；“—”表示未获取，不能当作0。资金、封单等未核验字段不展示。</p></td></tr>`;}
@@ -25,12 +29,45 @@ function render(){if(!data)return;const scroll=$('.rc-scroll'),oldTop=scroll.scr
  const c=data.counts;$('[data-w-count]').textContent=`风向标 ${c.wind} · 10日前五 ${c.ten} · 20日前五 ${c.twenty} · 自动并集 ${c.automatic_union} · 人工 ${c.manual} · 已移除 ${c.excluded} · 实际 ${c.shown} 只`;
  panel.querySelector('[data-recent-count]').textContent=c.shown;$('[data-w-removed]').textContent=`已移除 ${c.excluded}`;$('[data-w-removed]').setAttribute('aria-pressed',String(removed));$('[data-w-bulk]').textContent=removed?'恢复选中':'删除选中';$('[data-w-bulk]').disabled=busy||!selected.size;
  const check=$('[data-w-all]');check.checked=!!values.length&&values.every(r=>selected.has(r.code));check.indeterminate=values.some(r=>selected.has(r.code))&&!check.checked;
- $('[data-w-status]').innerHTML=Object.entries(data.sources).map(([k,v])=>`<p><b>${labels[k]}</b>：${v.status?.state==='ready'?'获取成功':'本轮未更新'}；名单交易日 ${esc(v.packet?.day||'尚未取得')}；${v.packet?.total||0}只<br>检查 ${esc(v.status?.checked_at?.replace('T',' ').slice(0,19)||'等待中')} ${esc(v.status?.message||'')}</p>`).join('')+`<p>${esc(data.basis)}</p><p>市场交易日 ${esc(data.market_day)}。来源日期不同于市场交易日或本轮失败时，按旧快照阅读；收盘数据不会标成今日实时。风向标使用已核验801225名单，四分类未单独核验。</p><p>名称目录 ${data.directory?.count||data.directory?.identities||'—'} 只；未命中可输入六位代码核验。人工排除跨日、重启保留。</p>`;
+ const sourceTime=value=>esc(value?.replace('T',' ').slice(0,19)||'未提供');
+ $('[data-w-status]').innerHTML=Object.entries(data.sources).map(([k,v])=>
+   `<p><b>${labels[k]}</b> · ${v.status?.state==='ready'?'获取成功':'本轮未更新'} · 名单交易日 ${esc(v.packet?.day||'尚未取得')} · ${v.packet?.total??'—'}只<br>检查 ${sourceTime(v.status?.checked_at)} · 最近成功 ${sourceTime(v.packet?.received_at)} · 行情时刻 ${sourceTime(v.packet?.source_time)} ${esc(v.status?.message||'')}</p>`
+ ).join('')+`<p>${esc(data.basis)}</p><p>市场交易日 ${esc(data.market_day)}。来源日期不同于市场交易日或本轮失败时，按旧快照阅读；收盘数据不会标成今日实时。风向标使用已核验801225名单，四分类未单独核验。</p><p>名称目录 ${data.directory?.count||data.directory?.identities||'—'} 只；未命中可输入六位代码核验。人工排除跨日、重启保留。</p>`;
  const failures=Object.values(data.sources).filter(v=>v.status?.state!=='ready'||v.packet?.day!==data.market_day).length;
  if(failures)$('[data-w-count]').textContent+=` · ${failures}路待更新/旧快照`;
  const progress=data.quote_refresh;$('[data-w-quotes]').textContent=`报价 ${progress.completed||0}/${progress.total||0} · 更新 ${progress.updated||0} · 失败 ${progress.failed||0}。名单和报价独立后台刷新，详情点击名称查看。`;
 }
-async function load(){if(loading)return;loading=true;try{data=await api('./cores');selected=new Set([...selected].filter(c=>(removed?data.removed:data.rows).some(r=>r.code===c)));render();root.dispatchEvent(new CustomEvent('kpl-recent-data',{detail:data}));if(data.ten_day)root.dispatchEvent(new CustomEvent('kpl-recent-ranking',{detail:data.ten_day}));}catch(e){message(e.message);root.dispatchEvent(new CustomEvent('kpl-recent-error'));}finally{loading=false;}}
+let quoteRequest=null, quoteTag=null, loadAgain=false, connectionFailed=false;
+async function load(recheck=false){
+ if(loading){
+   if(recheck){loadAgain=true;quoteRequest.abort();}
+   return;
+ }
+ loading=true;
+ const controller=quoteRequest=new AbortController();
+ try{
+   const response=await fetch('./cores',{cache:'no-store',headers:quoteTag?{'If-None-Match':quoteTag}:{},
+     signal:AbortSignal.any([controller.signal,AbortSignal.timeout(6000)])});
+   if(controller.signal.aborted)return;
+   if(response.status!==304&&!response.ok)throw Error('核心行情连接失败');
+   if(connectionFailed){
+     message('');connectionFailed=false;
+     if(response.status===304&&data)root.dispatchEvent(new CustomEvent('kpl-recent-data',{detail:data}));
+   }
+   if(response.status===304)return;
+   const latest=await response.json();
+   if(controller.signal.aborted)return;
+   data=latest;quoteTag=response.headers.get('ETag');
+   selected=new Set([...selected].filter(c=>(removed?data.removed:data.rows).some(r=>r.code===c)));
+   render();root.dispatchEvent(new CustomEvent('kpl-recent-data',{detail:data}));
+   if(data.ten_day)root.dispatchEvent(new CustomEvent('kpl-recent-ranking',{detail:data.ten_day}));
+ }catch(e){
+   if(!controller.signal.aborted){connectionFailed=true;message('核心行情连接中断 · 保留已获取的报价和时点');root.dispatchEvent(new CustomEvent('kpl-recent-error'));}
+ }finally{
+   loading=false;quoteRequest=null;
+   if(loadAgain){loadAgain=false;if(!document.hidden&&navigator.onLine!==false)void load();}
+ }
+}
 function switchTab(next){tab=next;pane.hidden=next!=='recent';panel.querySelector('[data-core-scope]').classList.toggle('rc-hidden',next==='recent');panel.querySelector('.kt-table-scroll').classList.toggle('rc-hidden',next==='recent');panel.querySelector('[data-core-note]').classList.toggle('rc-hidden',next==='recent');panel.querySelectorAll('[data-core-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.coreTab===next)));if(next==='recent')load();}
 async function mutate(action,codes,note=''){if(busy)return false;busy=true;render();try{await api('./cores',{action,codes,note});selected.clear();message(action==='remove'?'已移除，刷新不会自动加回。':action==='add'?'已添加，后台正在补齐报价和近期日线。':'已恢复。');await load();return true;}catch(e){message(e.message);d('[data-w-feedback]').textContent=e.message;return false;}finally{busy=false;render();}}
 panel.querySelectorAll('[data-core-tab]').forEach(b=>b.onclick=()=>switchTab(b.dataset.coreTab));
@@ -45,5 +82,10 @@ d('[data-w-query]').oninput=()=>{clearTimeout(timer);const gen=++generation;chos
 d('[data-w-results]').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b)return;chosen=JSON.parse(b.dataset.pick);d('[data-w-chosen]').textContent=chosen.name+' '+chosen.code;d('[data-w-confirm]').disabled=false;};
 d('[data-w-cancel]').onclick=()=>{generation++;dialog.close();};dialog.addEventListener('cancel',()=>generation++);
 d('[data-w-confirm]').onclick=async()=>{if(!chosen||busy)return;d('[data-w-confirm]').disabled=true;const ok=await mutate('add',[chosen.code],d('[data-w-note]').value.trim());if(ok){generation++;dialog.close();}else d('[data-w-confirm]').disabled=false;};
-if(new URLSearchParams(location.search).get('core')==='recent')switchTab('recent');load();setInterval(()=>{if(!document.hidden&&!dialog.open)load();},5000);
+if(new URLSearchParams(location.search).get('core')==='recent')switchTab('recent');
+window.observatoryWake?.subscribe(()=>load(true));
+function offline(){quoteRequest?.abort();connectionFailed=true;message('网络离线 · 保留已获取的报价和时点');}
+window.addEventListener('offline',offline);
+if(navigator.onLine===false)offline();else load();
+setInterval(()=>{if(!document.hidden&&!dialog.open&&navigator.onLine!==false)load();},5000);
 })();

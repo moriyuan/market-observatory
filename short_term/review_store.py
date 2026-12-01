@@ -42,6 +42,7 @@ class ReviewStore:
                 CREATE TABLE IF NOT EXISTS review_indices(day TEXT, symbol TEXT, close REAL NOT NULL,
                     previous_close REAL NOT NULL, change REAL NOT NULL, PRIMARY KEY(day,symbol));
                 CREATE TABLE IF NOT EXISTS sync_state(key TEXT PRIMARY KEY,value TEXT);
+                CREATE TABLE IF NOT EXISTS public_versions(day TEXT PRIMARY KEY,rev INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS score_pending(day TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS modes(owner TEXT, name TEXT, version TEXT,
                     entry_rule TEXT NOT NULL, exit_rule TEXT NOT NULL, PRIMARY KEY(owner,name,version));
@@ -55,6 +56,31 @@ class ReviewStore:
                     stamp TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(owner,start,rev));
             """)
             db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT OR IGNORE INTO sync_state VALUES('public_epoch',lower(hex(randomblob(16))))"
+            )
+            # API workers and the separate post-close collector observe the same
+            # revision. Rollbacks also roll back the corresponding revision.
+            for table, fields in {
+                "facts": ("body",),
+                "universe": ("body",),
+                "scores": ("body",),
+                "heights": ("body",),
+                "review_indices": ("close", "previous_close", "change"),
+                "sessions": (),
+                "session_edges": ("following",),
+            }.items():
+                for event in ("INSERT", "UPDATE", "DELETE"):
+                    condition = ""
+                    if event == "UPDATE" and not fields:
+                        continue
+                    if event == "UPDATE":
+                        condition = " WHEN " + " OR ".join(f"NEW.{f} IS NOT OLD.{f}" for f in fields)
+                    alias = "OLD" if event == "DELETE" else "NEW"
+                    db.execute(f"""CREATE TRIGGER IF NOT EXISTS public_{table}_{event}
+                        AFTER {event} ON {table}{condition} BEGIN
+                        INSERT INTO public_versions(day,rev) VALUES({alias}.day,1)
+                        ON CONFLICT(day) DO UPDATE SET rev=rev+1; END""")
             if not db.execute(
                 "SELECT 1 FROM sync_state WHERE key='cycle_archives_v1'"
             ).fetchone():
@@ -73,6 +99,17 @@ class ReviewStore:
         with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
             db.row_factory = sqlite3.Row
             yield db
+
+    @staticmethod
+    def publication(db, requested=None):
+        latest = db.execute("""SELECT max(value) FROM (
+            SELECT max(day) AS value FROM facts UNION ALL SELECT max(day) FROM scores)""").fetchone()[0]
+        day = requested or latest
+        epoch = db.execute("SELECT value FROM sync_state WHERE key='public_epoch'").fetchone()[0]
+        number = db.execute(
+            "SELECT coalesce(sum(rev),0) FROM public_versions WHERE day<=?", (day,)
+        ).fetchone()[0]
+        return dict(day=day, latest=latest, version=f"{epoch}:{number}")
 
     @staticmethod
     def get(db, table, day, default=None):

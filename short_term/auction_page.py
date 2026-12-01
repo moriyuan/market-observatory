@@ -3,17 +3,44 @@ import os
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
-from collections import defaultdict
-from .auction import TZ, read_runs, scan, valid_number
+from collections import defaultdict, OrderedDict
+from concurrent.futures import Future
+from functools import lru_cache
+import threading
+from .auction import TZ, RULES, read_runs, scan, valid_number
 from .navigation import with_navigation
 
 
-def final_snapshot(root, day):
-    path = Path(root)/'auction'/'final'/f'{day}.json'
-    if not path.is_file():
+@lru_cache(maxsize=3)
+def _classified_file(path,day,identity):
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8-sig'))
+        return classify_final(raw, day)
+    except (ValueError,KeyError,TypeError,AttributeError):
         return None
-    raw = json.loads(path.read_text(encoding='utf-8-sig'))
-    return classify_final(raw, day)
+
+
+def final_file(path,day):
+    stat=path.stat()
+    result=_classified_file(path,day,(stat.st_mtime_ns,stat.st_size,stat.st_ino))
+    if result is None:
+        raise ValueError('最终截面文件校验失败')
+    return result
+
+
+def final_snapshot(root, day):
+    error=None
+    for folder in ('final','collected-final'):
+        path=Path(root)/'auction'/folder/f'{day}.json'
+        try:
+            return final_file(path,day)
+        except FileNotFoundError:
+            pass
+        except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
+            error=exc
+    if error:
+        raise error
+    return None
 
 
 def classify_final(raw, day):
@@ -30,7 +57,7 @@ def classify_final(raw, day):
         codes.add(code)
         row = {k:source.get(k) for k in ('code','name','industry','amount','change','previous_amount',
                'yesterday_height','last_seal','regime','twenty_day_percentile','prior_height',
-               'path_start','minute_medians','path_verified','auction_median_20')}
+               'path_start','minute_medians','path_verified','auction_median_20','source','source_time','board_source')}
         p = row['twenty_day_percentile']
         tags = source.get('boards')
         row['boards'] = [tag.strip() for tag in tags if isinstance(tag,str) and tag.strip()] if isinstance(tags,list) else []
@@ -74,6 +101,7 @@ def classify_final(raw, day):
             r['shapes'].append('低位带量抬价')
             r['evidence'] += f"09:20 为 {r['path_start']:+.1f}%，后三窗 {' / '.join(f'{v:+.1f}%' for v in windows)}，竞价额为自身常态 {amount/hist:.2f} 倍。"
     return dict(date=day,rows=rows,scope=raw.get('scope') or '已核验样本',
+                source=raw.get('source'), received_at=raw.get('received_at'),
                 paths=sum(r['path_verified'] is True for r in rows),
                 previous_total=raw.get('previous_total'),median_total=raw.get('median_total'))
 
@@ -156,17 +184,72 @@ def recording(day, demo, data_root):
     return frames, rejected, None
 
 
+_standard_cache=OrderedDict()
+_standard_pending={}
+_standard_lock=threading.Lock()
+
+
+def standard_result(day, data_root, revision):
+    # Several visible tabs can request the same immutable version at once.
+    key=(str(data_root),os.environ.get('SECTOR_AUCTION_RUNS'),day,revision)
+    with _standard_lock:
+        if key in _standard_cache:
+            _standard_cache.move_to_end(key)
+            return _standard_cache[key]
+        pending=_standard_pending.get(key)
+        owner=pending is None
+        if owner:
+            pending=_standard_pending[key]=Future()
+    if not owner:
+        return pending.result()
+    try:
+        frames, rejected, _=recording(day,False,data_root)
+        output=scan(frames),rejected
+        result=output[0]
+        if sum(len(result[k]) for k in ('stocks','events','states','opening_bids')) <= 30_000:
+            with _standard_lock:
+                _standard_cache[key]=output
+                while len(_standard_cache)>3:
+                    _standard_cache.popitem(last=False)
+        pending.set_result(output)
+        return output
+    except BaseException as exc:
+        pending.set_exception(exc)
+        raise
+    finally:
+        with _standard_lock:
+            del _standard_pending[key]
+
+
 def payload(day, demo, data_root):
-    frames, rejected, final = recording(day, demo, data_root)
-    result = scan(frames)
+    from .auction_recorder import archive_status
+    from .auction_paths import read_path_observation
+    status = None if demo else archive_status(data_root,day,datetime.now(TZ))
+    if demo:
+        frames, rejected, final = recording(day,True,data_root)
+        result=scan(frames)
+    else:
+        result,rejected=standard_result(day,data_root,status['frames_version'])
+        final=None
     error = None
     if not demo:
         try:
             final=final_snapshot(data_root,day)
         except (ValueError, OSError, KeyError, TypeError, AttributeError):
             final,error=None,'最终撮合文件校验失败'
-    boards=board_ranking(result.pop('opening_bids'),final)
-    return dict(**result,day=day,demo=demo,rejected=rejected,final=final,final_error=error,boards=boards)
+    process=dict(result)
+    bids=process.pop('opening_bids')
+    if final and bids:
+        # A final matched amount and a pre-match observation can share dated sector labels.
+        # Keep final amounts, net flows and opening-limit flags strictly on their own source.
+        enriched=[]
+        for r in final['rows']:
+            tags=bids.get(r['code'],{}).get('boards',[])
+            enriched.append(dict(r,boards=tags,board_source=f"竞价委买榜 {process['opening_bid_time']}") if tags and not r['boards'] else r)
+        final=dict(final,rows=enriched)
+    boards=board_ranking(bids,final)
+    return dict(**process,day=day,demo=demo,rejected=rejected,final=final,final_error=error,boards=boards,status=status,
+                path_observation=None if demo else read_path_observation(data_root,day))
 
 
 def rule_comparison(prior, current):
@@ -191,8 +274,14 @@ def rule_comparison(prior, current):
 
 
 def replay(day, demo, data_root, rules, compare_to):
-    frames, rejected, _ = recording(day, demo, data_root)
-    result = scan(frames, rules)
+    if not demo and rules == RULES and (compare_to is None or compare_to == RULES):
+        from .auction_recorder import archive_status
+        status=archive_status(data_root,day,datetime.now(TZ))
+        result,rejected=standard_result(day,data_root,status['frames_version'])
+    else:
+        frames, rejected, _ = recording(day, demo, data_root)
+        result = scan(frames, rules)
+    result=dict(result)
     result.pop('opening_bids')
     comparison = None
     if compare_to is not None:
@@ -214,4 +303,5 @@ def render(data):
     data={**data,'default_view':default_view(data['day'],datetime.now(TZ))}
     encoded=json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(',',':')).replace('<',r'\u003c')
     script = Path(__file__).with_name('auction_rules.js').read_text(encoding='utf8')
-    return source.replace('/* AUCTION_RULE_EDITOR */', script).replace('AUCTION_PAYLOAD',encoded)
+    live = Path(__file__).with_name('auction_sync.js').read_text(encoding='utf8')
+    return source.replace('/* AUCTION_RULE_EDITOR */', script).replace('/* AUCTION_LIVE_SYNC */',live).replace('AUCTION_PAYLOAD',encoded)

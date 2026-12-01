@@ -9,9 +9,10 @@ async function setup(){
    querySelector(selector){if(!nodes.has(selector))nodes.set(selector,element());return nodes.get(selector);},
    querySelectorAll(selector){return selector==='.bc-item'?this.children.filter(n=>n.className==='bc-item'):[];}};
  }
- const root=element(),context={document:{querySelector:()=>root,createElement:element,createDocumentFragment:()=>element(),addEventListener(){}},
+ const handlers=new Map();
+ const root=element(),context={document:{querySelector:()=>root,createElement:element,createDocumentFragment:()=>element(),addEventListener:(k,fn)=>handlers.set(k,fn)},
   localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},Intl,Date,Map,Set,
-  window:{addEventListener(){},isSecureContext:true},navigator:{locks:{request:async(k,fn)=>fn()}},
+  window:{addEventListener:(k,fn)=>handlers.set(k,fn),observatoryWake:{subscribe:fn=>handlers.set('wake',fn)},isSecureContext:true},navigator:{locks:{request:async(k,fn)=>fn()}},AbortSignal,AbortController,
   fetch:()=>new Promise(()=>{}),setInterval(){return 1;},clearInterval(){}};
  vm.createContext(context);
  const script=fs.readFileSync(require.resolve('./broadcast-card.js'),'utf8').replace(/\}\)\(\);\s*$/, 'globalThis.testAPI={receive,changeDay,toast,day:()=>day,queue:()=>queue};})();');
@@ -21,7 +22,7 @@ async function setup(){
  const feed=async rows=>{api.receive({day,revision:++revision,rows,status:{state:'ready'}});await new Promise(setImmediate);};
  const title=()=>nodes.get('[data-toast-title]').textContent;
  const close=()=>nodes.get('[data-toast-close]').onclick();
- return {api,row,feed,title,close,nodes};
+ return {api,row,feed,title,close,nodes,handlers,document:context.document};
 }
 test('cached first payload does not pop historical messages',async()=>{
  const h=await setup();await h.feed([h.row(1,'09:30:00')]);assert.equal(h.api.toast.hidden,true);assert.equal(h.api.queue().length,0);
@@ -50,4 +51,17 @@ test('new top message resets long-text scroll, unchanged top preserves it',async
  const h=await setup();await h.feed([]);const newest=h.row(3,'09:32:00');await h.feed([newest]);
  h.nodes.get('[data-toast-text]').scrollTop=80;await h.feed([newest,h.row(1,'09:30:00')]);assert.equal(h.nodes.get('[data-toast-text]').scrollTop,80);
  await h.feed([newest,h.row(1,'09:30:00'),h.row(4,'09:33:00')]);assert.equal(h.nodes.get('[data-toast-text]').scrollTop,0);
+});
+test('returning to a hidden tab restores archived rows without replaying old alerts',async()=>{
+ const h=await setup();await h.feed([]);
+ const before=Object.assign(h.row(1,'00:00:01'),{published_at:h.api.day()+'T00:00:00+08:00'});
+ h.document.hidden=true;h.handlers.get('visibilitychange')();
+ h.document.hidden=false;h.handlers.get('visibilitychange')();h.handlers.get('wake')('visibilitychange');
+ await h.feed([before]);assert.equal(h.api.queue().length,0);
+ assert.equal(h.nodes.get('[data-bc-text]').children[0].dataset.message,'1');
+ const future=Object.assign(h.row(2,'09:31:00'),{published_at:h.api.day()+'T23:59:59+08:00'});
+ await h.feed([before,future]);assert.equal(h.api.queue()[0].id,'2');
+ h.handlers.get('offline')();assert.match(h.nodes.get('[data-bc-status]').textContent,/离线/);
+ h.api.changeDay('2026-10-13',true);h.handlers.get('wake')('online');
+ assert.equal(h.api.day(),'2026-10-13');
 });

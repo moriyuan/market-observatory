@@ -1,12 +1,61 @@
 """Read-only interval ranking adapter, confined to the independent preview."""
 from datetime import date, datetime
 
-from .sources.kaipanla import KaipanlaSource, checked, code_value, number, source_date
+from .sources.kaipanla import KaipanlaSource, checked, code_value, number, source_date, _HIS, _HQ
 from .sources.base import SourceError
 from .clock import TZ
 
 
 class PreviewSource(KaipanlaSource):
+    @checked
+    def review_members(self, day, plate):
+        code_value(plate)
+        host = _HQ if day == datetime.now(TZ).date().isoformat() else _HIS
+        rows = {}
+        total = None
+        while total is None or len(rows) < total:
+            p = self._post(
+                host,
+                dict(
+                    c="ZhiShuRanking",
+                    a="ZhiShuStockList_W8",
+                    PlateID=plate,
+                    Date=day,
+                    RStart="0925",
+                    REnd="1500",
+                    Index=len(rows),
+                    st=6000,
+                    Type=6,
+                    Order=1,
+                    TSZB=0,
+                    old=1,
+                    IsZZ=0,
+                    IsKZZType=0,
+                    TSZB_Type=0,
+                    filterType=0,
+                    apiv="w42",
+                    VerSion="5.21.0.2",
+                ),
+            )
+            source_date(p.get("Day"), day)
+            count = int(p["Count"])
+            if (
+                not 0 < count <= 10000
+                or total is not None
+                and total != count
+                or not p["list"]
+            ):
+                raise SourceError("历史板块成分计数不完整")
+            total = count
+            for r in p["list"]:
+                code = code_value(r[0])
+                if code in rows or not str(r[1]).strip():
+                    raise SourceError("历史板块成员重复或无名称")
+                rows[code] = str(r[1]).strip()
+        if len(rows) != total:
+            raise SourceError("历史板块成分总数不符")
+        return dict(day=day, plate=plate, members=rows, total=total)
+
     @checked
     def fetch_completed_limit_group(self, day, group):
         # Historical endpoint uses PidType=5 for ALL five-board-and-higher stocks.

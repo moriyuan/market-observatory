@@ -22,12 +22,12 @@
 #kpl-today .kt-layout :is(.kt-table-scroll,.kt-tape,.kt-ladder,.bc-body) {
   flex:1;min-height:0;height:auto;max-height:none;
   overflow-y:scroll;overscroll-behavior-y:contain;
-  scrollbar-width:auto;scrollbar-color:#789295 #10181c;scrollbar-gutter:stable;
+  scrollbar-width:auto;scrollbar-color:var(--ui-edge,#789295) var(--ui-raised,#10181c);scrollbar-gutter:stable;
 }
-#kpl-today .kt-layout :is(.kt-table-scroll,.kt-tape,.kt-ladder,.bc-body,.rc-scroll):focus-visible {outline:2px solid #8cd9c8;outline-offset:-2px}
+#kpl-today .kt-layout :is(.kt-table-scroll,.kt-tape,.kt-ladder,.bc-body,.rc-scroll):focus-visible {outline:2px solid var(--ui-accent,#8cd9c8);outline-offset:-2px}
 #kpl-today .kt-layout :is(.kt-table-scroll,.kt-tape,.kt-ladder,.bc-body,.rc-scroll)::-webkit-scrollbar {width:12px;height:10px}
-#kpl-today .kt-layout :is(.kt-table-scroll,.kt-tape,.kt-ladder,.bc-body,.rc-scroll)::-webkit-scrollbar-track {background:#10181c}
-#kpl-today .kt-layout :is(.kt-table-scroll,.kt-tape,.kt-ladder,.bc-body,.rc-scroll)::-webkit-scrollbar-thumb {background:#789295;border:3px solid #10181c;border-radius:8px;min-height:36px}
+#kpl-today .kt-layout :is(.kt-table-scroll,.kt-tape,.kt-ladder,.bc-body,.rc-scroll)::-webkit-scrollbar-track {background:var(--ui-raised,#10181c)}
+#kpl-today .kt-layout :is(.kt-table-scroll,.kt-tape,.kt-ladder,.bc-body,.rc-scroll)::-webkit-scrollbar-thumb {background:var(--ui-edge,#789295);border:3px solid var(--ui-raised,#10181c);border-radius:8px;min-height:36px}
 #kpl-today .kt-loss-panel .kt-table-scroll {overflow-anchor:none}
 #kpl-today .kt-loss-panel .kt-table th {z-index:2}
 #kpl-today .kt-ladder {align-items:start;overflow-anchor:none}
@@ -42,16 +42,16 @@
   position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
 }
 #kpl-today .kt-tape-markets span {
-  --kt-ink:#b8c6cc; display:flex; align-items:center; gap:5px; min-height:32px;
+  --kt-ink:var(--ui-secondary,#b8c6cc); display:flex; align-items:center; gap:5px; min-height:32px;
   padding:4px 8px; border:1px solid var(--kt-line); border-radius:5px;
   font-size:12px; line-height:1.4; white-space:nowrap;
 }
 #kpl-today .kt-tape-markets b {font-variant-numeric:tabular-nums}
 #kpl-today .kt-tape-markets input:checked + span {
-  --kt-ink:#bce9dc; background:#253e37; border-color:#649b88;
+  --kt-ink:var(--ui-accent,#bce9dc); background:var(--ui-active,#253e37); border-color:var(--ui-edge,#649b88);
 }
 #kpl-today .kt-tape-markets input:focus-visible + span {outline:2px solid var(--kt-accent);outline-offset:2px}
-#kpl-today .kt-tape-coverage {--kt-ink:#b9c7ca;padding:0 12px 8px;font-size:11px}
+#kpl-today .kt-tape-coverage {--kt-ink:var(--ui-secondary,#b9c7ca);padding:0 12px 8px;font-size:11px}
 #kpl-today .kt-tape-end {padding:10px}
 #kpl-today .kt-chart {flex:1;min-height:0;height:auto}
 #kpl-today .kt-trend-tabs {flex-shrink:0;max-height:54px;overflow:auto}
@@ -63,7 +63,7 @@
 /* Keep management controls visible; details stay in the existing list scroller. */
 #kpl-today .kt-core-panel > [data-recent-pane] {
   display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;
-  scrollbar-width:thin;scrollbar-color:#789295 #10181c;
+  scrollbar-width:thin;scrollbar-color:var(--ui-edge,#789295) var(--ui-raised,#10181c);
 }
 #kpl-today .kt-core-panel .rc-scroll {flex:1;min-height:120px;max-height:none;overflow-y:scroll}
 #kpl-today .kt-core-panel :is(.rc-tools,.rc-hint,.rc-coverage,.rc-toast) {flex-shrink:0}

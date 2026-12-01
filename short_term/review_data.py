@@ -11,7 +11,8 @@ def quotes(fact, universe):
     for s in fact.get("stocks", []):
         rows[s["code"]] = {
             **{k: v for k, v in s.items() if v is not None},
-            **rows.get(s["code"], {}),
+            **{k: v for k, v in rows.get(s["code"], {}).items() if v is not None},
+            "name": s.get("name") or rows.get(s["code"],{}).get("name",s["code"]),
         }
     return rows
 
@@ -109,6 +110,12 @@ def node_lookup(notes, day):
     return nodes
 
 
+def pool_members(original, prices):
+    members = [dict(code=s["code"], name=s["name"], theme=s["theme"],
+                    change=prices.get(s["code"], {}).get("change")) for s in original.get("stocks", [])]
+    return sorted(members,key=lambda s:(s["change"] is None,-(s["change"] or 0),s["code"]))
+
+
 def origin(theme, day, notes, nodes):
     if not nodes:
         return None
@@ -138,13 +145,19 @@ def detail(db, day, theme):
     seals = {s["code"]: s for s in f.get("stocks", [])}
     all_quotes = quotes(f, uni)
     rows = []
+    unassigned = 0
+    book = uni.get("theme_books", {}).get(theme, {})
+    members = book.get("members", {})
     for c, q in all_quotes.items():
         s = seals.get(c, {})
         tags = set(theme_names(uni.get("rows", {}).get(c, {}).get("theme")))
+        tags.update(q.get("dated_themes", []))
+        tags.update(s.get("dated_themes", []))
+        if c in members:
+            tags.add(theme)
         if s.get("theme"):
+            tags.update(theme_names(s["theme"]))
             tags.add(s["theme"])
-        if theme not in tags:
-            continue
         r10 = q.get("return_10d")
         r20 = q.get("return_20d")
         hits = []
@@ -154,11 +167,13 @@ def detail(db, day, theme):
             hits.append("10日 >50%")
         if r20 is not None and r20 > 50:
             hits.append("20日 >50%")
-        if hits:
+        if hits and not tags.difference({"待归类", "未分类", "--", "-"}):
+            unassigned += 1
+        if hits and theme in tags:
             rows.append(
                 dict(
                     code=c,
-                    name=q["name"],
+                    name=s.get("name") or members.get(c) or q["name"],
                     hits=hits,
                     change=q.get("change"),
                     r10=r10,
@@ -180,7 +195,27 @@ def detail(db, day, theme):
     return dict(
         rows=rows,
         coverage=uni.get("scope", "区间全量目录待补"),
-        complete=bool(uni.get("complete") and f.get("complete")),
+        complete=bool(
+            theme != "其他"
+            and f.get("complete")
+            and (
+                (
+                    members
+                    and all(
+                        c in all_quotes
+                        and (
+                            all_quotes[c].get("return_10d") is not None
+                            and all_quotes[c].get("return_20d") is not None
+                            or all_quotes[c].get("tdx_checked")
+                        )
+                        for c in members
+                    )
+                )
+                or (uni.get("complete") and not unassigned)
+            )
+        ),
+        membership_count=book.get("total"),
+        unassigned=unassigned,
         pool=[s for s in seals.values() if s["theme"] == theme],
     )
 
@@ -215,6 +250,9 @@ def chart_series(db, day):
                 ice=score.get("ice"),
                 climax=score.get("climax"),
                 version=score.get("version"),
+                source=score.get("source"),
+                subs=score.get("subs", {}),
+                missing_reasons=score.get("missing_reasons", {}),
                 ice_n=len(score.get("subs", {}).get("ice", [])),
                 climax_n=len(score.get("subs", {}).get("climax", [])),
                 **h,
@@ -261,19 +299,7 @@ def dashboard_data(db, owner, requested, include_track=True):
     members = []
     if nodes:
         original = ReviewStore.get(db, "facts", nodes[0][0], {})
-        for row in original.get("stocks", []):
-            q = prices.get(row["code"], {})
-            members.append(
-                dict(
-                    code=row["code"],
-                    name=row["name"],
-                    theme=row["theme"],
-                    change=q.get("change"),
-                )
-            )
-        members.sort(
-            key=lambda s: (s["change"] is None, -(s["change"] or 0), s["code"])
-        )
+        members = pool_members(original, prices)
     tiers = defaultdict(list)
     for s in pf.get("stocks", []):
         if s.get("boards"):
@@ -296,7 +322,7 @@ def dashboard_data(db, owner, requested, include_track=True):
         sessions=[r[0] for r in db.execute("SELECT day FROM sessions ORDER BY day")],
         previous=prev,
         next=next_day,
-        fact={k: v for k, v in f.items() if k not in ("stocks", "calendar")},
+        fact={k: v for k, v in f.items() if k not in ("stocks", "calendar", "legacy_sealed", "leaders_close","emotion_pool")},
         count=len(f.get("stocks", [])),
         styles=market_styles(db, day, prev, pf, f, prices),
         themes=current[:3],

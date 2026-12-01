@@ -55,7 +55,7 @@ class BroadcastStore:
         if not path.exists():return
         with self.db() as db:
             if db.execute("SELECT 1 FROM metadata WHERE key='original-history-import'").fetchone():return
-        with closing(sqlite3.connect('file:'+path.as_posix()+'?mode=ro',uri=True)) as old:
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as old:
             if not old.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='commentary'").fetchone():return
             saved=old.execute('SELECT day,id,published_at,received_at,body FROM commentary').fetchall()
         with self.db() as db,db:
@@ -92,6 +92,7 @@ class BroadcastStore:
 
     def payload(self,day):
         with self.db() as db:
+            db.execute('BEGIN')
             rows=db.execute('SELECT body,received,updated,version FROM messages WHERE day=? ORDER BY published,CAST(id AS INTEGER)',(day,)).fetchall()
             check=db.execute('SELECT body FROM checks WHERE day=?',(day,)).fetchone()
         return dict(day=day,rows=[dict(json.loads(b),received_at=r,updated_at=u,version=v) for b,r,u,v in rows],
@@ -99,7 +100,7 @@ class BroadcastStore:
 
 
 class BroadcastService:
-    def __init__(self,path,source=None):
+    def __init__(self,path,source=None,verified_day=None):
         self.store=BroadcastStore(path)
         self.store.import_history(Path(path).parent/'analysis-history.sqlite3')
         self.source=source or KaipanlaSource(timeout=4)
@@ -108,6 +109,7 @@ class BroadcastService:
         self.runner=ThreadPoolExecutor(max_workers=1,thread_name_prefix='kpl-live-text')
         self.future=None;self.last_attempt=-1e9;self.revision=0
         self.instance=str(time.time_ns());self.last_viewed=-1e9
+        self.verified_day=verified_day
 
     def touch(self):
         self.last_viewed=time.monotonic()
@@ -150,15 +152,24 @@ class BroadcastService:
         return self.store.payload(day)
 
     def payload(self,day=None):
+        revision=self.revision
         result=self.store.payload(day or datetime.now(TZ).date().isoformat())
-        result.update(revision=self.revision,instance=self.instance,interval_seconds=60)
+        result.update(revision=revision,instance=self.instance,interval_seconds=60)
         return result
+
+    def schedule_tick(self,current):
+        clock=current.strftime('%H:%M')
+        session=(current.weekday()<5 and
+                 ('09:30'<=clock<='11:30' or '13:00'<=clock<='15:10') and
+                 (self.verified_day is None or self.verified_day()==current.date().isoformat()))
+        elapsed=time.monotonic()
+        if (session or elapsed-self.last_viewed<90) and elapsed-self.last_attempt>=60:
+            self.request()
 
     def schedule(self):
         self.request()
         while not self.stop.wait(1):
-            # A connected page keeps the shared feed alive, including lunch and after close.
-            if time.monotonic()-self.last_viewed<90 and time.monotonic()-self.last_attempt>=60:self.request()
+            self.schedule_tick(datetime.now(TZ))
 
     def close(self):
         self.stop.set();self.runner.shutdown(wait=True);self.source.close()

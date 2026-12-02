@@ -3,7 +3,7 @@ from collections import defaultdict
 from statistics import median
 
 from .review_cycle import cycle_track, ranked, theme_names
-from .review_store import ReviewStore
+from .review_store import ReviewStore, plan_publication, restore_plan_publication
 
 
 def quotes(fact, universe):
@@ -305,17 +305,13 @@ def dashboard_data(db, owner, requested, include_track=True):
         if s.get("boards"):
             tiers[s["boards"]].append(s)
     note = notes.get(day, {})
+    restore_plan_publication(db, owner, day, note)
     # Prior plan as it was last confirmed before the target trading session.
     last_plan = None
     if prev:
-        for row in db.execute(
-            "SELECT body,stamp FROM notes WHERE owner=? AND day=? AND stamp<? ORDER BY rev DESC",
-            (owner, prev, day + "T09:15:00"),
-        ):
-            plan = json.loads(row["body"]).get("plan", {})
-            if plan.get("confirmed") and plan.get("target") == day:
-                last_plan = dict(plan=plan, day=prev, stamp=row["stamp"])
-                break
+        pub = plan_publication(db, owner, prev, before_stamp=day + "T09:15:00")
+        if pub and pub["plan"].get("target") == day:
+            last_plan = dict(plan=pub["plan"], day=prev, stamp=pub["stamp"])
     return dict(
         day=day,
         days=days,

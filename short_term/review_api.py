@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .api import authenticated_write
 from .navigation import with_appearance, with_navigation
 from .review_data import chart_series, dashboard_data, detail, node_lookup
-from .review_store import Conflict, owner_id
+from .review_store import Conflict, load_note, owner_id, plan_publication, plan_snapshot, restore_plan_publication
 from .review_archives import (
     archive_detail,
     directory,
@@ -71,6 +71,15 @@ class TradeIdea(Model):
     condition: Text = ""
 
 
+class HoldingPlan(Model):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
+    stock: Short = ""
+    position: Short = ""
+    expectation: Text = ""
+    response: Text = ""
+
+
 class Plan(Model):
     target: date | None = None
     confirmed: bool = False
@@ -79,6 +88,7 @@ class Plan(Model):
     modes: Text = ""
     actions: Text = ""
     trade_ideas: list[TradeIdea] = Field(default_factory=list)
+    holdings: list[HoldingPlan] = Field(default_factory=list)
     comparison: Text = ""
 
 
@@ -121,7 +131,8 @@ class Note(Model):
 
 class Save(Model):
     revision: int = Field(ge=0)
-    trade_idea_fields_version: Literal[1, 2] = 1
+    trade_idea_fields_version: Literal[1, 2, 3] = 1
+    plan_action: Literal["draft", "confirm"] | None = None
     note: Note
 
 
@@ -383,6 +394,7 @@ def edit_journal(
         ):
             raise HTTPException(422, "只能为已到的交易日填写复盘")
         record = store.notes(db, user, ds, since=ds).get(ds, {})
+        restore_plan_publication(db, user, ds, record)
         revision = record.pop("rev", 0)
         record.pop("stamp", None)
         value = body.model_dump(exclude={"revision"})
@@ -458,8 +470,22 @@ def versions(request: Request, day: date, user=Depends(owner)):
         rows = db.execute(
             "SELECT rev,stamp,body FROM notes WHERE owner=? AND day=? ORDER BY rev DESC LIMIT 100",
             (user, day.isoformat()),
-        )
-        return [dict(revision=r[0], stamp=r[1], note=json.loads(r[2])) for r in rows]
+        ).fetchall()
+        history = [dict(revision=r[0], stamp=r[1], note=load_note(r[2])) for r in rows]
+        publication, publication_rev = None, None
+        if history and "published_plan" not in history[-1]["note"]:
+            previous = plan_publication(db, user, day.isoformat(), before_rev=history[-1]["revision"])
+            if previous:
+                publication, publication_rev = previous["plan"], previous["revision"]
+        for item in reversed(history):
+            note = item["note"]
+            if "published_plan" in note:
+                publication, publication_rev = note["published_plan"], note.get("published_plan_revision")
+                continue
+            if note.get("plan", {}).get("confirmed"):
+                publication, publication_rev = plan_snapshot(note["plan"]), item["revision"]
+            note["published_plan"], note["published_plan_revision"] = publication, publication_rev
+        return history
 
 
 def keep_legacy_positions(previous, inputs, rows):
@@ -534,20 +560,50 @@ def save(
             notes = store.notes(db, user, ds)
             old = notes.get(ds, {})
             previous_plan = old.get("plan", {})
-            # Older clients send actions only. New clients can edit rows without
-            # resending the legacy paragraph. Explicit empty values clear either.
+            # Preserve plan fields that the writing client did not send.
+            # An explicitly empty value clears the corresponding field.
             for field in ("trade_ideas", "actions"):
                 if (
                     field not in body.note.plan.model_fields_set
                     and field in previous_plan
                 ):
                     note["plan"][field] = previous_plan[field]
+            editable_holdings = body.trade_idea_fields_version >= 3 and "holdings" in body.note.plan.model_fields_set
+            if not editable_holdings:
+                note["plan"]["holdings"] = previous_plan.get("holdings", [])
             if body.trade_idea_fields_version == 1 and "trade_ideas" in body.note.plan.model_fields_set:
                 keep_legacy_positions(
                     previous_plan.get("trade_ideas", []),
                     body.note.plan.trade_ideas,
                     note["plan"]["trade_ideas"],
                 )
+            restore_plan_publication(db, user, ds, old)
+            published_plan = old.get("published_plan")
+            publication_rev = old.get("published_plan_revision")
+            plan = note["plan"]
+            if "plan" not in body.note.model_fields_set:
+                if body.plan_action == "confirm":
+                    raise ValueError("缺少待提交的交易计划")
+                plan = note["plan"] = {**plan, **previous_plan}
+            candidate = plan_snapshot(plan)
+            # Older editors explicitly set confirmed on submission and clear it when editing.
+            submitting = body.plan_action == "confirm" or (
+                body.plan_action is None and plan.get("confirmed") and "plan" in body.note.model_fields_set
+            )
+            if submitting:
+                # Older editors can echo holdings through an object spread even
+                # though they never rendered them for the owner to confirm.
+                if (not editable_holdings
+                        and plan["holdings"] != (published_plan or {}).get("holdings", [])):
+                    raise Conflict("持仓预案有待确认的修改，请在新版复盘页核对后提交")
+                plan["confirmed"] = True
+                if candidate != published_plan:
+                    published_plan = candidate
+                    publication_rev = old.get("rev", 0) + 1
+            else:
+                plan["confirmed"] = bool(plan.get("confirmed") and candidate == published_plan)
+            note["published_plan"] = published_plan
+            note["published_plan_revision"] = publication_rev
             if "journal" in old:
                 note["journal"] = old["journal"]
             if day > stamp.date():
@@ -627,7 +683,8 @@ def save(
                     t["environment"] = (
                         confirmed[-1]["node"]["tags"] if confirmed else []
                     )
-            return {"revision": store.write(db, user, ds, body.revision, note)}
+            revision = store.write(db, user, ds, body.revision, note)
+            return dict(revision=revision, published_plan=published_plan, published_plan_revision=publication_rev)
     except Conflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:

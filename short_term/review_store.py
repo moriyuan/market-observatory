@@ -14,6 +14,43 @@ def packed(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
+def load_note(body):
+    """Older working copies and confirmed snapshots predate the holdings list."""
+    note = json.loads(body)
+    for key in ("plan", "published_plan"):
+        if isinstance(note.get(key), dict):
+            note[key].setdefault("holdings", [])
+    return note
+
+
+def plan_snapshot(plan):
+    # The closing comparison is a separate retrospective note and stays editable.
+    return {k: v for k, v in plan.items() if k != "comparison"} | {"confirmed": True}
+
+
+def plan_publication(db, owner, day, *, before_stamp="9999", before_rev=2**63 - 1):
+    """Latest explicit publication, including confirmed notes written by the old editor."""
+    row = db.execute(
+        """SELECT rev,stamp,body FROM notes WHERE owner=? AND day=? AND rev<? AND stamp<?
+        AND (json_extract(body,'$.published_plan_revision')=rev OR
+             (json_type(body,'$.published_plan') IS NULL AND json_extract(body,'$.plan.confirmed')=1))
+        ORDER BY rev DESC LIMIT 1""",
+        (owner, day, before_rev, before_stamp),
+    ).fetchone()
+    if row:
+        record = load_note(row["body"])
+        return dict(plan=record.get("published_plan") or plan_snapshot(record["plan"]),
+                    revision=row["rev"], stamp=row["stamp"])
+    return None
+
+
+def restore_plan_publication(db, owner, day, record):
+    if record and "published_plan" not in record:
+        latest = plan_publication(db, owner, day)
+        record["published_plan"] = latest["plan"] if latest else None
+        record["published_plan_revision"] = latest["revision"] if latest else None
+
+
 def valid_day(value):
     if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
         raise ValueError("交易日格式无效")
@@ -207,7 +244,7 @@ class ReviewStore:
             (owner, since, until),
         )
         return {
-            r["day"]: dict(rev=r["rev"], stamp=r["stamp"], **json.loads(r["body"]))
+            r["day"]: dict(rev=r["rev"], stamp=r["stamp"], **load_note(r["body"]))
             for r in rows
         }
 

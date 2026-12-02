@@ -6,18 +6,24 @@ const planNotes = [
     ['themes', '主线演绎', '写下主线可能的演绎…'],
     ['modes', '适合模式', '写下适合当前环境的模式…']
 ];
-const ideaIdentity = [
-    ['stock', '股票名称', '名称或代码'],
-    ['mode', '适合模式', '填写模式'],
-    ['position', '适配仓位', '填写仓位']
-];
-const ideaDetails = [
-    ['reason', '看好的逻辑', '写下关注这只股票的原因…'],
-    ['condition', '明天可以做的条件', '写下需要等到的信号…']
-];
-const ideaFields = [...ideaIdentity, ...ideaDetails];
-const emptyIdea = () => Object.fromEntries(ideaFields.map(([key]) => [key, '']));
-const filledIdea = idea => ideaFields.some(([key]) => idea[key]?.trim());
+const holdings = {
+    key: 'holdings', kind: 'holding', label: '持仓', rowsId: 'holdingRows', addId: 'addHolding',
+    identity: [['stock', '股票名称', '名称或代码'], ['position', '当前仓位', '如 2 成']],
+    details: [['expectation', '明日预期', '预期怎么走，重点观察什么？', 'idea-reason'],
+              ['response', '应对计划', '什么情况下，准备怎么做？', 'idea-condition']]
+};
+const tradeIdeas = {
+    key: 'trade_ideas', kind: 'idea', label: '交易机会', rowsId: 'tradeIdeaRows', addId: 'addTradeIdea',
+    identity: [['stock', '股票名称', '名称或代码'], ['mode', '适合模式', '如分歧回流'], ['position', '适配仓位', '如 2 成']],
+    details: [['reason', '看好逻辑', '为什么关注这只股票？'], ['condition', '参与条件', '出现什么信号才参与？']]
+};
+const planLists = [holdings, tradeIdeas];
+function emptyPlanRow(list) {
+    return Object.fromEntries([...list.identity, ...list.details].map(([key]) => [key, '']));
+}
+function hasPlanText(row) {
+    return Object.values(row).some(value => typeof value === 'string' && value.trim());
+}
 const newWorkspaceKey = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), x => x.toString(16).padStart(2, '0')).join('');
 let key, readOnly = false;
 try {
@@ -39,6 +45,8 @@ let data, note, rev = 0,
     changeSeq = 0,
     loadSeq = 0,
     loading = false;
+let publishedPlan = null, publishedRevision = null, planEditing = true, planSubmission = null;
+let failedSave = null, saveConflict = false;
 let followLatest = !new URL(location.href).searchParams.has('day');
 let modeFilter = '',
     environmentFilter = '',
@@ -60,7 +68,11 @@ async function api(route, body, signal) {
         body: body ? JSON.stringify(body) : undefined
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : (result.detail || []).map(x => x.msg).join('；') || '请求失败');
+    if (!response.ok) {
+        const error = new Error(typeof result.detail === 'string' ? result.detail : (result.detail || []).map(x => x.msg).join('；') || '请求失败');
+        error.status = response.status;
+        throw error;
+    }
     return result;
 }
 
@@ -122,11 +134,14 @@ function defaults(record) {
         modes: '',
         actions: '',
         comparison: '',
+        holdings: [],
         trade_ideas: [],
         ...record.plan
     };
-    plan.trade_ideas = (plan.trade_ideas || []).map(row => ({...emptyIdea(), ...row}));
-    if (!plan.trade_ideas.length) plan.trade_ideas.push(emptyIdea());
+    for (const list of planLists) {
+        plan[list.key] = (plan[list.key] || []).map(row => ({...emptyPlanRow(list), ...row}));
+    }
+    if (!plan.trade_ideas.length) plan.trade_ideas.push(emptyPlanRow(tradeIdeas));
     return {
         node,
         plan,
@@ -163,6 +178,11 @@ async function displayDay(result, updateUrl, ticket, signal) {
     }
     rev = data.note.rev || 0;
     note = defaults(data.note);
+    publishedPlan = data.note.published_plan || (note.plan.confirmed ? structuredClone(note.plan) : null);
+    publishedRevision = data.note.published_plan_revision ?? null;
+    planEditing = !publishedPlan;
+    failedSave = null;
+    saveConflict = false;
     dirty = false;
     month = data.day.slice(0, 7);
     $('day').value = data.day;
@@ -177,16 +197,25 @@ async function displayDay(result, updateUrl, ticket, signal) {
     await restoreDayDetails(ticket,signal);
 }
 
-async function load(day, updateUrl = true, follow = !day) {
+async function load(day, updateUrl = true, follow = !day, discardChanges = false) {
     const ticket = ++loadSeq;
     loading = true;
     try {
         clearTimeout(timer);
-        if (dirty || inFlight) await save();
-        const result = await api('data?overview=true' + (day ? '&day=' + encodeURIComponent(day) : ''));
-        if (ticket !== loadSeq) return;
-        followLatest = follow;
-        await displayDay(result,updateUrl,ticket);
+        while (ticket === loadSeq) {
+            if (planSubmission) await planSubmission;
+            if (!discardChanges && (dirty || inFlight)) await save();
+            const edits = changeSeq;
+            const result = await api('data?overview=true' + (day ? '&day=' + encodeURIComponent(day) : ''));
+            if (ticket !== loadSeq) return;
+            if (edits !== changeSeq || planSubmission || inFlight) {
+                discardChanges = false;
+                continue;
+            }
+            followLatest = follow;
+            await displayDay(result,updateUrl,ticket);
+            return;
+        }
     } finally {
         if (ticket === loadSeq) loading = false;
     }
@@ -196,29 +225,56 @@ function changed() {
     dirty = true;
     changeSeq++;
     clearTimeout(timer);
-    $('saveStatus').textContent = '草稿待保存';
-    timer = setTimeout(run(save), 900);
+    if (!saveConflict) {
+        $('saveStatus').textContent = '待保存';
+        timer = setTimeout(run(() => save()), 900);
+    }
 }
-async function save() {
+async function save(action = 'draft') {
     clearTimeout(timer);
-    if (inFlight) await inFlight;
-    if (!dirty || !data?.day) return;
+    while (inFlight) await inFlight;
+    if (saveConflict) throw new Error('其他页面已保存新版本，请先核对版本。');
+    const confirm = action === 'confirm';
+    if ((!dirty && !confirm) || !data?.day) return;
     const sequence = changeSeq;
     const body = {
         revision: rev,
-        trade_idea_fields_version: 2,
+        trade_idea_fields_version: 3,
+        plan_action: action,
         note: structuredClone(note)
     };
-    body.note.plan.trade_ideas = body.note.plan.trade_ideas.filter(filledIdea);
-    $('saveStatus').textContent = '正在保存…';
+    if (confirm) {
+        body.note.plan.target = data.next;
+        body.note.plan.confirmed = true;
+    }
+    for (const list of planLists) {
+        body.note.plan[list.key] = body.note.plan[list.key].filter(hasPlanText);
+    }
+    $('saveStatus').textContent = confirm ? '正在提交…' : '正在保存…';
     inFlight = api('note?day=' + data.day, body).then(r => {
         rev = r.revision;
         dirty = sequence !== changeSeq;
-        $('saveStatus').textContent = dirty ? '草稿待保存' : '已保存 · v' + rev;
-        $('planState').textContent = note.plan.confirmed ? '已确认' : '草稿';
+        failedSave = null;
+        $('retryPlanSave').hidden = true;
+        if (confirm) {
+            publishedPlan = r.published_plan;
+            publishedRevision = r.published_plan_revision;
+            note.plan.target = publishedPlan.target;
+            note.plan.confirmed = true;
+            planEditing = false;
+            drawPlan();
+        }
+        $('saveStatus').textContent = dirty ? '待保存' : '已保存';
+        updatePlanControls();
     }).catch(e => {
         dirty = true;
-        $('saveStatus').textContent = '保存失败，草稿仍在本页';
+        failedSave = action;
+        saveConflict = e.status === 409;
+        $('saveStatus').textContent = saveConflict ? '版本冲突，本页输入已保留'
+            : (confirm ? '提交失败，输入仍在本页' : '保存失败，输入仍在本页');
+        $('retryPlanSave').textContent = saveConflict ? '载入最新版本' : '重试';
+        $('retryPlanSave').hidden = false;
+        updatePlanControls();
         throw e;
     }).finally(() => inFlight = null);
     await inFlight;
@@ -298,7 +354,7 @@ function paint() {
     drawTrades();
     if (readOnly) for (const el of document.querySelectorAll(
         '#markCycle,#editDaily,#start,#custom,#addCarrier,#lead,#assessment,#comparison,#confirmNode,#newTrade,' +
-        '#save,#confirmPlan,#planOpportunity,#tags input,#forms input,#carriers input,#themeStates select,#plan textarea'
+        '#editPlan,#confirmPlan,#planOpportunity,#tags input,#forms input,#carriers input,#themeStates select,#plan textarea'
     )) el.disabled=true;
 }
 
@@ -392,7 +448,44 @@ function drawEditor() {
     $('confirmNode').textContent = n.confirmed ? '已确认 · 更新当日判断' : '确认当日节点与载体';
     $('currentNode').textContent = '当前周期起点　' + (data.nodeDays[0] || '—');
     drawPool();
-    $('planMeta').textContent = '复盘日 ' + data.day + '　→　目标交易日 ' + (data.next || '交易日历待核验');
+    drawPriorPlan(data.prevPlan);
+    drawPlan();
+    $('saveStatus').textContent = rev ? '已保存' : '';
+    $('retryPlanSave').hidden = true;
+    fitPlanTextarea($('comparison'));
+}
+
+function updatePlanControls() {
+    const target = planEditing ? data.next : publishedPlan?.target;
+    $('planMeta').textContent = '复盘日 ' + data.day + '　→　目标交易日 ' +
+        (target || '待核验，可先保存草稿');
+    $('planState').textContent = !publishedPlan ? '草稿' : planEditing ? '编辑中'
+        : (note.plan.confirmed ? '已确认' : '已确认 · 有修改草稿');
+    $('history').hidden = !rev;
+    const version = planEditing ? rev : publishedRevision;
+    $('history').textContent = version ? 'v' + version : '历史版本';
+    $('history').setAttribute('aria-label', '查看历史版本' + (version
+        ? '，' + (planEditing ? '当前笔记' : '已确认计划') + '版本 ' + version : ''));
+    $('editPlan').hidden = planEditing || readOnly;
+    $('planEditor').hidden = !planEditing;
+    $('planEditor').inert = !!planSubmission;
+    $('publishedPlan').hidden = planEditing;
+    $('confirmPlan').textContent = publishedPlan ? '提交修改' : '提交计划';
+    $('confirmPlan').disabled = readOnly || !data.next || !!planSubmission || saveConflict;
+    $('planOpportunity').disabled = readOnly || !data.next;
+    $('planOpportunity').title = data.next ? '登记 ' + data.next + ' 的机会' : '目标交易日待核验';
+}
+
+function drawPlan() {
+    updatePlanControls();
+    const holdingEditor = $('holdingTitle').parentElement;
+    if (!planEditing) {
+        holdingEditor.removeAttribute('id');
+        $('publishedPlan').innerHTML = planReading(publishedPlan, true);
+        return;
+    }
+    $('publishedPlan').replaceChildren();
+    holdingEditor.id = 'holdingPlans';
     $('plan').innerHTML = planNotes.map(([key, label, hint]) =>
         '<label class="plan-note"><span>' + label + '</span><textarea data-plan="' + key + '" rows="1" maxlength="6000" placeholder="' +
         hint + '">\n' + safe(note.plan[key]) + '</textarea></label>'
@@ -400,13 +493,11 @@ function drawEditor() {
     if (note.plan.actions) {
         $('plan').insertAdjacentHTML('beforeend','<label class="plan-note legacy-plan"><span>原有交易机会及操作思路</span><textarea id="legacyPlanActions" maxlength="6000" rows="1" data-plan="actions">\n' + safe(note.plan.actions) + '</textarea></label>');
     }
-    drawIdeas();
-    $('addTradeIdea').disabled = readOnly;
-    $('planState').textContent = note.plan.confirmed ? '已确认' : '草稿';
-    $('saveStatus').textContent = rev ? '已保存 · v' + rev : '尚无记录';
-    drawPriorPlan(data.prevPlan);
+    for (const list of planLists) {
+        drawPlanRows(list);
+        $(list.addId).disabled = readOnly;
+    }
     fitPlanTextareas($('plan'));
-    fitPlanTextarea($('comparison'));
 }
 
 // Browsers with native field sizing also handle wrapping when the viewport changes.
@@ -422,78 +513,113 @@ function fitPlanTextareas(container) {
 }
 if (!nativeFieldSizing) window.addEventListener('resize', () => fitPlanTextareas($('nextPlan')));
 
-function ideaContent(row, editing, removeButton = '') {
-    function renderField([key, label, hint], detail) {
-        const cls = detail ? 'idea-detail' + (key === 'condition' ? ' idea-condition' : '') : 'idea-meta';
+function planRowContent(list, row, editing, removeButton = '') {
+    function renderField([key, label, hint, tone], detail) {
+        if (!editing && !row[key]?.trim()) return '';
+        const cls = (detail ? 'idea-detail' : 'idea-meta') + ' idea-' + key + (tone ? ' ' + tone : '');
         const title = '<span>' + label + '</span>';
         const value = safe(row[key]);
         if (!editing) return '<div class="' + cls + '">' + title + '<strong>' + value + '</strong></div>';
-        const attrs = ' data-idea-field="' + key + '" placeholder="' + hint + '"' + (readOnly ? ' disabled' : '');
+        const attrs = ' data-' + list.kind + '-field="' + key + '" placeholder="' + hint + '"' + (readOnly ? ' disabled' : '');
         const control = detail ? '<textarea' + attrs + ' rows="1" maxlength="6000">\n' + value + '</textarea>'
             : '<input' + attrs + ' type="text" maxlength="150" value="' + value + '">';
         return '<label class="' + cls + '">' + title + control + '</label>';
     }
-    return '<div class="idea-identity">' + ideaIdentity.map(field => renderField(field, false)).join('') + removeButton +
-        '</div><div class="idea-details">' + ideaDetails.map(field => renderField(field, true)).join('') + '</div>';
+    const identity = list.identity.map(field => renderField(field, false)).join('');
+    const details = list.details.map(field => renderField(field, true)).join('');
+    return (identity ? '<div class="idea-identity">' + identity + '</div>' : '') +
+        (details ? '<div class="idea-details">' + details + '</div>' : '') + removeButton;
 }
 
-function drawIdeas() {
-    $('tradeIdeaRows').innerHTML = note.plan.trade_ideas.map((row, index) => {
-        const removeButton = '<button type="button" class="remove-idea" data-remove-idea aria-label="删除第 ' +
-            (index + 1) + ' 条交易机会"' + (readOnly ? ' disabled' : '') + '>删除</button>';
-        return '<div class="trade-idea-row" role="group" aria-label="交易机会 ' + (index + 1) + '" data-idea-index="' + index + '">' +
-            ideaContent(row, true, removeButton) + '</div>';
+function drawPlanRows(list) {
+    const rows = note.plan[list.key], container = $(list.rowsId);
+    container.innerHTML = rows.map((row, index) => {
+        const removeButton = '<button type="button" class="remove-idea" data-remove-' + list.kind + ' aria-label="删除第 ' +
+            (index + 1) + ' 条' + list.label + '"' + (readOnly ? ' disabled' : '') + '>删除</button>';
+        return '<div class="trade-idea-row ' + list.kind + '-row" role="group" aria-label="' + list.label + ' ' +
+            (index + 1) + '" data-' + list.kind + '-index="' + index + '">' +
+            planRowContent(list, row, true, removeButton) + '</div>';
     }).join('');
-    fitPlanTextareas($('tradeIdeaRows'));
+    fitPlanTextareas(container);
+}
+
+function readPlanRows(list, plan, heading, currentHoldings = false) {
+    const rows = (plan[list.key] || []).filter(hasPlanText);
+    const cards = rows.map(row =>
+        '<div class="prior-idea ' + list.kind + '-row">' + planRowContent(list, row, false) + '</div>').join('');
+    if (currentHoldings) {
+        const empty = '<p class="holding-empty">这份计划尚未填写持仓预案。' +
+            (readOnly ? '' : '点击计划左上角的「编辑」即可添加持仓。') + '</p>';
+        return '<div id="holdingPlans" class="holding-reading" role="group" aria-labelledby="publishedHoldingTitle">' +
+            '<h3 id="publishedHoldingTitle" class="plan-heading holding-heading">' + heading + '</h3>' + (cards || empty) + '</div>';
+    }
+    return cards ? '<h4 class="' + list.kind + '-heading">' + heading + '</h4>' + cards : '';
+}
+
+function planReading(plan, current = false) {
+    const text = planNotes.map(([key,title]) => '<div class="plan-note"><span>' + title + '</span><p>' + safe(plan[key] || '—') + '</p></div>').join('');
+    const legacy = plan.actions ? '<div class="plan-note legacy-plan"><span>原有交易机会及操作思路</span><p>' + safe(plan.actions) + '</p></div>' : '';
+    return text + readPlanRows(holdings, plan, '现有持仓预案', current) + legacy +
+        readPlanRows(tradeIdeas, plan, '计划中的交易机会');
 }
 
 function drawPriorPlan(prior) {
-    if (!prior) {
-        $('priorPlan').replaceChildren();
-        return;
-    }
-    const plan = prior.plan;
-    const text = planNotes.map(([key,title]) => '<div class="plan-note"><span>' + title + '</span><p>' + safe(plan[key] || '—') + '</p></div>').join('');
-    const legacy = plan.actions ? '<div class="plan-note legacy-plan"><span>原有交易机会及操作思路</span><p>' + safe(plan.actions) + '</p></div>' : '';
-    const ideas = (plan.trade_ideas || []).filter(filledIdea).map(row =>
-        '<div class="prior-idea">' + ideaContent(row, false) + '</div>').join('');
-    $('priorPlan').innerHTML = '<h3>' + safe(prior.day) + ' 确认的计划</h3>' + text + legacy +
-        (ideas ? '<h4>计划中的交易机会</h4>' + ideas : '');
+    $('priorPlan').innerHTML = prior ? '<h3>' + safe(prior.day) + ' 确认的计划</h3>' + planReading(prior.plan) : '';
 }
+
+function openPlanEditor() {
+    if (readOnly || planSubmission) return false;
+    if (!planEditing) {
+        planEditing = true;
+        drawPlan();
+    }
+    return true;
+}
+
+$('editPlan').onclick = () => {
+    if (openPlanEditor()) $('plan').querySelector('textarea')?.focus();
+};
 
 function planChanged() {
     note.plan.confirmed = false;
-    $('planState').textContent = '草稿';
+    updatePlanControls();
     changed();
 }
 
-$('tradeIdeaRows').oninput = e => {
-    const field=e.target.dataset.ideaField;
-    const row=e.target.closest('[data-idea-index]');
-    if (readOnly || !row || !field) return;
-    note.plan.trade_ideas[Number(row.dataset.ideaIndex)][field]=e.target.value;
-    fitPlanTextarea(e.target);
-    planChanged();
-};
-$('addTradeIdea').onclick = () => {
-    if (readOnly) return;
-    note.plan.trade_ideas.push(emptyIdea());
-    drawIdeas();
-    $('tradeIdeaRows').lastElementChild.querySelector('input').focus();
-    planChanged();
-};
-$('tradeIdeaRows').onclick = e => {
-    const button=e.target.closest('[data-remove-idea]');
-    if (readOnly || !button) return;
-    const index=Number(button.closest('[data-idea-index]').dataset.ideaIndex);
-    const rows=note.plan.trade_ideas;
-    if (filledIdea(rows[index]) && !window.confirm('删除第 ' + (index+1) + ' 条交易机会' + (rows[index].stock.trim()?'（'+rows[index].stock.trim()+'）':'') + '？')) return;
-    rows.splice(index,1);
-    if (!rows.length) rows.push(emptyIdea());
-    drawIdeas();
-    $('tradeIdeaRows').children[Math.min(index,rows.length-1)].querySelector('input').focus();
-    planChanged();
-};
+for (const list of planLists) {
+    const container = $(list.rowsId), add = $(list.addId);
+    const indexAttr = 'data-' + list.kind + '-index';
+    container.oninput = e => {
+        const field = e.target.getAttribute('data-' + list.kind + '-field');
+        const row = e.target.closest('[' + indexAttr + ']');
+        if (readOnly || !planEditing || planSubmission || !row || !field) return;
+        note.plan[list.key][Number(row.getAttribute(indexAttr))][field] = e.target.value;
+        fitPlanTextarea(e.target);
+        planChanged();
+    };
+    add.onclick = () => {
+        if (readOnly || !planEditing || planSubmission) return;
+        note.plan[list.key].push(emptyPlanRow(list));
+        drawPlanRows(list);
+        container.lastElementChild.querySelector('input').focus();
+        planChanged();
+    };
+    container.onclick = e => {
+        const button = e.target.closest('[data-remove-' + list.kind + ']');
+        if (readOnly || !planEditing || planSubmission || !button) return;
+        const index = Number(button.closest('[' + indexAttr + ']').getAttribute(indexAttr));
+        const rows = note.plan[list.key];
+        const stock = rows[index].stock.trim();
+        if (hasPlanText(rows[index]) && !window.confirm('删除第 ' + (index + 1) + ' 条' + list.label +
+                (stock ? '（' + stock + '）' : '') + '？')) return;
+        rows.splice(index, 1);
+        if (list === tradeIdeas && !rows.length) rows.push(emptyPlanRow(list));
+        drawPlanRows(list);
+        const nextField = container.children[Math.min(index, rows.length - 1)]?.querySelector('input');
+        (nextField || add).focus();
+        planChanged();
+    };
+}
 
 function refreshNode() {
     note.node.confirmed = false;
@@ -548,7 +674,7 @@ $('assessment').oninput = () => {
     refreshNode();
 };
 $('plan').oninput = e => {
-    if (e.target.dataset.plan) {
+    if (planEditing && !readOnly && !planSubmission && e.target.dataset.plan) {
         note.plan[e.target.dataset.plan] = e.target.value;
         fitPlanTextarea(e.target);
         planChanged();
@@ -559,10 +685,11 @@ $('comparison').oninput = () => {
     fitPlanTextarea($('comparison'));
     changed();
 };
-$('save').onclick = run(save);
 $('planOpportunity').onclick = run(async () => {
-    if (!data.next) throw new Error('目标交易日待核验');
-    await load(data.next);
+    const target = data.next;
+    if (!target) throw new Error('目标交易日待核验');
+    await load(target);
+    if (data.day !== target) return;
     await editTrade(null);
 });
 $('confirmNode').onclick = run(async () => {
@@ -572,17 +699,43 @@ $('confirmNode').onclick = run(async () => {
     await save();
     await load(data.day,true,followLatest);
 });
-$('confirmPlan').onclick = run(async () => {
+async function submitPlan() {
+    if (planSubmission || readOnly || !planEditing) return;
     if (!data.next) throw new Error('目标交易日待核验，草稿可保存');
-    note.plan.target = data.next;
-    note.plan.confirmed = true;
-    changed();
-    await save();
-    message('已确认 ' + data.next + ' 的计划');
+    planSubmission = save('confirm');
+    updatePlanControls();
+    try {
+        await planSubmission;
+        message('已确认 ' + publishedPlan.target + ' 的计划');
+        $('editPlan').focus({preventScroll: true});
+    } finally {
+        planSubmission = null;
+        updatePlanControls();
+    }
+}
+$('confirmPlan').onclick = run(submitPlan);
+$('retryPlanSave').onclick = run(async () => {
+    if (saveConflict) {
+        if (window.confirm('载入最新版本会替换本页未保存的输入。确定继续？')) {
+            await load(data.day, false, followLatest, true);
+        }
+    } else if (failedSave === 'confirm') {
+        await submitPlan();
+    } else {
+        await save();
+    }
 });
 $('history').onclick = run(async () => {
-    const list = await api('history?day=' + data.day);
-    modal('历史版本', list.map(r => '<details><summary>v' + r.revision + '　' + safe(r.stamp) + '</summary><pre>' + safe(JSON.stringify(r.note, null, 2)) + '</pre></details>').join('') || '尚无记录');
+    const day = data.day;
+    const list = await api('history?day=' + day);
+    if (day !== data.day) return;
+    modal(day + ' · 历史版本', list.map(r => {
+        const plan = r.note.plan || {};
+        return '<details><summary>v' + r.revision + '　' + safe(r.stamp) +
+            '　' + (plan.confirmed ? '已确认' : '草稿') + '</summary><div class="plan-reading">' +
+            planReading(plan) + '</div><details><summary>完整复盘记录</summary><pre>' +
+            safe(JSON.stringify(r.note,null,2)) + '</pre></details></details>';
+    }).join('') || '尚无记录');
 });
 $('calendar').onclick = run(e => {
     const b = e.target.closest('[data-day]');
@@ -648,6 +801,7 @@ $('themes').onclick = run(async e => {
     if (!b) return;
     if (b.dataset.detail) return showTheme(b.dataset.detail);
     if (b.dataset.toPlan) {
+        if (!openPlanEditor()) return;
         note.plan.themes += (note.plan.themes ? '\n' : '') + b.dataset.toPlan + '：';
         planChanged();
         const field = document.querySelector('[data-plan="themes"]');
@@ -688,14 +842,16 @@ const tradeFields = {
     real_cost: '实际剩余费用'
 };
 async function editTrade(i) {
+    const signalDay = data.day;
     const t = i == null ? {
         version: '1',
         source: '事前计划',
         state: '候选'
     } : note.opportunities[i];
     const library = await api('modes');
+    if (signalDay !== data.day) return;
     const selects = (name, opts) => '<select id="tr_' + name + '">' + opts.map(x => '<option ' + (x === t[name] ? 'selected' : '') + '>' + safe(x) + '</option>').join('') + '</select>';
-    modal(i == null ? '登记模式内机会' : '编辑机会', '<form id="tradeForm"><label>使用已保存的模式<select id="savedMode"><option value="">手动填写</option>' + library.map((r, i) => '<option value="' + i + '">' + safe(r.name) + ' / ' + safe(r.version) + '</option>').join('') + '</select></label><div class="formgrid">' + Object.entries(tradeFields).map(([k, label]) => {
+    modal((i == null ? '登记模式内机会' : '编辑机会') + ' · ' + signalDay, '<form id="tradeForm"><label>使用已保存的模式<select id="savedMode"><option value="">手动填写</option>' + library.map((r, i) => '<option value="' + i + '">' + safe(r.name) + ' / ' + safe(r.version) + '</option>').join('') + '</select></label><div class="formgrid">' + Object.entries(tradeFields).map(([k, label]) => {
             const numeric = /^(sim|real)_/.test(k);
             return '<label>' + label + '<input id="tr_' + k + '" ' + (numeric ? 'type="number" min="0" step="any"' : '') + ' ' + (['mode', 'code', 'version'].includes(k) ? 'required' : '') + ' value="' + safe(t[k] ?? '') + '"></label>';
         }).join('') +
@@ -794,7 +950,7 @@ $('workspace').onclick = () => {
     });
 };
 window.addEventListener('beforeunload', e => {
-    if (dirty || inFlight) {
+    if (dirty || inFlight || planSubmission) {
         e.preventDefault();
         e.returnValue = '';
     }
@@ -812,7 +968,7 @@ $('followReview').onclick = run(async () => {
     $('reviewSyncStatus').textContent='';
 });
 function editingDay() {
-    return dirty || inFlight || $('journalDialog').open || $('drawer').open ||
+    return dirty || inFlight || planSubmission || (publishedPlan && planEditing) || $('journalDialog').open || $('drawer').open ||
         document.activeElement?.matches('textarea,input:not(#day),#themeStates select');
 }
 let pendingLatest=false;
@@ -853,6 +1009,7 @@ watchReviewPublication(() => loading ? null : {
             data[field]=result[field];
         }
         paintMarket(true);
+        updatePlanControls();
         const box=$('nodePool').querySelector('.tablebox');
         const poolScroll=[box?.scrollLeft || 0,box?.scrollTop || 0];
         drawPool($('poolStatus').textContent);
@@ -865,6 +1022,14 @@ watchReviewPublication(() => loading ? null : {
     }
     if (!signal.aborted) syncStatus('',result.publication);
 },syncStatus);
-load(new URL(location.href).searchParams.get('day')).then(() => {
-    if (['#cycleTrail','#dailyJournal','#nextPlan','#tradeIdeas'].includes(location.hash)) $(location.hash.slice(1)).scrollIntoView({block:'start'});
-}).catch(e => message(e.message));
+function scrollToReviewSection() {
+    const hash = location.hash;
+    if (!['#cycleTrail','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
+    let section = $(hash.slice(1));
+    if (!planEditing && hash === '#tradeIdeas') {
+        section = $('publishedPlan').querySelector('.idea-heading') || $('nextPlan');
+    }
+    section.scrollIntoView({block:'start'});
+}
+window.addEventListener('hashchange', scrollToReviewSection);
+load(new URL(location.href).searchParams.get('day')).then(scrollToReviewSection).catch(e => message(e.message));

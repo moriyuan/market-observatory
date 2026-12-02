@@ -38,21 +38,28 @@
 <section><header><div><h2>节点日涨停股跟踪</h2><span id="poolMeta"></span></div><button id="fillQuotes" type="button" disabled>补取全池报价</button></header><p id="poolStatus" role="status" aria-live="polite"></p><div id="nodePool"></div></section>
 <section id="nextPlan" aria-labelledby="planTitle">
   <header>
-    <div><h2 id="planTitle">次日交易计划</h2><p id="planMeta"></p></div>
-    <div class="plan-status"><span id="planState"></span><span id="saveStatus" role="status"></span></div>
+    <div><div class="plan-title-line"><h2 id="planTitle">次日交易计划</h2><button type="button" class="plan-edit" id="editPlan" hidden>编辑</button></div><p id="planMeta"></p></div>
+    <div class="plan-status"><span id="planState"></span><span id="saveStatus" role="status"></span><button type="button" id="retryPlanSave" hidden>重试</button><button type="button" class="plan-version" id="history" title="查看历史版本" hidden></button></div>
   </header>
   <div id="priorPlan"></div>
+  <div class="plan-reading" id="publishedPlan" hidden></div>
+  <div id="planEditor">
   <h3 class="plan-heading" id="outlookTitle">盘面预案</h3>
   <div id="plan" role="group" aria-labelledby="outlookTitle"></div>
+  <div class="trade-ideas" id="holdingPlans" role="group" aria-labelledby="holdingTitle">
+    <h3 class="plan-heading" id="holdingTitle">现有持仓预案</h3>
+    <div id="holdingRows"></div>
+    <button class="add-idea" type="button" id="addHolding" aria-controls="holdingRows">＋ 添加持仓</button>
+  </div>
   <div class="trade-ideas" id="tradeIdeas" role="group" aria-labelledby="tradeIdeaTitle">
-    <h3 class="plan-heading" id="tradeIdeaTitle">明天交易机会及操作思路</h3>
+    <h3 class="plan-heading" id="tradeIdeaTitle">明日交易机会</h3>
     <div id="tradeIdeaRows"></div>
-    <button class="add-idea" type="button" id="addTradeIdea">＋ 添加交易机会</button>
+  </div>
+  <div class="plan-submit-row"><button class="add-idea" type="button" id="addTradeIdea" aria-controls="tradeIdeaRows">＋ 添加交易机会</button><button type="button" id="confirmPlan" class="accent">提交计划</button></div>
   </div>
   <label class="plan-note plan-comparison"><span>原计划与实际表现</span><textarea id="comparison" rows="1" placeholder="记录盘面与原先判断的差异"></textarea></label>
-  <div class="actions"><button id="save">保存草稿</button><button id="confirmPlan" class="accent">确认次日计划</button><button id="planOpportunity">为目标日登记机会</button><button id="history">查看历史版本</button></div>
 </section>
-<section><header><div><h2>模式内机会</h2><p>按信号交易日登记，分别记录规则模拟与实际执行。</p></div><button id="newTrade" class="accent">登记机会</button></header><div id="trades"></div><div id="statistics"></div></section>
+<section><header><div><h2>模式内机会</h2><p>按信号交易日登记，分别记录规则模拟与实际执行。</p></div><div class="trade-register-actions"><button type="button" id="newTrade">为当日登记</button><button type="button" id="planOpportunity">为目标日登记</button></div></header><div id="trades"></div><div id="statistics"></div></section>
 </div></main>
 <dialog id="curveDialog" aria-label="放大复盘曲线"></dialog>
 <template id="curveViewer">

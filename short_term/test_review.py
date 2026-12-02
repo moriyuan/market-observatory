@@ -383,6 +383,53 @@ def test_ordered_trade_ideas_keep_legacy_text_and_confirmed_snapshot(
     assert invalid.status_code == 422 and view(client, day)["note"]["rev"] == 4
 
 
+def test_plan_autosave_cannot_publish_and_late_confirmation_cannot_rewrite_prior(client, monkeypatch):
+    from . import review_store
+
+    day, target = DAYS[4:6]
+    stamp = [datetime.fromisoformat(day + "T18:30:00").replace(tzinfo=TZ)]
+    monkeypatch.setattr(review_store, "now", lambda: stamp[0])
+    plan = dict(market="初稿", target=target, confirmed=True, trade_ideas=[{"stock": "甲", "position": "一成"}])
+    draft = write(client, day, {"plan": plan}, plan_action="draft").json()
+    assert draft["published_plan"] is None and not view(client, day)["note"]["plan"]["confirmed"]
+    first = write(client, day, {"plan": plan}, draft["revision"], plan_action="confirm").json()
+    assert first["published_plan_revision"] == 2 and first["published_plan"]["trade_ideas"][0]["position"] == "一成"
+    modified = dict(plan, market="修订中", comparison="盘后补记", trade_ideas=[])
+    assert write(client, day, {"plan": modified}, 2, plan_action="draft").is_success
+    reloaded = view(client, day)["note"]
+    assert not reloaded["plan"]["confirmed"] and reloaded["plan"]["market"] == "修订中"
+    assert reloaded["plan"]["comparison"] == "盘后补记" and reloaded["published_plan"] == first["published_plan"]
+    prior = view(client, target)["prevPlan"]
+    assert prior["plan"] == first["published_plan"] and prior["stamp"] == stamp[0].isoformat()
+    stale = write(client, day, {"plan": plan}, 2, plan_action="confirm")
+    assert stale.status_code == 409
+    invalid = write(client, day, {"plan": dict(modified, target=DAYS[6])}, 3, plan_action="confirm")
+    assert invalid.status_code == 422 and view(client, day)["note"]["rev"] == 3
+    stamp[0] = datetime.fromisoformat(target + "T09:15:00").replace(tzinfo=TZ)
+    second = write(client, day, {"plan": modified}, 3, plan_action="confirm").json()
+    assert second["published_plan_revision"] == 4 and second["published_plan"]["market"] == "修订中"
+    assert view(client, target)["prevPlan"] == prior
+    assert view(client, day)["note"]["plan"]["confirmed"]
+    history = client.get("/api/short-term/review/history", params={"day": day}).json()
+    assert [r["note"]["published_plan_revision"] for r in history] == [4, 2, 2, None]
+    same = write(client, day, {"plan": dict(modified, comparison="另补一条")}, 4, plan_action="draft").json()
+    assert same["published_plan_revision"] == 4 and view(client, day)["note"]["plan"]["confirmed"]
+
+
+def test_legacy_confirmed_revision_recovered_after_older_editor_started_a_draft(client):
+    day, target = DAYS[4:6]
+    assert write(client, day, {"plan": {"market": "确认版本", "confirmed": True, "target": target}}).is_success
+    assert write(client, day, {"plan": {"market": "旧版草稿", "target": target}}, 1).is_success
+    with client.app.state.short_term.review.connect() as db:
+        db.execute("UPDATE notes SET body=json_remove(body,'$.published_plan','$.published_plan_revision') WHERE day=?", (day,))
+    restored = view(client, day)["note"]
+    assert restored["published_plan"]["market"] == "确认版本" and restored["plan"]["market"] == "旧版草稿"
+    history = client.get("/api/short-term/review/history", params={"day": day}).json()
+    assert [entry["note"]["published_plan_revision"] for entry in history] == [1, 1]
+    saved = write(client, day, {"node": {"assessment": "补记"}}, 2, plan_action="draft").json()
+    assert saved["published_plan_revision"] == 1 and view(client, day)["note"]["plan"]["market"] == "旧版草稿"
+
+
 def test_position_only_draft_survives_legacy_save_and_can_be_cleared(client):
     day = DAYS[4]
     first = {"stock": "同股", "condition": "回踩", "position": "15%"}
@@ -411,6 +458,74 @@ def test_position_only_draft_survives_legacy_save_and_can_be_cleared(client):
     assert view(client, day)["note"]["plan"]["trade_ideas"][0]["position"] == "2成"
     assert write(client, day, {"plan": {"trade_ideas": []}}, legacy_save.json()["revision"], **version).is_success
     assert view(client, day)["note"]["plan"]["trade_ideas"] == []
+
+
+def test_holdings_draft_preservation_deletion_and_target_day_review(client, monkeypatch):
+    from . import review_store
+
+    day, target = DAYS[4:6]
+    stamp = [datetime.fromisoformat(day + "T18:30:00").replace(tzinfo=TZ)]
+    monkeypatch.setattr(review_store, "now", lambda: stamp[0])
+    holding = {"stock": "甲", "position": "一成半", "expectation": "放量后观察",
+               "response": "观察同组回流\n  强于预期再处理"}
+    partial = {"stock": "", "position": "", "expectation": "", "response": "先记下应对条件"}
+    plan = {"target": target, "holdings": [holding, {"response": partial["response"]}],
+            "trade_ideas": [{"stock": "甲", "position": "两成"}]}
+    new_editor = {"trade_idea_fields_version": 3}
+    published = write(client, day, {"plan": plan}, plan_action="confirm", **new_editor).json()
+    assert published["published_plan"]["holdings"] == [holding, partial]
+    assert published["published_plan"]["trade_ideas"][0]["position"] == "两成"
+    old_client = write(client, day, {"plan": {"comparison": "收盘补记", "target": target}},
+                       published["revision"], plan_action="draft").json()
+    assert old_client["published_plan_revision"] == published["revision"]
+    stored = view(client, day)["note"]
+    assert stored["plan"]["holdings"] == [holding, partial] and stored["opportunities"] == []
+
+    draft = write(client, day, {"plan": {"target": target, "holdings": []}},
+                  old_client["revision"], plan_action="draft", **new_editor).json()
+    assert view(client, day)["note"]["plan"]["holdings"] == []
+    assert draft["published_plan"]["holdings"] == [holding, partial]
+    assert write(client, day, {"plan": plan}, old_client["revision"],
+                 plan_action="confirm", **new_editor).status_code == 409
+    unaware = write(client, day, {"plan": dict(plan, comparison="旧页面补记")},
+                    draft["revision"], plan_action="draft", trade_idea_fields_version=2).json()
+    assert unaware["published_plan"]["holdings"] == [holding, partial]
+    assert view(client, day)["note"]["plan"]["holdings"] == []
+    for legacy_plan in ({"target": target}, {"target": target, "holdings": []}):
+        conflict = write(client, day, {"plan": legacy_plan}, unaware["revision"],
+                         plan_action="confirm", trade_idea_fields_version=2)
+        assert conflict.status_code == 409 and "新版复盘页" in conflict.json()["detail"]
+    assert view(client, day)["note"]["rev"] == unaware["revision"]
+    stamp[0] = datetime.fromisoformat(target + "T11:00:00").replace(tzinfo=TZ)
+    cleared = write(client, day, {"plan": {"target": target, "holdings": []}},
+                    unaware["revision"], plan_action="confirm", **new_editor).json()
+    assert cleared["published_plan"]["holdings"] == []
+    assert view(client, target)["prevPlan"]["plan"]["holdings"] == [holding, partial]
+    route = "/api/short-term/review/history"
+    history = client.get(route, params={"day": day}).json()
+    assert [r["note"]["published_plan"]["holdings"] for r in history] == [
+        [], [holding, partial], [holding, partial], [holding, partial], [holding, partial]]
+    client.headers["X-Review-Key"] = "b" * 64
+    assert view(client, day)["note"] == {} and not view(client, target)["prevPlan"]
+    assert client.get(route, params={"day": day}).json() == []
+
+
+def test_old_confirmed_snapshot_with_no_holdings_remains_same_publication(client):
+    day, target = DAYS[4:6]
+    plan = {"confirmed": True, "target": target, "market": "保持原预期"}
+    first = write(client, day, {"plan": plan}, plan_action="confirm").json()
+    with client.app.state.short_term.review.connect() as db:
+        db.execute("UPDATE notes SET body=json_remove(body,'$.plan.holdings','$.published_plan.holdings') "
+                   "WHERE day=?", (day,))
+    old = view(client, day)["note"]
+    assert old["plan"]["holdings"] == old["published_plan"]["holdings"] == []
+    autosave = write(client, day, {"plan": dict(plan, comparison="补写对照")},
+                     first["revision"], plan_action="draft").json()
+    assert autosave["published_plan_revision"] == first["revision"]
+    assert view(client, day)["note"]["plan"]["confirmed"]
+    same = write(client, day, {"plan": dict(plan, holdings=[])},
+                 autosave["revision"], plan_action="confirm").json()
+    assert same["published_plan_revision"] == first["revision"]
 
 
 def test_legacy_partial_position_on_identical_alternatives_is_ambiguous(client):

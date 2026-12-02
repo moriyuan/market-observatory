@@ -1,5 +1,5 @@
 'use strict';
-const tags = ['拐点', '拐点确认', '主升', '高潮', '主升中分化弱分歧', '高位震荡', '分歧', '退潮', '冰点', '连续冰点', '大盘放量节点'];
+const tags = ['拐点', '拐点确认', '主升', '高潮', '主升中分化弱分歧', '高位震荡', '分歧', '周期中修复回流', '退潮', '冰点', '连续冰点', '大盘放量节点'];
 const forms = ['连板接力', '高位抱团／绕异动', '300 弹性', '大容量趋势', '可转债'];
 const planNotes = [
     ['market', '大盘预期', '写下明天的大盘判断…'],
@@ -1040,7 +1040,7 @@ watchReviewPublication(() => loading ? null : {
 },syncStatus);
 function scrollToReviewSection() {
     const hash = location.hash;
-    if (!['#cycleTrail','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
+    if (!['#cycleTrail','#tags','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
     updatePlanHeaderHeight();
     let section = $(hash.slice(1));
     if (!planEditing && hash === '#tradeIdeas') {

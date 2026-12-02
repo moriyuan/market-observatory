@@ -1,6 +1,7 @@
 """Read-only daily facts and isolated, versioned personal workspaces."""
 
 import json
+from collections import defaultdict
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
@@ -62,6 +63,14 @@ class Node(Model):
     ] = {}
 
 
+class TradeIdea(Model):
+    stock: Short = ""
+    reason: Text = ""
+    mode: Short = ""
+    position: Short = ""
+    condition: Text = ""
+
+
 class Plan(Model):
     target: date | None = None
     confirmed: bool = False
@@ -69,6 +78,7 @@ class Plan(Model):
     themes: Text = ""
     modes: Text = ""
     actions: Text = ""
+    trade_ideas: list[TradeIdea] = Field(default_factory=list)
     comparison: Text = ""
 
 
@@ -111,6 +121,7 @@ class Note(Model):
 
 class Save(Model):
     revision: int = Field(ge=0)
+    trade_idea_fields_version: Literal[1, 2] = 1
     note: Note
 
 
@@ -451,6 +462,55 @@ def versions(request: Request, day: date, user=Depends(owner)):
         return [dict(revision=r[0], stamp=r[1], note=json.loads(r[2])) for r in rows]
 
 
+def keep_legacy_positions(previous, inputs, rows):
+    """Restore sizing that a four-field editor could not see or round-trip."""
+    if not any(row.get("position") for row in previous):
+        return
+
+    def visible_fields(row):
+        return tuple(row.get(field, "") for field in ("stock", "mode", "reason", "condition"))
+
+    # A position-only draft looks empty to the previous web editor. Its save
+    # routine filters such rows out even when editing an unrelated note.
+    hidden = [
+        (i, row) for i, row in enumerate(previous)
+        if row.get("position") and not any(visible_fields(row))
+    ]
+    omitted = {i for i, item in enumerate(inputs) if "position" not in item.model_fields_set}
+    if omitted:
+        old_groups = defaultdict(list)
+        new_groups = defaultdict(list)
+        for row in previous:
+            old_groups[visible_fields(row)].append(row.get("position", ""))
+        for index, row in enumerate(rows):
+            new_groups[visible_fields(row)].append(index)
+
+        # Stock name and row index alone cannot identify same-stock alternatives.
+        # A missing old key together with a new unsized key may mean an edit.
+        added_without_size = any(visible_fields(rows[i]) not in old_groups for i in omitted)
+        for key, positions in old_groups.items():
+            if not any(key) or not any(positions):
+                continue
+            indices = new_groups.get(key, [])
+            if not indices:
+                if added_without_size:
+                    raise Conflict("旧版页面无法核对已编辑机会的适配仓位，请用新版复盘页保存")
+                continue
+            missing = omitted.intersection(indices)
+            if not missing:
+                continue
+            mixed_sizes = len(missing) < len(indices)
+            if len(indices) != len(positions) or (mixed_sizes and len(set(positions)) > 1):
+                raise Conflict("旧版页面无法区分相同交易机会的适配仓位，请用新版复盘页保存")
+            for index, position in zip(indices, positions):
+                if index in missing:
+                    rows[index]["position"] = position
+
+    if hidden and not any(not any(visible_fields(row)) and row.get("position") for row in rows):
+        for index, old_row in hidden:
+            rows.insert(index, old_row)
+
+
 @router.post("/note")
 def save(
     request: Request,
@@ -473,6 +533,21 @@ def save(
                 raise ValueError("该交易日尚未经核验")
             notes = store.notes(db, user, ds)
             old = notes.get(ds, {})
+            previous_plan = old.get("plan", {})
+            # Older clients send actions only. New clients can edit rows without
+            # resending the legacy paragraph. Explicit empty values clear either.
+            for field in ("trade_ideas", "actions"):
+                if (
+                    field not in body.note.plan.model_fields_set
+                    and field in previous_plan
+                ):
+                    note["plan"][field] = previous_plan[field]
+            if body.trade_idea_fields_version == 1 and "trade_ideas" in body.note.plan.model_fields_set:
+                keep_legacy_positions(
+                    previous_plan.get("trade_ideas", []),
+                    body.note.plan.trade_ideas,
+                    note["plan"]["trade_ideas"],
+                )
             if "journal" in old:
                 note["journal"] = old["journal"]
             if day > stamp.date():

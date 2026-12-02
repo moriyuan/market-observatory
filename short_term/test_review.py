@@ -113,11 +113,11 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
-def write(client, day, note, revision=0):
+def write(client, day, note, revision=0, **options):
     return client.post(
         "/api/short-term/review/note",
         params=dict(day=day),
-        json=dict(note=note, revision=revision),
+        json=dict(note=note, revision=revision, **options),
     )
 
 
@@ -314,6 +314,162 @@ def test_theme_union_partial_evidence_and_confirmed_plan(client):
         )
         == 1
     )
+
+
+def test_ordered_trade_ideas_keep_legacy_text_and_confirmed_snapshot(
+    client, monkeypatch
+):
+    from . import review_store
+
+    day, target = DAYS[4:6]
+    stamp = [datetime.fromisoformat(day + "T18:00:00").replace(tzinfo=TZ)]
+    monkeypatch.setattr(review_store, "now", lambda: stamp[0])
+    assert write(client, day, {"plan": {"actions": "原有计划原文"}}).is_success
+    with client.app.state.short_term.review.connect() as db:
+        # The fixture starts with a historical revision written before the new field existed.
+        db.execute(
+            "UPDATE notes SET body=json_remove(body,'$.plan.trade_ideas') WHERE day=? AND rev=1",
+            (day,),
+        )
+    initial = view(client, day)["note"]["plan"]
+    assert "trade_ideas" not in initial and initial["actions"] == "原有计划原文"
+
+    first = {
+        "stock": "杭州解百",
+        "reason": "板块承接",
+        "mode": "自己的模式",
+        "condition": "观察回流",
+        "position": "1～2成",
+    }
+    second = {**first, "condition": "放量后再确认", "position": "15%"}
+    draft = {"stock": "", "reason": "先记逻辑", "mode": "", "condition": "", "position": ""}
+    ideas = [first, second, draft]
+    assert write(
+        client,
+        day,
+        {"plan": {"trade_ideas": [first, second, {"reason": "先记逻辑"}]}},
+        1,
+    ).is_success
+    saved = view(client, day)["note"]["plan"]
+    assert saved["trade_ideas"] == ideas and saved["actions"] == "原有计划原文"
+    # A legacy client confirms the plan without knowing about the ordered rows.
+    assert write(
+        client,
+        day,
+        {"plan": {"confirmed": True, "target": target, "actions": "旧版调整原文"}},
+        2,
+    ).is_success
+    stamp[0] = datetime.fromisoformat(target + "T09:15:01").replace(tzinfo=TZ)
+    assert write(
+        client,
+        day,
+        {"plan": {"confirmed": True, "target": target, "trade_ideas": []}},
+        3,
+    ).is_success
+    latest = view(client, day)["note"]["plan"]
+    assert latest["trade_ideas"] == [] and latest["actions"] == "旧版调整原文"
+    previous = view(client, target)["prevPlan"]
+    assert previous["day"] == day and previous["plan"]["trade_ideas"] == ideas
+    assert previous["plan"]["actions"] == "旧版调整原文"
+    history = client.get("/api/short-term/review/history", params={"day": day}).json()
+    assert [r["revision"] for r in history] == [4, 3, 2, 1]
+    assert [r["note"]["plan"].get("trade_ideas") for r in history] == [
+        [],
+        ideas,
+        ideas,
+        None,
+    ]
+    invalid = write(client, day, {"plan": {"trade_ideas": [{"stock": 600814}]}}, 4)
+    assert invalid.status_code == 422 and view(client, day)["note"]["rev"] == 4
+
+
+def test_position_only_draft_survives_legacy_save_and_can_be_cleared(client):
+    day = DAYS[4]
+    first = {"stock": "同股", "condition": "回踩", "position": "15%"}
+    second = {"stock": "同股", "condition": "回流", "position": "1～2成"}
+    version = {"trade_idea_fields_version": 2}
+    rows = [first, {"position": "待确认"}, second]
+    assert write(client, day, {"plan": {"trade_ideas": rows}}, **version).is_success
+
+    # The previous editor filters the position-only row and may omit the new field.
+    legacy = [{"stock": "同股", "condition": "回流"}, {"stock": "同股", "condition": "回踩"}]
+    assert write(client, day, {"plan": {"trade_ideas": legacy}}, 1).is_success
+    saved = view(client, day)["note"]["plan"]["trade_ideas"]
+    assert [row["position"] for row in saved] == ["1～2成", "待确认", "15%"]
+
+    ambiguous = [{"stock": "同股", "condition": "已修改"}, legacy[1]]
+    assert write(client, day, {"plan": {"trade_ideas": ambiguous}}, 2).status_code == 409
+    assert view(client, day)["note"]["rev"] == 2
+    assert write(client, day, {"plan": {"trade_ideas": [{**second, "position": ""}]}},
+                 2, **version).is_success
+    saved = view(client, day)["note"]["plan"]["trade_ideas"]
+    assert len(saved) == 1 and saved[0]["position"] == ""
+
+    assert write(client, day, {"plan": {"trade_ideas": [{"position": "2成"}]}}, 3, **version).is_success
+    legacy_save = write(client, day, {"plan": {"trade_ideas": []}}, 4)
+    assert legacy_save.is_success
+    assert view(client, day)["note"]["plan"]["trade_ideas"][0]["position"] == "2成"
+    assert write(client, day, {"plan": {"trade_ideas": []}}, legacy_save.json()["revision"], **version).is_success
+    assert view(client, day)["note"]["plan"]["trade_ideas"] == []
+
+
+def test_legacy_partial_position_on_identical_alternatives_is_ambiguous(client):
+    day = DAYS[4]
+    rows = [{"stock": "同股", "position": "10%"}, {"stock": "同股", "position": "20%"}]
+    assert write(client, day, {"plan": {"trade_ideas": rows}}, trade_idea_fields_version=2).is_success
+    assert write(client, day, {"plan": {"trade_ideas": [rows[1], {"stock": "同股"}]}}, 1).status_code == 409
+    stored = view(client, day)["note"]["plan"]["trade_ideas"]
+    assert [row["position"] for row in stored] == ["10%", "20%"]
+
+
+def test_old_trade_idea_without_position_accepts_new_size(client):
+    day = DAYS[4]
+    assert write(client, day, {"plan": {"trade_ideas": [{"stock": "旧股票"}]}}).is_success
+    with client.app.state.short_term.review.connect() as db:
+        db.execute("UPDATE notes SET body=json_remove(body,'$.plan.trade_ideas[0].position') "
+                   "WHERE day=? AND rev=1", (day,))
+    row = view(client, day)["note"]["plan"]["trade_ideas"][0]
+    assert "position" not in row
+    assert write(client, day, {"plan": {"trade_ideas": [{**row, "position": "20%"}]}}, 1,
+                 trade_idea_fields_version=2).is_success
+    assert view(client, day)["note"]["plan"]["trade_ideas"][0]["position"] == "20%"
+    assert write(client, day, {"plan": {"trade_ideas": [{"position": "a" * 151}]}}, 2).status_code == 422
+    assert view(client, day)["note"]["rev"] == 2
+
+
+def test_concurrent_old_and_new_plan_edits_require_matching_revision(client):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    day = DAYS[4]
+    idea = {"stock": "杭州解百", "reason": "候选", "mode": "", "condition": "", "position": ""}
+    assert write(
+        client, day, {"plan": {"trade_ideas": [idea], "actions": "原文"}}
+    ).is_success
+    barrier = Barrier(2)
+
+    def submit(plan):
+        barrier.wait(timeout=5)
+        return write(client, day, {"plan": plan}, 1).status_code
+
+    edited = {**idea, "condition": "观察承接"}
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(
+            executor.map(
+                submit, [{"actions": "旧客户端修改"}, {"trade_ideas": [edited]}]
+            )
+        )
+    assert sorted(results) == [200, 409]
+    note = view(client, day)["note"]
+    assert note["rev"] == 2
+    if results[0] == 200:
+        assert note["plan"]["actions"] == "旧客户端修改" and note["plan"][
+            "trade_ideas"
+        ] == [idea]
+    else:
+        assert note["plan"]["actions"] == "原文" and note["plan"]["trade_ideas"] == [
+            edited
+        ]
 
 
 def test_statistics_different_denominators(client):

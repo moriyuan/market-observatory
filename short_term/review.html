@@ -36,8 +36,22 @@
 <button id="confirmNode" class="accent">确认当日节点与载体</button></section></div>
 <section id="dailyJournal"><header><div><h2>当日盘面与赚钱效应</h2><p id="journalDate"></p></div><button id="editDaily" class="accent">编辑当日记录</button></header><div id="dailyContent"></div></section>
 <section><header><div><h2>节点日涨停股跟踪</h2><span id="poolMeta"></span></div><button id="fillQuotes" type="button" disabled>补取全池报价</button></header><p id="poolStatus" role="status" aria-live="polite"></p><div id="nodePool"></div></section>
-<section><header><div><h2>次日交易计划</h2><p id="planMeta"></p></div><span id="saveStatus"></span></header><div id="priorPlan"></div><div id="plan" class="plan"></div><label>原计划与实际表现<textarea id="comparison" rows="2"></textarea></label>
-<div class="actions"><button id="save">保存草稿</button><button id="confirmPlan" class="accent">确认次日计划</button><button id="planOpportunity">为目标日登记机会</button><button id="history">查看历史版本</button></div></section>
+<section id="nextPlan" aria-labelledby="planTitle">
+  <header>
+    <div><h2 id="planTitle">次日交易计划</h2><p id="planMeta"></p></div>
+    <div class="plan-status"><span id="planState"></span><span id="saveStatus" role="status"></span></div>
+  </header>
+  <div id="priorPlan"></div>
+  <h3 class="plan-heading" id="outlookTitle">盘面预案</h3>
+  <div id="plan" role="group" aria-labelledby="outlookTitle"></div>
+  <div class="trade-ideas" id="tradeIdeas" role="group" aria-labelledby="tradeIdeaTitle">
+    <h3 class="plan-heading" id="tradeIdeaTitle">明天交易机会及操作思路</h3>
+    <div id="tradeIdeaRows"></div>
+    <button class="add-idea" type="button" id="addTradeIdea">＋ 添加交易机会</button>
+  </div>
+  <label class="plan-note plan-comparison"><span>原计划与实际表现</span><textarea id="comparison" rows="1" placeholder="记录盘面与原先判断的差异"></textarea></label>
+  <div class="actions"><button id="save">保存草稿</button><button id="confirmPlan" class="accent">确认次日计划</button><button id="planOpportunity">为目标日登记机会</button><button id="history">查看历史版本</button></div>
+</section>
 <section><header><div><h2>模式内机会</h2><p>按信号交易日登记，分别记录规则模拟与实际执行。</p></div><button id="newTrade" class="accent">登记机会</button></header><div id="trades"></div><div id="statistics"></div></section>
 </div></main>
 <dialog id="curveDialog" aria-label="放大复盘曲线"></dialog>

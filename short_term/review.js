@@ -459,14 +459,14 @@ function updatePlanControls() {
     const target = planEditing ? data.next : publishedPlan?.target;
     $('planMeta').textContent = '复盘日 ' + data.day + '　→　目标交易日 ' +
         (target || '待核验，可先保存草稿');
-    $('planState').textContent = !publishedPlan ? '草稿' : planEditing ? '编辑中'
+    $('planState').textContent = readOnly ? '只读 · 请允许浏览器使用本地存储' : !publishedPlan ? '草稿' : planEditing ? '编辑中'
         : (note.plan.confirmed ? '已确认' : '已确认 · 有修改草稿');
     $('history').hidden = !rev;
     const version = planEditing ? rev : publishedRevision;
     $('history').textContent = version ? 'v' + version : '历史版本';
     $('history').setAttribute('aria-label', '查看历史版本' + (version
         ? '，' + (planEditing ? '当前笔记' : '已确认计划') + '版本 ' + version : ''));
-    $('editPlan').hidden = planEditing || readOnly;
+    $('editPlan').disabled = readOnly || !!planSubmission;
     $('planEditor').hidden = !planEditing;
     $('planEditor').inert = !!planSubmission;
     $('publishedPlan').hidden = planEditing;
@@ -549,7 +549,7 @@ function readPlanRows(list, plan, heading, currentHoldings = false) {
         '<div class="prior-idea ' + list.kind + '-row">' + planRowContent(list, row, false) + '</div>').join('');
     if (currentHoldings) {
         const empty = '<p class="holding-empty">这份计划尚未填写持仓预案。' +
-            (readOnly ? '' : '点击计划左上角的「编辑」即可添加持仓。') + '</p>';
+            (readOnly ? '' : '点击「编辑计划」即可添加持仓。') + '</p>';
         return '<div id="holdingPlans" class="holding-reading" role="group" aria-labelledby="publishedHoldingTitle">' +
             '<h3 id="publishedHoldingTitle" class="plan-heading holding-heading">' + heading + '</h3>' + (cards || empty) + '</div>';
     }
@@ -576,8 +576,24 @@ function openPlanEditor() {
     return true;
 }
 
+const planHeader = $('nextPlan').querySelector('header');
+function updatePlanHeaderHeight() {
+    $('nextPlan').style.setProperty('--plan-header-height', planHeader.offsetHeight + 'px');
+}
+new ResizeObserver(updatePlanHeaderHeight).observe(planHeader);
+
 $('editPlan').onclick = () => {
-    if (openPlanEditor()) $('plan').querySelector('textarea')?.focus();
+    const holdingBounds = $('holdingPlans').getBoundingClientRect();
+    const headerBottom = planHeader.getBoundingClientRect().bottom;
+    const atHoldings = location.hash === '#holdingPlans' &&
+        holdingBounds.top <= headerBottom + 24 && holdingBounds.bottom > headerBottom;
+    if (!openPlanEditor()) return;
+    const field = atHoldings ? $('holdingRows').querySelector('input') || $('addHolding')
+        : $('plan').querySelector('textarea');
+    field.focus();
+    if (field.getBoundingClientRect().top < planHeader.getBoundingClientRect().bottom) {
+        field.scrollIntoView({block: 'start'});
+    }
 };
 
 function planChanged() {
@@ -707,11 +723,11 @@ async function submitPlan() {
     try {
         await planSubmission;
         message('已确认 ' + publishedPlan.target + ' 的计划');
-        $('editPlan').focus({preventScroll: true});
     } finally {
         planSubmission = null;
         updatePlanControls();
     }
+    $('editPlan').focus({preventScroll: true});
 }
 $('confirmPlan').onclick = run(submitPlan);
 $('retryPlanSave').onclick = run(async () => {
@@ -1025,6 +1041,7 @@ watchReviewPublication(() => loading ? null : {
 function scrollToReviewSection() {
     const hash = location.hash;
     if (!['#cycleTrail','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
+    updatePlanHeaderHeight();
     let section = $(hash.slice(1));
     if (!planEditing && hash === '#tradeIdeas') {
         section = $('publishedPlan').querySelector('.idea-heading') || $('nextPlan');

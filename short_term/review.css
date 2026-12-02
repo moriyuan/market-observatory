@@ -505,9 +505,13 @@ textarea {
     scroll-margin-block-start: 14px;
 }
 #nextPlan > header {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--panel);
     align-items: center;
     flex-wrap: wrap;
-    padding: 20px var(--plan-inset);
+    padding: 10px var(--plan-inset);
     margin: 0 calc(-1 * var(--plan-inset)) 20px;
     border-bottom: 1px solid var(--line);
 }
@@ -518,7 +522,7 @@ textarea {
 .plan-status { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; color: var(--soft); font-size: 12px; }
 #planState { color: var(--mint); font-weight: 600; }
 #nextPlan [hidden] { display: none; }
-#nextPlan :is(#editPlan, #history, #retryPlanSave) {
+#nextPlan :is(#history, #retryPlanSave) {
     background: transparent;
     border: 0;
     min-height: 34px;
@@ -528,7 +532,18 @@ textarea {
     text-underline-offset: 3px;
 }
 #nextPlan #history { color: var(--soft); font-size: 12px; text-decoration: underline; font-variant-numeric: tabular-nums; }
-#nextPlan :is(#editPlan, #retryPlanSave):hover { text-decoration: underline; }
+#nextPlan #retryPlanSave:hover { text-decoration: underline; }
+#editPlan {
+    padding: 5px 13px;
+    min-height: 36px;
+    border: 1px solid var(--mint);
+    border-radius: 6px;
+    color: var(--mint);
+    background: var(--panel);
+    font-weight: 600;
+}
+#editPlan:hover:enabled { background: var(--mint); color: var(--panel); }
+#editPlan:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
 #nextPlan #history:hover { color: var(--mint); }
 .plan-heading { display: flex; align-items: center; gap: 14px; font-size: 21px; margin-bottom: 6px; }
 .plan-heading::after { content: ''; height: 1px; flex: 1; background: var(--line); }
@@ -568,6 +583,9 @@ textarea {
 #nextPlan :is(input,textarea,button):focus-visible { outline: 2px solid var(--mint); outline-offset: 1px; }
 .trade-ideas { margin: 24px 0 0; scroll-margin-top: 16px; }
 .holding-reading { margin-block: 24px; scroll-margin-top: 16px; }
+#nextPlan :is(.trade-ideas, .holding-reading, .idea-heading, input, textarea, .add-idea) {
+    scroll-margin-block-start: calc(var(--plan-header-height, 88px) + 12px);
+}
 .holding-empty { margin: 8px 0 0; color: var(--soft); }
 .trade-ideas, .plan-reading, #priorPlan { container: ideas / inline-size; }
 #tradeIdeaRows, #holdingRows:not(:empty) { display: grid; gap: 10px; margin-top: 12px; }
@@ -692,7 +710,7 @@ section > header:has(.trade-register-actions) { flex-wrap: wrap; }
     .idea-detail { gap: 6px; padding-block: 8px; }
 }
 @media (max-width:650px) {
-    #nextPlan > header { align-items: start; gap: 8px; padding-block: 16px; }
+    #nextPlan > header { align-items: start; gap: 4px; padding-block: 8px; }
     .plan-title-line { gap: 3px 10px; }
     .plan-status { flex-basis: 100%; }
     #nextPlan :is(#editPlan, #history, #retryPlanSave), .trade-register-actions button { min-height: 40px; }

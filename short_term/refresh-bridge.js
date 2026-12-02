@@ -3,8 +3,8 @@
   const button=root.querySelector('[data-refresh]');
   const status=root.querySelector('[data-refresh-status]');
   const token='__REFRESH_TOKEN__';
-  const cadence=document.createElement('span');cadence.dataset.refreshCadence='';
-  cadence.textContent='自动刷新：每1分钟';button.before(cadence);
+  const cadence=root.querySelector('[data-refresh-cadence]');
+  cadence.textContent='自动刷新：每1分钟';
   let view=JSON.parse(document.getElementById('kpl-today-data').textContent);
   let instance=null, revision=0, busy=false, sending=false, lastJob=null, pollTimer=null, pending=null, lastStorageAt=0;
   const storage=document.createElement('p');

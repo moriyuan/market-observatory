@@ -3,7 +3,9 @@ const cycleTimeline = (() => {
     const indices = [['sh000001', '上证'], ['sz399001', '深成'], ['sz399006', '创业板']];
     const states = ['启动', '延续', '主升', '分歧', '回流', '高潮', '退潮', '轮动'];
     const detailPanel = $('archiveDetail');
-    let opened = null, ticket = 0;
+    const picker = $('archivePicker'), toggle = $('archiveToggle'), status = $('cycleMeta');
+    let selected = null, current = null, opened = null, request = null, ticket = 0;
+    let carrierMarkup = '', pendingCarrierRefresh = false;
 
     function signed(value) {
         return value == null ? '待补' : (value > 0 ? '+' : '') + Number(value).toFixed(2) + '%';
@@ -48,7 +50,7 @@ const cycleTimeline = (() => {
             '<time datetime="' + d.day + '">' + date + '</time> <small>周' + weekday + '</small></a><span>' +
             [d.day === start && '周期起点', d.day === selected && '观察日'].filter(Boolean).join(' · ') +
             '</span></header><div class="day-mood' + (d.tags.length ? '' : ' unmarked') + '">' +
-            safe(d.tags.join(' · ') || '情绪待标注') + '</div>' + reviewJournal.summary(d.journal) +
+            safe(d.tags.join(' · ') || '情绪待标注') + '</div>' + reviewJournal.summary(d.journal, 'cycle-' + start + '-' + d.day) +
             (d.assessment ? '<p class="journal-text"><small>当日判断原文' + (d.legacy_draft ? ' · 草稿' : '') + '</small>' + safe(d.assessment) + '</p>' : '') +
             (d.forms?.length ? '<small>已记录形式' + (d.legacy_draft ? '（草稿）' : '') + '　' + safe(d.forms.join('、')) + '</small>' : '') +
             '<button class="edit-card-day" data-edit-journal="' + d.day + '">编辑这一天</button><ul class="day-themes">' +
@@ -83,49 +85,97 @@ const cycleTimeline = (() => {
             await run(async () => { await save(); location.assign(link.href); })(event);
         }
     };
-    function selectUrl(start) {
+    function saveView(expanded) {
         const url = new URL(location.href);
-        if (start) url.searchParams.set('cycle',start);
+        const pinned = selected && (expanded || selected.start !== current?.start);
+        if (pinned) url.searchParams.set('cycle',selected.start);
         else url.searchParams.delete('cycle');
+        if (pinned && !expanded) url.searchParams.set('cycleView','summary');
+        else url.searchParams.delete('cycleView');
         url.hash = 'cycleTrail';
-        history.replaceState({cycleLeft:0}, '', url);
+        history.replaceState({...history.state,cycleLeft:0}, '', url);
     }
     function collapse() {
         ++ticket;
+        request?.abort();
+        request = null;
         opened = null;
         detailPanel.hidden = true;
         lane.replaceChildren();
-        for (const row of $('archiveList').querySelectorAll('[aria-expanded]')) row.setAttribute('aria-expanded','false');
+        toggle.setAttribute('aria-expanded','false');
+        toggle.removeAttribute('aria-busy');
+        toggle.textContent = '查看逐日演绎';
     }
-    async function open(start,signal) {
+    function selectArchive(archive) {
         collapse();
-        const row = $('archiveList').querySelector('[data-archive-start="' + CSS.escape(start) + '"]');
-        if (!row) { $('cycleMeta').textContent = '当前空间未找到所选周期'; return; }
-        const serial = ticket;
-        row.setAttribute('aria-busy','true');
+        selected = archive || null;
+        picker.value = selected?.start || '';
+        $('archiveSummary').hidden = !selected;
+        $('archiveReturn').hidden = !selected || selected.start === current?.start;
+        if (!selected) {
+            status.textContent = picker.disabled ? '尚无周期档案，确认周期起点后即可建档。' : '当日尚无已确认周期，可从上方选择其他档案。';
+            return;
+        }
+        status.textContent = '';
+        $('archiveName').textContent = selected.name;
+        $('archiveRange').textContent = selected.end ? selected.start + ' — ' + selected.end : '起点 ' + selected.start;
+        $('archiveStatus').textContent = selected.status;
+        $('archiveStatus').dataset.current = String(selected.start === current?.start);
+        $('archiveExcerpt').textContent = selected.excerpt || '周期描述待填写';
+    }
+    async function open(signal) {
+        if (!selected) return;
+        collapse();
+        const start = selected.start, serial = ticket;
+        const controller = request = new AbortController();
+        const combined = signal ? AbortSignal.any([signal,controller.signal]) : controller.signal;
+        toggle.setAttribute('aria-busy','true');
+        status.textContent = '正在读取逐日演绎…';
         let result;
-        try { result = await api('archive?start=' + encodeURIComponent(start),null,signal); }
-        finally { row.removeAttribute('aria-busy'); }
-        if (signal?.aborted || serial !== ticket) return;
+        try {
+            result = await api('archive?start=' + encodeURIComponent(start),null,combined);
+        } catch (error) {
+            if (!combined.aborted && serial === ticket) {
+                status.textContent = '逐日演绎读取失败，' + error.message;
+                toggle.textContent = '重试逐日演绎';
+            }
+            return;
+        } finally {
+            if (serial === ticket) {
+                request = null;
+                toggle.removeAttribute('aria-busy');
+                if (combined.aborted) status.textContent = '';
+            }
+        }
+        if (combined.aborted || serial !== ticket) return;
         opened = result;
-        row.insertAdjacentElement('afterend', detailPanel);
-        row.setAttribute('aria-expanded','true');
+        status.textContent = '';
+        toggle.setAttribute('aria-expanded','true');
+        toggle.textContent = '收起逐日演绎';
         detailPanel.hidden = false;
         $('archiveDescription').textContent = result.description || '周期描述待填写';
         $('descriptionStamp').textContent = result.stamp ? '上次修改　' + result.stamp.slice(0,16).replace('T',' ') : '';
         $('archiveTrack').hidden = !result.days.length;
+        $('archiveEmpty').hidden = !!result.days.length;
         lane.innerHTML = result.days.map(d => card(d,start,data.day)).join('');
         lane.scrollLeft = history.state?.cycleLeft || 0;
         controls();
     }
-    $('archiveList').addEventListener('click', e => {
-        const row = e.target.closest('[data-archive-start]');
-        if (!row) return;
-        const start = row.dataset.archiveStart;
-        if (opened?.start === start) { collapse(); selectUrl(null); return; }
-        selectUrl(start);
-        run(() => open(start))(e);
-    });
+    picker.onchange = () => {
+        selectArchive(data.archives.find(a => a.start === picker.value));
+        saveView(false);
+    };
+    $('archiveReturn').onclick = () => {
+        selectArchive(current);
+        saveView(false);
+        picker.focus({preventScroll:true});
+    };
+    toggle.onclick = () => {
+        if (request) return;
+        if (opened) { collapse(); saveView(false); return; }
+        saveView(true);
+        return open();
+    };
     $('editDescription').onclick = e => run(() => reviewJournal.editDescription(opened))(e);
     $('descriptionHistory').onclick = e => run(async () => {
         const versions = await api('archive/history?start=' + opened.start);
@@ -135,11 +185,17 @@ const cycleTimeline = (() => {
     })(e);
     $('themeStates').onchange = event => {
         const select = event.target.closest('select[data-state-for]');
-        if (!select) return;
+        if (!select || readOnly) return;
         if (select.value) note.node.theme_states[select.dataset.stateFor] = select.value;
         else delete note.node.theme_states[select.dataset.stateFor];
         refreshNode();
     };
+    $('carriers').addEventListener('focusout', () => {
+        if (!pendingCarrierRefresh) return;
+        queueMicrotask(() => {
+            if (!$('carriers').contains(document.activeElement)) cycleTimeline.editor(data, note.node);
+        });
+    });
     return {
         async refreshMarkets(signal) {
             if (!opened) return;
@@ -167,34 +223,56 @@ const cycleTimeline = (() => {
                     prior.replaceWith(updated);
                 }
             }
+            const dates = new Set(result.days.map(day => day.day));
+            for (const item of Array.from(lane.children)) {
+                if (!dates.has(item.querySelector('[data-cycle-day]').dataset.cycleDay)) item.remove();
+            }
+            $('archiveTrack').hidden = !dates.size;
+            $('archiveEmpty').hidden = !!dates.size;
             opened.days=result.days;
             controls();
         },
         draw(model) {
-            const list = $('archiveList');
             const rows = model.archives;
-            $('cycleMeta').textContent = rows.length ? rows.length + ' 份周期档案 · 按起点倒序' : '尚无周期档案，选择交易日并确认周期起点后建档。';
-            $('cycleTrail').append(detailPanel);
-            list.innerHTML = rows.map(a => '<button type="button" class="archive-row" aria-controls="archiveDetail" aria-expanded="false" data-archive-start="' +
-                a.start + '"><span><b>' + safe(a.name) + '</b><small>' + safe(a.excerpt || '周期描述待填写') +
-                '</small></span><span class="archive-range">' + (a.end ? a.start + ' — ' + a.end : a.start) +
-                '</span><span class="archive-status">' + safe(a.status) + '</span><span class="disclosure" aria-hidden="true">›</span></button>').join('');
-            const active = opened && list.querySelector('[data-archive-start="' + opened.start + '"]');
-            if (active) { active.after(detailPanel); active.setAttribute('aria-expanded','true'); }
-            else collapse();
+            current = rows.find(a => a.start <= model.day && a.status !== '起点已撤销') || null;
+            const pinned = new URL(location.href).searchParams.get('cycle');
+            const requested = pinned && rows.find(a => a.start === pinned);
+            picker.disabled = !rows.length;
+            picker.replaceChildren(...rows.map(a => new Option(a.name + ' · ' + a.status,a.start)));
+            if (!current) picker.prepend(new Option(rows.length ? '请选择周期' : '暂无周期',''));
+            selectArchive(requested || current);
+            if (pinned && !requested) status.textContent = '当前空间未找到链接指定的周期。' + status.textContent;
         },
         async restore(signal) {
-            const start = new URL(location.href).searchParams.get('cycle');
-            if (start) await open(start,signal);
-            else collapse();
+            const query = new URL(location.href).searchParams;
+            if (selected && selected.start === query.get('cycle') && query.get('cycleView') !== 'summary') await open(signal);
         },
-        editor(model, node) {
-            const names = new Set([...node.carriers, ...(model.calendar[model.nodeDays[0]]?.carriers || []), ...model.themes.map(t => t.name),
-                ...Object.keys(node.theme_states)]);
-            $('themeStates').innerHTML = [...names].map(name => '<label>' + safe(name) +
-                '<select data-state-for="' + safe(name) + '" aria-label="' + safe(name) + '当日状态"><option value="">待标注</option>' +
-                states.map(state => '<option' + (node.theme_states[name] === state ? ' selected' : '') + '>' + state + '</option>').join('') +
-                '</select></label>').join('') || '<small>选择或添加题材后可标注。</small>';
+        editor(model, node, marketRefresh = false) {
+            if (marketRefresh && $('carriers').contains(document.activeElement)) {
+                pendingCarrierRefresh = true;
+                return;
+            }
+            pendingCarrierRefresh = false;
+            const strength = new Map((model.fact.strength || []).map(row => [row.name, row]));
+            const names = new Set([...strength.keys(), ...node.carriers, ...(model.calendar[model.nodeDays[0]]?.carriers || []),
+                ...model.themes.map(theme => theme.name), ...Object.keys(node.theme_states)]);
+            const disabled = readOnly ? ' disabled' : '';
+            const markup = [...names].map(name => {
+                const text = safe(name), row = strength.get(name);
+                const options = states.map(state => '<option' + (node.theme_states[name] === state ? ' selected' : '') +
+                    '>' + state + '</option>').join('');
+                return '<tr><th scope="row"><span class="strength-rank">' + safe(row?.rank || '·') + '</span>' +
+                    text + '</th><td class="strength-value">' + num(row?.strength) + '</td><td><label class="carrier-check">' +
+                    '<input type="checkbox" data-group="carriers" value="' + text + '" aria-label="' + text + '节点载体"' +
+                    (node.carriers.includes(name) ? ' checked' : '') + disabled + '></label></td><td>' +
+                    '<select data-state-for="' + text + '" aria-label="' + text + '当日状态"' + disabled +
+                    '><option value="">待标注</option>' + options + '</select></td></tr>';
+            }).join('');
+            if (!marketRefresh || markup !== carrierMarkup) {
+                $('themeStates').innerHTML = markup;
+                carrierMarkup = markup;
+            }
+            $('strengthStatus').textContent = strength.size ? '' : '收盘强度榜待补，可手动添加题材。';
         }
     };
 })();

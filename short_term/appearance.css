@@ -1,4 +1,31 @@
-/* Shared roles used by the three dashboards. Original dark colours are the component defaults. */
+/* Keep the reading grid and colour roles consistent across all three routes. */
+:root {
+    --obs-gutter: clamp(12px, 1.2vw, 24px);
+    --obs-font: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+:root[data-appearance="dark"] {
+    color-scheme: dark;
+    --ui-scheme: dark;
+    --ui-base: #101717;
+    --ui-panel: #172020;
+    --ui-field: #101919;
+    --ui-raised: #1d2827;
+    --ui-line: #34413e;
+    --ui-edge: #637d72;
+    --ui-ink: #ecf1ed;
+    --ui-secondary: #c2d0ca;
+    --ui-muted: #a1b3aa;
+    --ui-accent: #a0dbc1;
+    --ui-active: #263d34;
+    --ui-warm: #f0c48a;
+    --ui-wash: #362d22;
+    --ui-blue: #a7c7ee;
+    --ui-cool: #23313c;
+    --ui-up: #ff929a;
+    --ui-down: #74d3b2;
+    --ui-primary: #a0dbc1;
+    --ui-on-primary: #14271e;
+}
 :root[data-appearance="light"] {
     color-scheme: light;
     --ui-base: #f4f4ec;
@@ -23,21 +50,19 @@
     --ui-scheme: light;
 }
 .appearance-picker, #kpl-today .appearance-picker {
-    display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+    display: inline-flex; align-items: center; gap: 2px; padding: 0 2px;
     background: var(--ui-raised,#192325); border: 1px solid var(--ui-line,#39494c);
     border-radius: 7px; flex: 0 0 auto; vertical-align: middle;
 }
 .appearance-picker button, #kpl-today .appearance-picker button {
     --kt-ink: var(--ui-muted,#adbdbd);
     font: 600 12px/1.3 "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--kt-ink);
-    cursor: pointer; border: 0; background: transparent; padding: 6px 9px; border-radius: 4px;
+    cursor: pointer; border: 0; background: transparent;
+    min-width: 44px; min-height: 44px; padding: 0 9px; border-radius: 4px;
 }
 .appearance-picker button[aria-pressed="true"], #kpl-today .appearance-picker button[aria-pressed="true"] {
     --kt-ink: var(--ui-accent,#c7ebdf); color: var(--kt-ink); background: var(--ui-active,#30483e);
 }
 .appearance-picker button:focus-visible, #kpl-today .appearance-picker button:focus-visible {
     outline: 2px solid var(--ui-accent,#8cd9c8); outline-offset: 2px;
-}
-@media(max-width:520px) {
-    .observatory-heading .observatory-nav { flex-basis: auto; }
 }

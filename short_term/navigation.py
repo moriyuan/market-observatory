@@ -32,9 +32,10 @@ def with_navigation(template, current):
     navigation = (
         '<div class="observatory-heading">'
         '<div class="observatory-brand"><span class="observatory-mark" aria-hidden="true">盘</span>'
-        '<div><h2>短线观察台</h2><span class="observatory-sub">MARKET OBSERVATORY</span></div></div>'
+        '<h2>短线观察台</h2></div>'
         '<nav class="observatory-nav" aria-label="主导航">' + ''.join(links) + '</nav>' + APPEARANCE_PICKER + '</div>'
     )
     styles = Path(__file__).with_name('navigation.css').read_text(encoding='utf-8')
     template = template.replace('<!-- OBSERVATORY_NAV -->', navigation).replace('/* OBSERVATORY_NAV_CSS */', styles)
+    template = template.replace('/* STOCK_POOL_SORT */', (ROOT / 'stock-pool-sort.js').read_text(encoding='utf-8'))
     return with_appearance(template) if "</head>" in template else template

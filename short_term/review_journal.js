@@ -3,13 +3,33 @@ const reviewJournal = (() => {
     const fields = $('journalFields');
     let target, revision, changed = false, saving = false, suggestTimer, searchTicket = 0, editTicket = 0;
 
-    function summary(journal = {}) {
+    function stockControls(pool) {
+        return pool.button('change','涨幅') + pool.reset('记录顺序');
+    }
+    document.addEventListener('stockorderchange', event => {
+        const group = event.target.closest('[data-journal-group]');
+        if (!group) return;
+        const pool = event.detail;
+        const list = group.querySelector('[data-journal-stocks]');
+        const items = [...list.children].sort((a,b) => Number(a.dataset.index) - Number(b.dataset.index));
+        const ordered = pool.rows(items, el => el.dataset.change === '' ? null : Number(el.dataset.change), el => el.dataset.code);
+        list.replaceChildren(...ordered);
+        group.querySelector('[data-journal-order]').innerHTML = stockControls(pool);
+    });
+    function summary(journal = {}, scope) {
         const paragraph = (title, text) => '<div class="journal-entry"><small>' + title + '</small><p>' + safe(text || '待记录') + '</p></div>';
-        const groups = (journal.groups || []).map(g => '<li><b>' + safe([g.theme,g.form].filter(Boolean).join(' · ')) +
-            '</b><p>' + safe(g.evidence || '') + '</p><div>' + (g.stocks || []).map(s => '<span class="carrier-stock">' +
-                safe(s.name || '名称待补') + ' <small>' + safe(s.code || '代码待核') + '</small>' +
-                '　' + (s.change == null ? '涨幅待补' : (s.change > 0 ? '+' : '') + pct(s.change)) + '</span>').join('') +
-            '</div></li>').join('');
+        const groups = (journal.groups || []).map((g,index) => {
+            const pool = StockPoolSort.pool(scope + '-group-' + index);
+            const stocks = (g.stocks || []).map((s,i) => ({...s, index:i}));
+            const controls = stocks.length ? stockControls(pool) : '';
+            return '<li data-journal-group><b>' + safe([g.theme,g.form].filter(Boolean).join(' · ')) +
+                '</b> <span data-journal-order>' + controls + '</span><p>' + safe(g.evidence || '') + '</p><div data-journal-stocks>' +
+                pool.rows(stocks).map(s => '<span class="carrier-stock" data-index="' + s.index + '" data-code="' + safe(s.code || '') +
+                    '" data-change="' + (Number.isFinite(s.change) ? s.change : '') + '">' + safe(s.name || '名称待补') +
+                    ' <small>' + safe(s.code || '代码待核') + '</small>　' +
+                    (s.change == null ? '涨幅待补' : (s.change > 0 ? '+' : '') + pct(s.change)) + '</span>').join('') +
+                '</div></li>';
+        }).join('');
         return '<div class="journal-read">' + paragraph('盘面发生了什么',journal.market) +
             paragraph('赚钱效应如何变化',journal.profit) + (groups ? '<ul class="profit-list">' + groups + '</ul>' : '') +
             (journal.stamp ? '<small>记录于 ' + safe(journal.stamp.slice(0,16).replace('T',' ')) + '</small>' : '') + '</div>';
@@ -145,7 +165,7 @@ const reviewJournal = (() => {
         try {
             const rows = await api('journal/history?day=' + target.day);
             $('journalHistory').innerHTML = rows.map(r => '<details><summary>' + safe(r.stamp.slice(0,19).replace('T',' ')) +
-                ' · 第 ' + r.rev + ' 版</summary>' + summary(r.journal) + '</details>').join('') || '尚无已保存的记录';
+                ' · 第 ' + r.rev + ' 版</summary>' + summary(r.journal, 'history-' + target.day + '-' + r.rev) + '</details>').join('') || '尚无已保存的记录';
         } catch (e) { $('journalError').textContent = e.message; }
     };
     $('editDaily').onclick = e => run(() => editDay(data.day))(e);

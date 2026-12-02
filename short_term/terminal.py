@@ -605,7 +605,7 @@ metrics();renderLoss();render();''')
     recent_js = (ROOT/'wind-ui.js').read_text(encoding='utf-8')
     return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>短线观察台</title><style>body{margin:0;padding:12px;background:var(--ui-base,#0a0e10)}'
+            '<title>短线观察台</title><style>body{margin:0;background:var(--ui-base,#0a0e10)}'
             '#kpl-today [data-refresh]{background:var(--ui-active,#274d43);border-color:var(--ui-edge,#4f7e70);--kt-ink:var(--ui-accent,#ddf7ed);min-width:112px}'
             '#kpl-today .kt-refresh-status{--kt-ink:var(--ui-muted,#bed3ca);max-width:230px;white-space:normal}'
             '#kpl-today .kt-core-panel .kt-table-scroll{max-height:580px}'

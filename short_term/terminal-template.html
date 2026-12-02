@@ -1,13 +1,21 @@
-<div id="kpl-today" class="kt" aria-label="开盘啦今日短线看盘预览">
+<script>/* STOCK_POOL_SORT */</script>
+<div id="kpl-today" class="kt" aria-label="短线观察台盘中全景">
   <header class="kt-top">
     <!-- OBSERVATORY_NAV -->
-    <div class="kt-top-right"><span class="kt-snapshot">今日真实快照</span><time data-asof></time><button data-notes>数据口径</button></div>
+    <div class="kt-top-right"><button data-notes>数据口径</button></div>
   </header>
-  <div class="kt-context"><span data-session></span><span>开盘啦 · 供应商统计口径</span><span data-quality></span></div>
-  <section class="kt-metrics" data-metrics aria-label="市场情绪概况"></section>
+  <section id="market-overview" class="kt-overview" aria-labelledby="market-title" tabindex="-1">
+    <header class="kt-overview-head">
+      <div><div class="kt-market-title"><h2 id="market-title">市场概况</h2><span class="kt-snapshot">行情快照</span></div>
+        <div class="kt-context"><span data-session></span><time data-asof></time><span>开盘啦</span><span data-quality></span></div>
+      </div>
+      <nav class="kt-jumps" aria-label="盘中定位"><a href="#sector-strength">板块强度</a><a href="#limit-up-tape">涨停时间流</a><a href="#stock-tracking">个股追踪</a></nav>
+    </header>
+    <div class="kt-metrics" data-metrics></div>
+  </section>
   <div class="kt-layout">
     <aside class="kt-left">
-      <section class="kt-panel kt-board-panel">
+      <section id="sector-strength" class="kt-panel kt-board-panel" tabindex="-1" aria-label="板块强度">
         <header class="kt-section-head"><h3>板块强度</h3><span data-board-total></span></header>
         <div class="kt-board-search"><label><span class="kt-sr">查找板块</span><input data-board-search placeholder="查找板块名称" autocomplete="off"></label><button data-reset>全市场</button></div>
         <div class="kt-table-scroll kt-board-scroll" tabindex="0" role="region" aria-label="板块强度列表，可滚动查看全部板块"><table class="kt-table"><thead><tr><th>板块</th><th>强度</th><th>涨跌幅</th><th>涨停</th></tr></thead><tbody data-boards></tbody></table></div>
@@ -20,7 +28,7 @@
       </section>
       <section class="kt-panel kt-loss-panel">
         <header class="kt-section-head"><h3>亏钱效应 · 大幅回撤</h3><span data-loss-count></span></header>
-        <div class="kt-table-scroll" tabindex="0" role="region" aria-label="亏钱效应列表，可滚动查看全部个股"><table class="kt-table"><thead><tr><th>个股</th><th>回撤</th><th>涨跌幅</th></tr></thead><tbody data-loss></tbody></table></div>
+        <div class="kt-table-scroll" tabindex="0" role="region" aria-label="亏钱效应列表，可滚动查看全部个股"><table class="kt-table"><thead><tr data-loss-head><th>个股</th><th>回撤</th><th>涨跌幅</th></tr></thead><tbody data-loss></tbody></table></div>
       </section>
     </aside>
     <main class="kt-main">
@@ -34,17 +42,17 @@
         <div class="kt-trend-tabs" data-trend-tabs></div><div class="kt-chart" data-chart></div>
       </section>
       <section class="kt-panel kt-ladder-panel">
-        <header class="kt-section-head"><div><h3>涨停全梯队</h3><span class="kt-local-caption" data-ladder-caption></span></div><span class="kt-order">涨停时间升序 ↑</span></header>
+        <header class="kt-section-head"><div><h3>涨停全梯队</h3><span class="kt-local-caption" data-ladder-caption></span></div><span class="kt-order">默认按涨停时间</span></header>
         <div class="kt-ladder" data-ladder tabindex="0" role="region" aria-label="涨停全梯队，可滚动查看全部个股"></div>
-        <div class="kt-panel-note">按今日供应商涨停时间排序；点击个股查看盘口与涨停原因。</div>
+        <div class="kt-panel-note">点击个股查看盘口与涨停原因。</div>
       </section>
-      <section class="kt-panel kt-detail" aria-live="polite">
+      <section id="stock-tracking" class="kt-panel kt-detail" tabindex="-1" aria-label="个股追踪" aria-live="polite">
         <header class="kt-section-head"><h3>个股追踪</h3><span data-detail-theme></span></header>
         <div data-detail></div>
       </section>
     </main>
     <aside class="kt-right">
-      <section id="limit-up-tape" class="kt-panel kt-tape-panel">
+      <section id="limit-up-tape" class="kt-panel kt-tape-panel" tabindex="-1" aria-label="今日涨停时间流">
         <header class="kt-section-head"><h3>今日涨停时间流</h3><span data-tape-count></span></header>
         <fieldset class="kt-tape-markets"><legend class="kt-sr">按上市市场筛选</legend>
           <label><input type="radio" name="tape-market" value="全部" checked><span>全部 <b>—</b></span></label>
@@ -56,12 +64,12 @@
         <p class="kt-tape-coverage" data-tape-coverage hidden></p>
         <div class="kt-tape-controls"><span>按时间查看先后顺序</span><button data-order aria-pressed="false">切换为最新在前</button></div>
         <div class="kt-tape" data-tape></div>
-        <div class="kt-tape-end">当前涨停名单的时间排序<br>不包含全部瞬时炸板与回封事件</div>
+        <div class="kt-tape-end"><span>当前涨停名单 · 按供应商涨停时间排序</span><a href="#market-overview">返回概况 ↑</a></div>
       </section>
     </aside>
   </div>
-  <details class="kt-notes"><summary>数据与展示口径</summary><p data-source-note></p><p>市场涨跌家数来自无独立交易日期的市场概况接口，按本次观测展示。情绪、梯队、板块均核验来源日期；梯队同时核验总数。当前页面为单次真实快照，不自动更新。个股角色是按连板高度与时间选出的观察候选，未判定“龙头”，时间先后也不代表因果关系。</p></details>
-  <footer class="kt-footer"><span data-footer></span><span>真实行情 · 本地预览 · 未提交代码</span></footer>
+  <details class="kt-notes"><summary>数据与展示口径</summary><p data-refresh-cadence></p><p data-source-note></p><p>市场涨跌家数来自无独立交易日期的市场概况接口，按本次观测展示。情绪、梯队、板块均核验来源日期；梯队同时核验总数。当前页面为单次真实快照，不自动更新。个股角色是按连板高度与时间选出的观察候选，未判定“龙头”，时间先后也不代表因果关系。</p></details>
+  <footer class="kt-footer"><span data-footer></span><a href="#market-overview">返回概况 ↑</a></footer>
 </div>
 <style>
 /* OBSERVATORY_NAV_CSS */
@@ -142,9 +150,9 @@ function metrics(){
   ['上涨 / 下跌',`<b class="kt-big kt-up">${nf(m.SZJS)}</b><span class="kt-divider">/</span><b class="kt-big kt-down">${nf(m.XDJS)}</b>`,`上涨占比 ${Number.isFinite(breadth)?breadth.toFixed(1)+'%':'—'}`],
   ['涨停 / 跌停',`<b class="kt-big kt-up">${nf(r.limit_up)}</b><span class="kt-divider">/</span><b class="kt-big kt-down">${nf(r.limit_down)}</b>`,`当前炸板 ${nf(r.failed_limit)} 只`],
   ['炸板率',`<b class="kt-big kt-gold">${rate(r.break_rate)}</b>`,`封板率 ${rate(Number.isFinite(r.break_rate)?100-r.break_rate:null)}`],
-  ['情绪温度',`<b class="kt-big kt-down">${nf(e.temperature)}</b><span class="kt-divider">/100</span>`,`开盘啦情绪指标`],
+  ['情绪温度',`<b class="kt-big">${nf(e.temperature)}</b><span class="kt-divider">/100</span>`,`开盘啦情绪指标`],
   ['连板高度',`<b class="kt-big">${nf(e.highest)}</b><span class="kt-divider">板</span>`,`连板股 ${D.ladderComplete?D.stocks.filter(s=>s.boards>=2).length:'—'} 只`],
-  ['大幅回撤',`<b class="kt-big kt-down">${sampled('drawdowns',D.drawdowns)?D.drawdowns.length:'—'}</b><span class="kt-divider">只</span>`,`涨跌家数为本次观测值`]
+  ['大幅回撤',`<b class="kt-big kt-down">${sampled('drawdowns',D.drawdowns)?D.drawdowns.length:'—'}</b><span class="kt-divider">只</span>`,`开盘啦回撤名单`]
  ];
  $('[data-metrics]').innerHTML=all.map(([label,value,note])=>`<div class="kt-metric"><span class="kt-metric-label">${label}</span><div class="kt-metric-values">${value}</div><span class="kt-metric-note">${note}</span></div>`).join('');
 }
@@ -188,9 +196,36 @@ function renderLadder(){
  $('[data-ladder]').style.gridTemplateColumns=`repeat(${Math.min(4,tiers.length)},minmax(0,1fr))`;
  if(root.clientWidth<=650)$('[data-ladder]').style.gridTemplateColumns='repeat(2,minmax(0,1fr))';
  $('[data-ladder]').innerHTML=tiers.map(level=>{
-  const rows=stocks.filter(s=>level===4?s.boards>=4:s.boards===level).sort((a,b)=>a.limit_timestamp-b.limit_timestamp||a.code.localeCompare(b.code));
-  return `<section class="kt-tier"><div class="kt-tier-head"><h4>${level===1?'首板':level===4?'4板及以上':level+'板'}</h4><b>${rows.length}</b></div>${rows.map(s=>`<button class="kt-stock ${s.code===state.stock?'is-active':''}" data-stock="${s.code}"><strong>${esc(s.name)}${level===4?`<span class="kt-chip">${s.boards}板</span>`:''}${/^(30|68)/.test(s.code)?'<span class="kt-chip">20cm</span>':''}</strong><span class="kt-stock-theme">${esc(s.theme)}</span><span class="kt-stock-meta"><time>${s.limit_time}</time><span class="${color(s.quote?.change)}">${pct(s.quote?.change)}</span></span></button>`).join('')||'<div class="kt-empty">暂无成员</div>'}</section>`;
+  const order=StockPoolSort.pool('intraday-tier-'+level);
+  const members=stocks.filter(s=>level===4?s.boards>=4:s.boards===level);
+  const rows=order.rows(members,s=>s.quote?.change);
+  return `<section class="kt-tier"><div class="kt-tier-head"><h4>${level===1?'首板':level===4?'4板及以上':level+'板'}</h4><b>${rows.length}</b><div class="tier-order">${order.button('change','涨幅')}${order.reset('时间顺序')}</div></div>${rows.map(s=>`<button class="kt-stock ${s.code===state.stock?'is-active':''}" data-stock="${s.code}"><strong>${esc(s.name)}${level===4?`<span class="kt-chip">${s.boards}板</span>`:''}${/^(30|68)/.test(s.code)?'<span class="kt-chip">20cm</span>':''}</strong><span class="kt-stock-theme">${esc(s.theme)}</span><span class="kt-stock-meta"><time>${s.limit_time}</time><span class="${color(s.quote?.change)}">${pct(s.quote?.change)}</span></span></button>`).join('')||'<div class="kt-empty">暂无成员</div>'}</section>`;
  }).join('');
+}
+let lastTapeScope, lastTapeHTML;
+function updateTapeRows(html, scope) {
+ const tape=$('[data-tape]');
+ const sameScope=scope===lastTapeScope;
+ if(sameScope && html===lastTapeHTML) return;
+ const top=tape.scrollTop, focused=tape.contains(document.activeElement) && document.activeElement.dataset.stock;
+ const visible=[];
+ if(sameScope && top>0){
+   const bottom=top+tape.clientHeight;
+   for(const row of tape.children){
+     if(row.offsetTop>=bottom) break;
+     if(row.dataset.stock && row.offsetTop+row.offsetHeight>top) visible.push([row.dataset.stock,row.offsetTop-top]);
+   }
+ }
+ tape.innerHTML=html;
+ tape.scrollTop=sameScope?top:0;
+ if(visible.length || focused){
+   const byStock=new Map(Array.from(tape.children,row=>[row.dataset.stock,row]));
+   const anchor=visible.find(([code])=>byStock.has(code));
+   if(anchor) tape.scrollTop=byStock.get(anchor[0]).offsetTop-anchor[1];
+   if(focused) (byStock.get(focused)||tape).focus({preventScroll:true});
+ }
+ lastTapeScope=scope;
+ lastTapeHTML=html;
 }
 function renderTape(){
  const candidates=filtered();
@@ -215,7 +250,8 @@ function renderTape(){
  coverage.textContent=notes.join(' · ');coverage.hidden=!notes.length;
  $('[data-order]').textContent=state.descending?'切换为时间升序':'切换为最新在前';$('[data-order]').setAttribute('aria-pressed',String(state.descending));
  const empty=available?'当前题材与市场范围内暂无涨停股':'涨停名单待获取';
- $('[data-tape]').innerHTML=rows.map(s=>`<button class="kt-tape-item ${state.stock===s.code?'is-active':''}" data-stock="${s.code}"><time>${s.limit_time.slice(0,5)}</time><span><strong>${esc(s.name)}</strong><small>${esc(s.theme)} · ${s.code}</small></span><em>${s.boards}板</em></button>`).join('')||`<p class="kt-empty">${empty}</p>`;
+ const html=rows.map(s=>`<button class="kt-tape-item ${state.stock===s.code?'is-active':''}" data-stock="${s.code}"><time>${s.limit_time.slice(0,5)}</time><span><strong>${esc(s.name)}</strong><small>${esc(s.theme)} · ${s.code}</small></span><em>${s.boards}板</em></button>`).join('')||`<p class="kt-empty">${empty}</p>`;
+ updateTapeRows(html, JSON.stringify([D.date,state.theme,market,state.descending]));
 }
 function renderDetail(){
  const s=D.stocks.find(r=>r.code===state.stock);if(!s)return;
@@ -225,7 +261,10 @@ function renderDetail(){
 }
 function renderLoss(){
  $('[data-loss-count]').textContent=sampled('drawdowns',D.drawdowns)?`${D.drawdowns.length} 只`:'待获取';
- $('[data-loss]').innerHTML=D.drawdowns.slice().sort((a,b)=>a.drawdown-b.drawdown).map(s=>`<tr><td>${esc(s.name)}</td><td class="kt-down">${pct(s.drawdown)}</td><td class="${color(s.change)}">${pct(s.change)}</td></tr>`).join('');
+ const order=StockPoolSort.pool('intraday-loss');
+ const members=D.drawdowns.slice().sort((a,b)=>a.drawdown-b.drawdown);
+ $('[data-loss-head]').innerHTML='<th>个股</th><th>回撤 '+order.reset('回撤顺序')+'</th>'+order.header('change','涨跌幅');
+ $('[data-loss]').innerHTML=order.rows(members).map(s=>`<tr><td>${esc(s.name)}</td><td class="kt-down">${pct(s.drawdown)}</td><td class="${color(s.change)}">${pct(s.change)}</td></tr>`).join('');
 }
 function render(){
  renderBoards();renderReading();renderCore();renderLadder();renderTape();renderDetail();renderTrend();
@@ -246,6 +285,9 @@ function render(){
   root.querySelectorAll('.kt-tier-head b').forEach(el=>el.textContent='—');
  }
 }
+$('[data-ladder]').addEventListener('stockorderchange',renderLadder);
+$('[data-loss-head]').addEventListener('stockorderchange',renderLoss);
+$('[data-core]').closest('table').addEventListener('stockorderchange',renderCore);
 $('.kt-tape-markets').addEventListener('change',()=>{
  renderTape();
  $('[data-tape]').scrollTop=0;

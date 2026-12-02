@@ -12,10 +12,13 @@
 #kpl-today .rc-coverage summary{cursor:pointer;--kt-ink:var(--ui-warm,#e5c68d)}
 #kpl-today .rc-coverage p{padding:4px 0;border-bottom:1px solid var(--ui-line,#303e45)}
 #kpl-today .rc-scroll{max-height:510px;overflow:auto;scrollbar-color:var(--ui-edge,#789295) var(--ui-raised,#10181c);scrollbar-width:auto;scrollbar-gutter:stable;overscroll-behavior:contain}
-#kpl-today .rc-table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;min-width:0}
+#kpl-today .rc-table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed;min-width:368px}
 #kpl-today .rc-table th{position:sticky;top:0;z-index:1;background:var(--ui-raised,#202b31);text-align:left;font-size:11px;font-weight:500;padding:8px 4px;--kt-ink:var(--ui-muted,#acbdc8)}
 #kpl-today .rc-table td{padding:9px 4px;border-bottom:1px solid var(--ui-line,#303e45);vertical-align:top;overflow-wrap:anywhere}
-#kpl-today .rc-table th:first-child{width:22px}#kpl-today .rc-table th:nth-child(2){width:36%}#kpl-today .rc-table th:nth-child(3){width:25%}#kpl-today .rc-table th:last-child{width:34px}
+#kpl-today .rc-table > thead th:first-child{width:24px}
+#kpl-today .rc-table > thead th:nth-child(3){width:70px}
+#kpl-today .rc-table > thead th:nth-child(4),#kpl-today .rc-table > thead th:nth-child(5){width:72px}
+#kpl-today .rc-table > thead th:last-child{width:42px}
 #kpl-today .rc-table button{padding:0;text-align:left;font-size:12px;--kt-ink:var(--ui-ink,#dce9f1)}
 #kpl-today .rc-table button[data-rc-delete]{--kt-ink:var(--ui-up,#dda7a9);font-size:11px}
 #kpl-today .rc-table strong{font-size:14px;--kt-ink:var(--ui-ink,#edf4f8)}

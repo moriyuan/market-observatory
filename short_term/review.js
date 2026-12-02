@@ -89,9 +89,9 @@ const run = fn => async e => {
 
 function table(columns, rows, empty = '暂无已核验数据', sort) {
     if (!rows.length) return '<p class="empty">' + safe(empty) + '</p>';
-    return '<div class="tablebox"><table><thead><tr>' + columns.map(c => sort && c === '今日涨幅'
+    return '<div class="tablebox"><table><thead><tr>' + columns.map(c => typeof sort === 'string' && c === '今日涨幅'
         ? '<th aria-sort="' + sort + '"><button class="column-sort" type="button">今日涨幅 ' + ({ascending:'↑', descending:'↓', none:'↕'})[sort] + '</button></th>'
-        : '<th>' + safe(c) + '</th>').join('') + '</tr></thead><tbody>' +
+        : (sort?.[c] || '<th>' + safe(c) + '</th>')).join('') + '</tr></thead><tbody>' +
         rows.map(row => '<tr>' + row.map(v => '<td>' + safe(v ?? '—') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
 }
 
@@ -167,6 +167,7 @@ async function restoreDayDetails(ticket,signal) {
     if (!signal?.aborted && ticket===loadSeq) pendingDetails=null;
 }
 async function displayDay(result, updateUrl, ticket, signal) {
+    const changedDay = data?.day && data.day !== result.day;
     data = result;
     pendingLatest=false;
     $('content').hidden = !data.day;
@@ -186,11 +187,17 @@ async function displayDay(result, updateUrl, ticket, signal) {
     dirty = false;
     month = data.day.slice(0, 7);
     $('day').value = data.day;
-    if (updateUrl) {
+    if (updateUrl || changedDay) {
         const url = new URL(location.href);
-        if (followLatest) url.searchParams.delete('day');
-        else url.searchParams.set('day', data.day);
-        window.history.replaceState(history.state, '', url);
+        if (updateUrl) {
+            if (followLatest) url.searchParams.delete('day');
+            else url.searchParams.set('day', data.day);
+        }
+        if (changedDay) {
+            url.searchParams.delete('cycle');
+            url.searchParams.delete('cycleView');
+        }
+        window.history.replaceState(changedDay ? {...history.state,cycleLeft:0} : history.state, '', url);
     }
     message('');
     paint();
@@ -347,7 +354,7 @@ function paint() {
     paintMarket();
     cycleTimeline.draw(data);
     $('journalDate').textContent = data.day;
-    $('dailyContent').innerHTML = reviewJournal.summary(data.note.journal || {});
+    $('dailyContent').innerHTML = reviewJournal.summary(data.note.journal || {}, 'daily-' + data.day);
     drawCalendar();
     findCalendar();
     drawEditor();
@@ -395,15 +402,6 @@ $('calendarResults').onclick = run(e => {
     if (e.target.dataset.day) return load(e.target.dataset.day);
 });
 
-function carrierChoices() {
-    const top = (data.fact.strength || []).map(b => [b.name, b.rank + '　' + b.name + '　' + num(b.strength)]);
-    buttons('carriers', top, note.node.carriers, 'carriers');
-    const manual = note.node.carriers.filter(n => !top.some(([v]) => v === n));
-    buttons('manual', manual, manual, 'carriers');
-    if (!top.length) $('carriers').textContent = '强度榜待补，可手动添加';
-    cycleTimeline.editor(data, note.node);
-}
-
 function drawTagLinks() {
     $('tagLinks').innerHTML = note.node.tags.map(t => '<label>' + safe(t) + ' · 关联题材／形式／龙头<input data-tag-link="' + safe(t) + '" value="' + safe(note.node.links[t] || '') + '"></label>').join('');
 }
@@ -412,10 +410,12 @@ const refillRequests = new Set();
 function drawPool(status = '') {
     const start = data.nodeDays[0], pending = refillRequests.has(data.day + '/' + start);
     $('poolMeta').textContent = (start || '尚无周期起点') + '　观察日 ' + data.day + '　' + data.members.filter(r => r.change != null).length + '/' + data.members.length + ' 有报价' + (start && !data.nodeComplete ? ' · 名单待补' : '');
-    $('nodePool').innerHTML = table(['股票', '代码', '节点日题材', '观察日涨幅 ↓'], data.members.map(r => [r.name, r.code, r.theme, pct(r.change)]), '确认周期起点后展示该日涨停股。');
+    const pool = StockPoolSort.pool('node-pool', 'change');
+    $('nodePool').innerHTML = table(['股票', '代码', '节点日题材', '观察日涨幅'], pool.rows(data.members).map(r => [r.name, r.code, r.theme, pct(r.change)]), '确认周期起点后展示该日涨停股。', {'观察日涨幅': pool.header('change','观察日涨幅')});
     $('fillQuotes').disabled = !data.members.length || pending;
     $('poolStatus').textContent = pending ? '正在核对全池观察日行情…' : status;
 }
+$('nodePool').addEventListener('stockorderchange', () => drawPool($('poolStatus').textContent));
 $('fillQuotes').onclick = async () => {
     const {day} = data, start = data.nodeDays[0], id = day + '/' + start, seq = loadSeq;
     if (!start || refillRequests.has(id)) return;
@@ -440,7 +440,7 @@ function drawEditor() {
     $('start').checked = n.start;
     buttons('tags', tags, n.tags, 'tags');
     buttons('forms', forms, n.forms, 'forms');
-    carrierChoices();
+    cycleTimeline.editor(data, n);
     drawTagLinks();
     $('assessment').value = n.assessment;
     $('lead').value = n.leaders;
@@ -559,7 +559,7 @@ function readPlanRows(list, plan, heading, currentHoldings = false) {
 function planReading(plan, current = false) {
     const text = planNotes.map(([key,title]) => '<div class="plan-note"><span>' + title + '</span><p>' + safe(plan[key] || '—') + '</p></div>').join('');
     const legacy = plan.actions ? '<div class="plan-note legacy-plan"><span>原有交易机会及操作思路</span><p>' + safe(plan.actions) + '</p></div>' : '';
-    return text + readPlanRows(holdings, plan, '现有持仓预案', current) + legacy +
+    return '<div class="plan-outlook">' + text + '</div>' + readPlanRows(holdings, plan, '现有持仓预案', current) + legacy +
         readPlanRows(tradeIdeas, plan, '计划中的交易机会');
 }
 
@@ -639,6 +639,7 @@ for (const list of planLists) {
 
 function refreshNode() {
     note.node.confirmed = false;
+    $('confirmNode').textContent = '确认当日节点与载体';
     changed();
 }
 $('tags').onchange = () => {
@@ -651,21 +652,24 @@ $('forms').onchange = () => {
     refreshNode();
 };
 
-function changeCarriers() {
+function changeCarriers(event) {
+    if (readOnly || !event.target.matches('[data-group="carriers"]')) return;
+    const name = event.target.value;
     note.node.carriers = [...new Set(selected('carriers'))];
     note.node.carriers_ready = false;
-    carrierChoices();
+    cycleTimeline.editor(data, note.node);
+    const field = $('carriers').querySelector('input[value="' + CSS.escape(name) + '"]');
+    (field || $('custom')).focus({preventScroll: true});
     refreshNode();
 }
 $('carriers').onchange = changeCarriers;
-$('manual').onchange = changeCarriers;
 $('addCarrier').onclick = () => {
     const value = $('custom').value.trim();
     if (!value) return;
     note.node.carriers = [...new Set([...note.node.carriers, value])];
     note.node.carriers_ready = false;
     $('custom').value = '';
-    carrierChoices();
+    cycleTimeline.editor(data, note.node);
     refreshNode();
 };
 $('custom').onkeydown = e => {
@@ -787,28 +791,32 @@ async function showTheme(name) {
         '<p>合计 <b>' + d.rows.length + '</b> 只 · 二板及以上 ' + d.rows.filter(r=>r.boards>=2).length +
         ' 只 · 10 日或 20 日涨幅超过 50% ' + d.rows.filter(r=>r.r10>50 || r.r20>50).length + ' 只（重合个股合并）</p><div id="themeRows"></div><details><summary>题材当日涨停名单 · ' + d.pool.length + ' 只</summary>' +
         table(['名称', '代码', '连板', '涨停时间', '涨停原因'], d.pool.map(s => [s.name, s.code, s.boards, s.time, s.reason])) + '</details>');
+    const order = StockPoolSort.pool('review-theme-' + name, 'boards');
     function show() {
-        const rows = [...d.rows];
-        const key = $('themeSort').value;
-        rows.sort((a, b) => (b[key] ?? -Infinity) - (a[key] ?? -Infinity) || a.code.localeCompare(b.code));
-        $('themeRows').innerHTML = table(['名称', '代码', '入选原因', '今日涨幅', '涨停时间', '10日涨幅', '20日涨幅', '实际换手率'], rows.map(r => [r.name, r.code, r.hits.join('、'), pct(r.change), r.time, pct(r.r10), pct(r.r20), r.turnover == null ? '待核验' : pct(r.turnover)]));
+        $('themeSort').value = order.field;
+        const rows = order.rows(d.rows);
+        const headers = Object.fromEntries([['change','今日涨幅'],['r10','10日涨幅'],['r20','20日涨幅']]
+            .map(([field,label]) => [label, order.header(field,label)]));
+        $('themeRows').innerHTML = table(['名称', '代码', '入选原因', '今日涨幅', '涨停时间', '10日涨幅', '20日涨幅', '实际换手率'], rows.map(r => [r.name, r.code, r.hits.join('、'), pct(r.change), r.time, pct(r.r10), pct(r.r20), r.turnover == null ? '待核验' : pct(r.turnover)]), undefined, headers);
     }
     show();
-    $('themeSort').onchange = show;
+    $('themeRows').addEventListener('stockorderchange', show);
+    $('themeSort').onchange = () => { order.set($('themeSort').value); show(); };
 }
 function tierTable(rows, sort) {
     const ordered = [...rows];
     if (sort !== 'none') ordered.sort((a,b) => {
-        if ((a.change == null) !== (b.change == null)) return a.change == null ? 1 : -1;
-        return (sort === 'ascending' ? 1 : -1) * (a.change - b.change) || a.code.localeCompare(b.code);
+        const hasA = Number.isFinite(a.change), hasB = Number.isFinite(b.change);
+        if (hasA !== hasB) return hasA ? -1 : 1;
+        return (hasA && a.change !== b.change) ? (sort === 'ascending' ? a.change-b.change : b.change-a.change) : a.code.localeCompare(b.code);
     });
-    return table(['股票','今日涨幅','去向'], ordered.map(s=>[s.name,pct(s.change),s.state]), '暂无成员', sort);
+    return table(['股票','今日涨幅','去向'], ordered.map(s=>[s.name,pct(s.change),s.state]), '暂无成员', sort) + (sort === 'none' ? '' : '<button type="button" class="pool-sort pool-reset" data-tier-reset>原顺序</button>');
 }
 $('tiers').onclick = e => {
-    const button = e.target.closest('.column-sort');
+    const button = e.target.closest('.column-sort,[data-tier-reset]');
     if (!button) return;
     const box = button.closest('[data-tier]');
-    const sort = button.closest('th').getAttribute('aria-sort') === 'descending' ? 'ascending' : 'descending';
+    const sort = button.hasAttribute('data-tier-reset') ? 'none' : button.closest('th').getAttribute('aria-sort') === 'descending' ? 'ascending' : 'descending';
     box.querySelector('.tier-rows').innerHTML = tierTable(data.tiers[Number(box.dataset.tier)].rows, sort);
     box.querySelector('.column-sort').focus({preventScroll:true});
 };
@@ -1025,6 +1033,7 @@ watchReviewPublication(() => loading ? null : {
             data[field]=result[field];
         }
         paintMarket(true);
+        cycleTimeline.editor(data, note.node, true);
         updatePlanControls();
         const box=$('nodePool').querySelector('.tablebox');
         const poolScroll=[box?.scrollLeft || 0,box?.scrollTop || 0];
@@ -1040,7 +1049,7 @@ watchReviewPublication(() => loading ? null : {
 },syncStatus);
 function scrollToReviewSection() {
     const hash = location.hash;
-    if (!['#cycleTrail','#tags','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
+    if (!['#marketEvidence','#cycleTrail','#judgment','#tags','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
     updatePlanHeaderHeight();
     let section = $(hash.slice(1));
     if (!planEditing && hash === '#tradeIdeas') {

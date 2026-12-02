@@ -416,6 +416,48 @@ def test_plan_autosave_cannot_publish_and_late_confirmation_cannot_rewrite_prior
     assert same["published_plan_revision"] == 4 and view(client, day)["note"]["plan"]["confirmed"]
 
 
+def test_plan_history_counts_only_changed_submissions(client):
+    day, target = DAYS[4:6]
+    history_url = "/api/short-term/review/plan/history"
+    params = {"day": day}
+    plan = {"market": "原计划", "target": target}
+    draft = write(client, day, {"plan": plan}, plan_action="draft").json()
+    assert client.get(history_url, params=params).json() == []
+    first = write(client, day, {"plan": plan}, draft["revision"], plan_action="confirm").json()
+    assert first["plan_version"] == 1
+    assert write(client, day, {"plan": plan}, draft["revision"], plan_action="confirm").json()["plan_version"] == 1
+
+    modified = dict(plan, market="修订", comparison="单独补记")
+    draft = write(client, day, {"plan": modified}, first["revision"], plan_action="draft").json()
+    restored = write(client, day, {"plan": dict(plan, comparison="盘后对照")},
+                     draft["revision"], plan_action="confirm").json()
+    assert restored["plan_version"] == 1
+    private_edit = write(client, day, {"node": {"assessment": "仅修改当日判断"}},
+                         restored["revision"], plan_action="draft").json()
+    assert view(client, day)["note"]["plan_version"] == 1
+    assert write(client, day, {"plan": modified}, draft["revision"], plan_action="confirm").status_code == 409
+    second = write(client, day, {"plan": modified}, private_edit["revision"], plan_action="confirm").json()
+    assert second["plan_version"] == 2
+    history = client.get(history_url, params=params).json()
+    assert [(r["version"], r["plan"]["market"]) for r in history] == [(2, "修订"), (1, "原计划")]
+    assert all(r["plan"]["target"] == target and r["stamp"] and "comparison" not in r["plan"] and "note" not in r for r in history)
+    assert client.get(history_url, params={"day": target}).json() == []
+    assert client.get(history_url, params=params, headers={"X-Review-Key": "b" * 64}).json() == []
+
+
+def test_plan_history_folds_legacy_confirmed_echoes(client):
+    day, target = DAYS[4:6]
+    plan = {"target": target, "confirmed": True, "actions": "旧版计划"}
+    write(client, day, {"plan": plan}).raise_for_status()
+    write(client, day, {"plan": dict(plan, comparison="盘后")}, 1).raise_for_status()
+    write(client, day, {"plan": dict(plan, confirmed=False, actions="未提交")}, 2).raise_for_status()
+    with client.app.state.short_term.review.connect() as db:
+        db.execute("UPDATE notes SET body=json_remove(body,'$.published_plan','$.published_plan_revision') WHERE day=?", (day,))
+    history = client.get("/api/short-term/review/plan/history", params={"day": day}).json()
+    assert [(r["version"], r["revision"], r["plan"]["actions"]) for r in history] == [(1, 1, "旧版计划")]
+    assert view(client, day)["note"]["plan_version"] == 1
+
+
 def test_legacy_confirmed_revision_recovered_after_older_editor_started_a_draft(client):
     day, target = DAYS[4:6]
     assert write(client, day, {"plan": {"market": "确认版本", "confirmed": True, "target": target}}).is_success

@@ -45,7 +45,7 @@ let data, note, rev = 0,
     changeSeq = 0,
     loadSeq = 0,
     loading = false;
-let publishedPlan = null, publishedRevision = null, planEditing = true, planSubmission = null;
+let publishedPlan = null, planVersion = 0, planEditing = true, planSubmission = null;
 let failedSave = null, saveConflict = false;
 let followLatest = !new URL(location.href).searchParams.has('day');
 let modeFilter = '',
@@ -180,7 +180,7 @@ async function displayDay(result, updateUrl, ticket, signal) {
     rev = data.note.rev || 0;
     note = defaults(data.note);
     publishedPlan = data.note.published_plan || (note.plan.confirmed ? structuredClone(note.plan) : null);
-    publishedRevision = data.note.published_plan_revision ?? null;
+    planVersion = data.note.plan_version || 0;
     planEditing = !publishedPlan;
     failedSave = null;
     saveConflict = false;
@@ -265,7 +265,7 @@ async function save(action = 'draft') {
         $('retryPlanSave').hidden = true;
         if (confirm) {
             publishedPlan = r.published_plan;
-            publishedRevision = r.published_plan_revision;
+            planVersion = r.plan_version;
             note.plan.target = publishedPlan.target;
             note.plan.confirmed = true;
             planEditing = false;
@@ -461,17 +461,19 @@ function updatePlanControls() {
         (target || '待核验，可先保存草稿');
     $('planState').textContent = readOnly ? '只读 · 请允许浏览器使用本地存储' : !publishedPlan ? '草稿' : planEditing ? '编辑中'
         : (note.plan.confirmed ? '已确认' : '已确认 · 有修改草稿');
-    $('history').hidden = !rev;
-    const version = planEditing ? rev : publishedRevision;
-    $('history').textContent = version ? 'v' + version : '历史版本';
-    $('history').setAttribute('aria-label', '查看历史版本' + (version
-        ? '，' + (planEditing ? '当前笔记' : '已确认计划') + '版本 ' + version : ''));
+    $('history').textContent = planVersion ? '计划历史 · V' + planVersion : '计划历史';
+    $('history').setAttribute('aria-label', '查看已提交计划，共 ' + planVersion + ' 个版本');
     $('editPlan').disabled = readOnly || !!planSubmission;
     $('planEditor').hidden = !planEditing;
     $('planEditor').inert = !!planSubmission;
     $('publishedPlan').hidden = planEditing;
     $('confirmPlan').textContent = publishedPlan ? '提交修改' : '提交计划';
     $('confirmPlan').disabled = readOnly || !data.next || !!planSubmission || saveConflict;
+    const hint = readOnly ? '浏览器存储不可用，请允许本站使用本地存储后再提交。'
+        : saveConflict ? '另一处已保存修改，请先核对最新版本。'
+        : !data.next ? '下一交易日尚待核验，可先保存草稿。' : '';
+    $('planSubmitHint').textContent = hint;
+    $('planSubmitHint').hidden = !hint;
     $('planOpportunity').disabled = readOnly || !data.next;
     $('planOpportunity').title = data.next ? '登记 ' + data.next + ' 的机会' : '目标交易日待核验';
 }
@@ -747,15 +749,13 @@ $('retryPlanSave').onclick = run(async () => {
 });
 $('history').onclick = run(async () => {
     const day = data.day;
-    const list = await api('history?day=' + day);
+    const list = await api('plan/history?day=' + day);
     if (day !== data.day) return;
-    modal(day + ' · 历史版本', list.map(r => {
-        const plan = r.note.plan || {};
-        return '<details><summary>v' + r.revision + '　' + safe(r.stamp) +
-            '　' + (plan.confirmed ? '已确认' : '草稿') + '</summary><div class="plan-reading">' +
-            planReading(plan) + '</div><details><summary>完整复盘记录</summary><pre>' +
-            safe(JSON.stringify(r.note,null,2)) + '</pre></details></details>';
-    }).join('') || '尚无记录');
+    modal(day + ' · 已提交计划', list.map(r =>
+        '<details><summary>V' + safe(r.version) + '　' + safe(r.stamp) +
+        '　目标日 ' + safe(r.plan.target) + '</summary><div class="plan-reading">' +
+        planReading(r.plan) + '</div></details>'
+    ).join('') || '暂无已提交版本');
 });
 $('calendar').onclick = run(e => {
     const b = e.target.closest('[data-day]');

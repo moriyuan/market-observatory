@@ -3,7 +3,7 @@ from collections import defaultdict
 from statistics import median
 
 from .review_cycle import cycle_track, ranked, theme_names
-from .review_store import ReviewStore, plan_publication, restore_plan_publication
+from .review_store import ReviewStore, plan_publication
 
 
 def quotes(fact, universe):
@@ -305,7 +305,12 @@ def dashboard_data(db, owner, requested, include_track=True):
         if s.get("boards"):
             tiers[s["boards"]].append(s)
     note = notes.get(day, {})
-    restore_plan_publication(db, owner, day, note)
+    if note:
+        publication = plan_publication(db, owner, day)
+        note["plan_version"] = publication["version"] if publication else 0
+        if "published_plan" not in note:
+            note["published_plan"] = publication["plan"] if publication else None
+            note["published_plan_revision"] = publication["revision"] if publication else None
     # Prior plan as it was last confirmed before the target trading session.
     last_plan = None
     if prev:

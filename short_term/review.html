@@ -54,7 +54,7 @@
 <section id="nextPlan" aria-labelledby="planTitle">
   <header>
     <div><div class="plan-title-line"><h2 id="planTitle">次日交易计划</h2><button type="button" class="plan-edit" id="editPlan" aria-controls="planEditor" disabled>编辑计划</button></div><p id="planMeta"></p></div>
-    <div class="plan-status"><span id="planState"></span><span id="saveStatus" role="status"></span><button type="button" id="retryPlanSave" hidden>重试</button><button type="button" class="plan-version" id="history" title="查看历史版本" hidden></button></div>
+    <div class="plan-status"><span id="planState"></span><span id="saveStatus" role="status"></span><button type="button" id="retryPlanSave" hidden>重试</button><button type="button" class="plan-version" id="history">计划历史</button></div>
   </header>
   <div id="priorPlan"></div>
   <div class="plan-reading" id="publishedPlan" hidden></div>
@@ -70,7 +70,8 @@
     <h3 class="plan-heading" id="tradeIdeaTitle">明日交易机会</h3>
     <div id="tradeIdeaRows"></div>
   </div>
-  <div class="plan-submit-row"><button class="add-idea" type="button" id="addTradeIdea" aria-controls="tradeIdeaRows">＋ 添加交易机会</button><button type="button" id="confirmPlan" class="accent">提交计划</button></div>
+  <div class="plan-submit-row"><button class="add-idea" type="button" id="addTradeIdea" aria-controls="tradeIdeaRows">＋ 添加交易机会</button><button type="button" id="confirmPlan" class="accent" aria-describedby="planSubmitHint">提交计划</button></div>
+  <small id="planSubmitHint" role="status" hidden></small>
   </div>
   <label class="plan-note plan-comparison"><span>原计划与实际表现</span><textarea id="comparison" rows="1" placeholder="记录盘面与原先判断的差异"></textarea></label>
 </section>

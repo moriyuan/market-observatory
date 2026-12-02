@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .api import authenticated_write
 from .navigation import with_appearance, with_navigation
 from .review_data import chart_series, dashboard_data, detail, node_lookup
-from .review_store import Conflict, load_note, owner_id, plan_publication, plan_snapshot, restore_plan_publication
+from .review_store import Conflict, load_note, owner_id, plan_publication, plan_snapshot, plan_versions, restore_plan_publication
 from .review_archives import (
     archive_detail,
     directory,
@@ -464,6 +464,12 @@ def refill_pool(day: date, start: date, user=Depends(owner), app=Depends(authent
         raise HTTPException(409,str(exc)) from exc
 
 
+@router.get("/plan/history")
+def submitted_plans(request: Request, day: date, user=Depends(owner)):
+    with request.app.state.short_term.review.connect() as db:
+        return plan_versions(db, user, day.isoformat())[::-1]
+
+
 @router.get("/history")
 def versions(request: Request, day: date, user=Depends(owner)):
     with request.app.state.short_term.review.connect() as db:
@@ -579,6 +585,8 @@ def save(
                 )
             restore_plan_publication(db, user, ds, old)
             published_plan = old.get("published_plan")
+            if published_plan:
+                published_plan = plan_snapshot(published_plan)
             publication_rev = old.get("published_plan_revision")
             plan = note["plan"]
             if "plan" not in body.note.model_fields_set:
@@ -684,7 +692,10 @@ def save(
                         confirmed[-1]["node"]["tags"] if confirmed else []
                     )
             revision = store.write(db, user, ds, body.revision, note)
-            return dict(revision=revision, published_plan=published_plan, published_plan_revision=publication_rev)
+            result = dict(revision=revision, published_plan=published_plan, published_plan_revision=publication_rev)
+            if submitting:
+                result["plan_version"] = len(plan_versions(db, user, ds))
+            return result
     except Conflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:

@@ -25,23 +25,36 @@ def load_note(body):
 
 def plan_snapshot(plan):
     # The closing comparison is a separate retrospective note and stays editable.
-    return {k: v for k, v in plan.items() if k != "comparison"} | {"confirmed": True}
+    snapshot = {k: v for k, v in plan.items() if k != "comparison"} | {"confirmed": True}
+    for field in ("market", "themes", "modes", "actions"):
+        snapshot.setdefault(field, "")
+    snapshot.setdefault("holdings", [])
+    snapshot["trade_ideas"] = [{"position": "", **row} for row in snapshot.get("trade_ideas", [])]
+    return snapshot
 
 
-def plan_publication(db, owner, day, *, before_stamp="9999", before_rev=2**63 - 1):
-    """Latest explicit publication, including confirmed notes written by the old editor."""
-    row = db.execute(
+def plan_versions(db, owner, day, *, before_stamp="9999", before_rev=2**63 - 1):
+    """Number distinct submissions in order, including the old editor's confirmations."""
+    rows = db.execute(
         """SELECT rev,stamp,body FROM notes WHERE owner=? AND day=? AND rev<? AND stamp<?
         AND (json_extract(body,'$.published_plan_revision')=rev OR
              (json_type(body,'$.published_plan') IS NULL AND json_extract(body,'$.plan.confirmed')=1))
-        ORDER BY rev DESC LIMIT 1""",
+        ORDER BY rev""",
         (owner, day, before_rev, before_stamp),
-    ).fetchone()
-    if row:
+    )
+    versions = []
+    for row in rows:
         record = load_note(row["body"])
-        return dict(plan=record.get("published_plan") or plan_snapshot(record["plan"]),
-                    revision=row["rev"], stamp=row["stamp"])
-    return None
+        plan = plan_snapshot(record.get("published_plan") or record["plan"])
+        if not plan.get("target") or (versions and plan == versions[-1]["plan"]):
+            continue
+        versions.append(dict(version=len(versions) + 1, revision=row["rev"], stamp=row["stamp"], plan=plan))
+    return versions
+
+
+def plan_publication(db, owner, day, *, before_stamp="9999", before_rev=2**63 - 1):
+    versions = plan_versions(db, owner, day, before_stamp=before_stamp, before_rev=before_rev)
+    return versions[-1] if versions else None
 
 
 def restore_plan_publication(db, owner, day, record):

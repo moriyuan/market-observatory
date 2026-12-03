@@ -417,7 +417,9 @@ section header>span,
 }
 .cycle-gain { color: var(--ui-up,#ff9891); }
 .cycle-loss { color: var(--ui-down,#87d4b2); }
-.twocol.journal { grid-template-columns:minmax(340px, 3fr) minmax(0, 5fr); align-items:stretch; }
+@media (min-width:991px) {
+    .twocol:is(.journal,.daily-review) { grid-template-columns:minmax(340px, 3fr) minmax(0, 5fr); }
+}
 .pool-panel { display:flex; flex-direction:column; }
 .pool-panel > header { flex-wrap:wrap; gap:6px 12px; margin-bottom:8px; }
 #poolMeta { display:flex; gap:4px 16px; flex-wrap:wrap; color:var(--soft); font-size:13px; font-variant-numeric:tabular-nums; margin-bottom:10px; }
@@ -445,7 +447,17 @@ section header>span,
 .daily-review > section > header { min-height:32px; }
 #dailyContent { overflow-wrap:anywhere; }
 @media (min-width:701px) {
-    #dailyContent { max-height:clamp(320px,50vh,560px); overflow-y:auto; scrollbar-gutter:stable; }
+    /* Both cards share the taller header, even when the date wraps or controls grow. */
+    .daily-review { grid-template-rows:auto auto; row-gap:0; }
+    .daily-review > section { display:grid; grid-row:span 2; grid-template-rows:subgrid; grid-template-columns:minmax(0,1fr); }
+    .daily-review > section > header > :first-child { align-self:flex-start; }
+    #tiers { display:grid; grid-template-columns:minmax(0,1fr); align-content:start; }
+    #tiers > details { margin:0; }
+    #tiers:has(> details:nth-child(3)):not(:has(> details[open])) { grid-auto-rows:1fr; }
+    #tiers > details:not([open]) > summary { height:100%; }
+    /* Cap the height contributed by long text, but use all the room if tiers expand. */
+    #dailyContent { max-height:260px; min-height:100%; overflow-y:auto; scrollbar-gutter:stable; }
+    .daily-review:has(#tiers > details:nth-child(4)) #dailyContent { max-height:clamp(300px,42vh,390px); }
 }
 .day-reading > header > div { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 14px; }
 #journalDate { color:var(--soft); font-size:13px; font-variant-numeric:tabular-nums; }

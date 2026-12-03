@@ -1,5 +1,18 @@
 const judgmentChoices = (() => {
-    const dialog = $('choiceDialog'), input = $('choiceName');
+    const nodeDialog = $('choiceDialog');
+    // Keep the journal's picker in this document if the judgment panel is in PiP.
+    const journalDialog = nodeDialog.cloneNode(true);
+    for (const el of [journalDialog,...journalDialog.querySelectorAll('[id]')]) el.id = 'journal-' + el.id;
+    journalDialog.setAttribute('aria-labelledby','journal-choiceTitle');
+    journalDialog.querySelector('input').setAttribute('aria-describedby','journal-choiceHelp journal-choiceError');
+    document.body.append(journalDialog);
+    function stateOptions(states, selected) {
+        const names = new Set(states);
+        if (selected) names.add(selected);
+        return '<option value="">待标注</option>' + [...names].map(name =>
+            '<option value="' + safe(name) + '"' + (selected === name ? ' selected' : '') + '>' +
+            safe(name) + '</option>').join('') + (readOnly ? '' : '<option data-new-state>＋ 新增状态</option>');
+    }
     function values(kind) {
         const n = judgmentView.node;
         const current = kind === 'states' ? Object.values(n.theme_states) : n.forms;
@@ -16,22 +29,26 @@ const judgmentChoices = (() => {
             $('forms').append(add);
         }
     }
-    function open(kind, theme) {
+    function open(kind, theme, journal = null) {
         if (readOnly) return;
+        const dialog = journal ? journalDialog : nodeDialog;
+        const field = id => dialog.querySelector('#' + (journal ? 'journal-' : '') + id);
+        const input = field('choiceName');
         const state = kind === 'states';
         const day = data.day;
-        const library = values(kind);
-        $('choiceTitle').textContent = state ? '新增状态 · ' + theme : '新增赚钱形式';
-        $('choiceLabel').textContent = state ? '状态名称' : '形式名称';
+        const library = journal ? journal.states : values(kind);
+        field('choiceTitle').textContent = state ? '新增状态 · ' + theme : '新增赚钱形式';
+        field('choiceLabel').textContent = state ? '状态名称' : '形式名称';
         input.placeholder = state ? '如 分歧转强' : '如 趋势加速';
         input.value = '';
         input.oninput = () => {
-            $('choiceError').textContent = '';
+            field('choiceError').textContent = '';
             input.removeAttribute('aria-invalid');
-            $('choiceApply').textContent = library.includes(input.value.trim()) ? '选用已有项' : '添加并选用';
+            field('choiceApply').textContent = library.includes(input.value.trim()) ? '选用已有项' : '添加并选用';
         };
         input.oninput();
-        $('choiceEditor').onsubmit = event => {
+        field('choiceCancel').onclick = () => dialog.close();
+        field('choiceEditor').onsubmit = event => {
             event.preventDefault();
             if (readOnly || data.day !== day) return;
             const name = input.value.trim(), n = judgmentView.node;
@@ -43,9 +60,14 @@ const judgmentChoices = (() => {
             else if (state && ['待标注', '＋ 新增状态'].includes(name)) error = '请使用其他状态名称';
             else if (!state && !selected && n.forms.length >= 100) error = '每天最多勾选 100 种形式';
             if (error) {
-                $('choiceError').textContent = error;
+                field('choiceError').textContent = error;
                 input.setAttribute('aria-invalid','true');
                 input.focus();
+                return;
+            }
+            if (journal) {
+                journal.apply(name);
+                dialog.close();
                 return;
             }
             if (!existing) {
@@ -68,6 +90,5 @@ const judgmentChoices = (() => {
         };
         dialog.showModal();
     }
-    $('choiceCancel').onclick = () => dialog.close();
-    return {values, drawForms, open};
+    return {values, stateOptions, drawForms, open};
 })();

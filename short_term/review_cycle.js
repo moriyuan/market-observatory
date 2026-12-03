@@ -332,16 +332,14 @@ const cycleTimeline = (() => {
             const states = judgmentChoices.values('states');
             const markup = [...names].map(name => {
                 const text = safe(name), row = strength.get(name);
-                const options = states.map(state => '<option' + (node.theme_states[name] === state ? ' selected' : '') +
-                    ' value="' + safe(state) + '">' + safe(state) + '</option>').join('');
+                const options = judgmentChoices.stateOptions(states, node.theme_states[name]);
                 return '<tr><th scope="row"><span class="strength-rank">' + safe(row?.rank || '·') + '</span>' +
                     text + '</th><td class="strength-value">' + num(row?.strength) + '</td><td><label class="carrier-check">' +
                     '<input type="checkbox" data-group="carriers" value="' + text + '" aria-label="' + text + '节点载体"' +
                     (node.carriers.includes(name) ? ' checked' : '') + disabled + '></label></td><td>' +
                     '<select data-state-for="' + text + '" title="' + safe(node.theme_states[name]) +
                     '" aria-label="' + text + '当日状态"' + disabled +
-                    '><option value="">待标注</option>' + options +
-                    (readOnly ? '' : '<option data-new-state>＋ 新增状态</option>') + '</select></td></tr>';
+                    '>' + options + '</select></td></tr>';
             }).join('');
             if (!marketRefresh || markup !== carrierMarkup) {
                 $('themeStates').innerHTML = markup;

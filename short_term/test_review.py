@@ -1237,6 +1237,47 @@ def test_journal_format_only_edits_are_versioned_and_validated(client):
     assert rows[0]["journal"]["groups"][0]["formats"]["evidence"] == [mark]
 
 
+def test_profit_group_states_share_only_the_choice_library(client):
+    root = "/api/short-term/review"
+    day = DAYS[4]
+    url = root + "/journal?day=" + day
+    node = {"confirmed": True, "start": True, "theme_states": {"芯片": "启动"}}
+    assert write(client, day, {"node": node}).is_success
+    groups = [dict(theme="芯片",form="趋势",state="分歧"),
+              dict(theme="芯片",form="接力",state="分歧转强")]
+    payload = dict(revision=1,groups=groups,state_additions=["分歧转强","未选中"])
+    assert client.post(url,json=payload).json()["revision"]==2
+    assert client.post(url,json=payload).json()["revision"]==2
+    assert "未选中" not in client.get(url).json()["states"]
+    assert "分歧转强" in view(client,DAYS[5])["judgment_choices"]["states"]
+    assert "分歧转强" not in client.get(url,headers={"X-Review-Key":"b"*64}).json()["states"]
+    note = view(client,day)["note"]
+    assert note["node"]["theme_states"]=={"芯片":"启动"} and note["plan_version"]==0
+    card = client.get(root+"/archive",params={"start":day}).json()["days"][0]
+    assert [g["state"] for g in card["journal"]["groups"]]==["分歧","分歧转强"]
+    legacy = [dict(theme=g["theme"],form=g["form"]) for g in groups]
+    assert client.post(url,json=dict(revision=2,groups=legacy)).json()["revision"]==2
+    assert client.post(url,json=dict(revision=2,groups=[])).status_code==409
+    groups[0]["state"]=""
+    assert client.post(url,json=dict(payload,revision=2)).json()["revision"]==3
+    history = client.get(root+"/journal/history",params={"day":day}).json()
+    assert "state" not in history[0]["journal"]["groups"][0]
+    assert history[1]["journal"]["groups"][0]["state"]=="分歧"
+    assert client.post(url,json=dict(revision=3,groups=[],state_additions=[])).is_success
+
+
+def test_failed_journal_cannot_register_states(client):
+    url="/api/short-term/review/journal?day="+DAYS[4]
+    for name in ("待标注","＋ 新增状态","长"*25,"两行\n文字"):
+        r=client.post(url,json=dict(revision=0,groups=[dict(theme="芯片",state=name)],state_additions=[name]))
+        assert r.status_code==422
+    r=client.post(url,json=dict(revision=0,groups=[dict(theme="芯片",state="新选项"),
+                  dict(theme="算力",state="未注册")],state_additions=["新选项"]))
+    assert r.status_code==422 and "新选项" not in client.get(url).json()["states"]
+    r=client.post(url,json=dict(revision=1,groups=[dict(theme="芯片",state="冲突项")],state_additions=["冲突项"]))
+    assert r.status_code==409 and "冲突项" not in client.get(url).json()["states"]
+
+
 def test_journal_is_shared_across_day_and_archive(client):
     root = "/api/short-term/review"
     start, day = DAYS[4], DAYS[5]

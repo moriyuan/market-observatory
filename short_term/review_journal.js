@@ -1,6 +1,7 @@
 const reviewJournal = (() => {
     const dialog = $('journalDialog');
     const fields = $('journalFields');
+    let states = [], addedStates = new Set();
     let target, revision, changed = false, saving = false, suggestTimer, searchTicket = 0, editTicket = 0;
     const cycleFields = {mainline:'周期主线', leaders:'周期龙头', height:'周期高度', description:'周期描述'};
     const dayFields = {market:'盘面演绎', profit:'赚钱效应体现'};
@@ -37,7 +38,8 @@ const reviewJournal = (() => {
             const stocks = (g.stocks || []).map((s,i) => ({...s, index:i}));
             const controls = stocks.length ? stockControls(pool) : '';
             return '<li data-journal-group><b>' + safe([g.theme,g.form].filter(Boolean).join(' · ')) +
-                '</b> <span data-journal-order>' + controls + '</span><p>' + reviewText.render(g,'evidence') + '</p><div data-journal-stocks>' +
+                '</b> ' + (g.state ? '<span class="profit-state" title="今日状态">' + safe(g.state) + '</span> ' : '') +
+                '<span data-journal-order>' + controls + '</span><p>' + reviewText.render(g,'evidence') + '</p><div data-journal-stocks>' +
                 pool.rows(stocks).map(s => '<span class="carrier-stock" data-index="' + s.index + '" data-code="' + safe(s.code || '') +
                     '" data-change="' + (Number.isFinite(s.change) ? s.change : '') + '">' + safe(s.name || '名称待补') +
                     ' <small>' + safe(s.code || '代码待核') + '</small>　' +
@@ -53,9 +55,10 @@ const reviewJournal = (() => {
             safe([stock.code,stock.name].filter(Boolean).join(' ')) + '"><button type="button" data-remove-stock aria-label="移除个股">移除</button></div>';
     }
     function groupRow(g = {}) {
-        return '<fieldset class="profit-group"><legend>赚钱方向</legend><div class="profit-pair"><label>题材<input data-theme maxlength="150" value="' +
+        return '<fieldset class="profit-group"><legend>赚钱方向</legend><div class="profit-fields"><label>题材<input data-theme maxlength="150" value="' +
             safe(g.theme) + '"></label><label>赚钱形式<input data-form maxlength="150" list="journalForms" placeholder="例如：大容量趋势" value="' +
-            safe(g.form) + '"></label></div>' + reviewText.editor(g,'evidence','表现依据') +
+            safe(g.form) + '"></label><label>今日状态<select data-profit-state="' + safe(g.state) + '">' +
+            judgmentChoices.stateOptions(states,g.state) + '</select></label></div>' + reviewText.editor(g,'evidence','表现依据') +
             '<label>代表个股</label><div class="stock-rows">' +
             (g.stocks || []).map(stockRow).join('') + '</div><div class="actions"><button type="button" data-add-stock>添加个股</button>' +
             '<button type="button" data-remove-group>移除此方向</button></div></fieldset>';
@@ -83,6 +86,8 @@ const reviewJournal = (() => {
         const info = await api('journal?day=' + day);
         if (serial !== editTicket) return;
         const j = info.journal;
+        states = info.states;
+        addedStates.clear();
         reviewText.prepare();
         const html = Object.entries(dayFields).map(([key,title]) => reviewText.editor(j,key,title)).join('') +
             (info.assessment ? '<details><summary>已有当日判断</summary><p class="journal-text">' + safe(info.assessment) +
@@ -112,6 +117,7 @@ const reviewJournal = (() => {
         return Array.from(fields.querySelectorAll('.profit-group'), group => ({
             theme:group.querySelector('[data-theme]').value.trim(),
             form:group.querySelector('[data-form]').value.trim(),
+            state:group.querySelector('[data-profit-state]').value,
             ...reviewText.collect(group,['evidence']),
             stocks:Array.from(group.querySelectorAll('[data-stock]'), input => input.value.trim()).filter(Boolean).map(value => {
                 const match = /^(\d{6})(?:\s+(.+))?$/.exec(value);
@@ -141,7 +147,29 @@ const reviewJournal = (() => {
         else return;
         changed = true;
     };
+    fields.onchange = e => {
+        const select = e.target;
+        if (!select.matches('[data-profit-state]')) return;
+        if (!select.selectedOptions[0]?.hasAttribute('data-new-state')) {
+            select.dataset.profitState = select.value;
+            changed = true;
+            return;
+        }
+        select.value = select.dataset.profitState;
+        const name = select.closest('fieldset').querySelector('[data-theme]').value.trim() || '赚钱方向';
+        judgmentChoices.open('states',name,{states,apply(value) {
+            if (!states.includes(value)) {
+                states.push(value);
+                addedStates.add(value);
+                for (const other of fields.querySelectorAll('[data-profit-state]'))
+                    other.innerHTML = judgmentChoices.stateOptions(states,other.value);
+            }
+            select.dataset.profitState = select.value = value;
+            changed = true;
+        }});
+    };
     fields.oninput = e => {
+        if (e.target.matches('[data-profit-state]')) return;
         changed = true;
         if (!e.target.hasAttribute('data-stock')) return;
         const serial = ++searchTicket;
@@ -171,8 +199,10 @@ const reviewJournal = (() => {
                 if (target.phases) content.phases = target.phases();
                 await api('archive?start=' + target.day,{revision, ...content});
             } else {
+                const groups = collect();
+                const state_additions = [...addedStates].filter(s => groups.some(g => g.state === s));
                 const result = await api('journal?day=' + target.day,
-                    {revision, ...reviewText.collect(fields,Object.keys(dayFields)), groups:collect()});
+                    {revision, ...reviewText.collect(fields,Object.keys(dayFields)), groups, state_additions});
                 if (data.day === target.day) rev = result.revision;
             }
             saving = false;

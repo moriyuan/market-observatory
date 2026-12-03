@@ -222,6 +222,7 @@ class ProfitGroup(FormattedText):
     text_fields = ("evidence",)
     theme: Short = ""
     form: Short = ""
+    state: Choice | Literal[""] = ""
     evidence: Text = ""
     stocks: Annotated[list[CarrierStock], Field(max_length=100)] = []
 
@@ -238,6 +239,7 @@ class JournalEdit(FormattedText):
     market: Text = ""
     profit: Text = ""
     groups: Annotated[list[ProfitGroup], Field(max_length=50)] = []
+    state_additions: Annotated[list[Choice], Field(max_length=50)] = []
 
 
 def owner(request: Request):
@@ -425,6 +427,7 @@ def read_journal(request: Request, day: date, user=Depends(owner)):
         return dict(
             revision=record.get("rev", 0),
             journal=record.get("journal", {}),
+            states=judgment_choices(db, user)["states"],
             assessment=record.get("node", {}).get("assessment", ""),
         )
 
@@ -471,7 +474,7 @@ def edit_journal(
         restore_plan_publication(db, user, ds, record)
         revision = record.pop("rev", 0)
         record.pop("stamp", None)
-        value = body.model_dump(exclude={"revision"})
+        value = body.model_dump(exclude={"revision", "state_additions"})
         try:
             if value["groups"]:
                 attach_stock_quotes(value["groups"], day_quotes(db, ds))
@@ -480,15 +483,31 @@ def edit_journal(
             previous_groups = defaultdict(list)
             for group in old.get("groups", []):
                 previous_groups[group["theme"], group["form"], group["evidence"]].append(group)
-            for group in value["groups"]:
+            for submitted, group in zip(body.groups, value["groups"]):
                 matches = previous_groups[group["theme"], group["form"], group["evidence"]]
-                keep_formats(group, matches.pop(0) if matches else {})
+                previous = matches.pop(0) if matches else {}
+                keep_formats(group, previous)
+                if "state" not in submitted.model_fields_set:
+                    group["state"] = previous.get("state", "")
+                if not group["state"]:
+                    group.pop("state")
+            # Older clients cannot distinguish a renamed direction from a removal.
+            if "state_additions" not in body.model_fields_set and any(
+                g.get("state") for remaining in previous_groups.values() for g in remaining
+            ) and not any("state" in g.model_fields_set for g in body.groups):
+                raise Conflict("此记录含今日状态，请刷新页面后再编辑，避免丢失状态")
             prior = {"market": "", "profit": "", "groups": [], **old}
             prior.pop("stamp", None)
             if value == prior:
                 return dict(revision=revision, journal=old)
             if revision != body.revision:
                 raise Conflict("当日日评已更新，请保留草稿并核对最新版本")
+            selected = {g["state"] for g in value["groups"] if g.get("state")}
+            if selected:
+                additions = [s for s in body.state_additions if s in selected]
+                register_choices(db, user, JudgmentAdditions(states=additions))
+                if not selected.issubset(judgment_choices(db, user)["states"]):
+                    raise ValueError("请先添加今日状态")
             value["stamp"] = stamp.isoformat()
             record["journal"] = value
             return dict(
@@ -636,6 +655,16 @@ def judgment_choices(db, user):
     return result
 
 
+def register_choices(db, user, additions):
+    if any(name in ("待标注", "＋ 新增状态") for name in additions.states):
+        raise ValueError("请使用其他状态名称")
+    db.executemany(
+        "INSERT OR IGNORE INTO judgment_choices(owner,kind,name) VALUES(?,?,?)",
+        [(user, kind, name) for kind, names in additions.model_dump().items()
+         for name in names if name not in DEFAULT_CHOICES[kind]],
+    )
+
+
 def save_choices(db, user, node, old, additions):
     if additions is None:
         # Older editors cannot render custom checkboxes or state options.
@@ -646,13 +675,7 @@ def save_choices(db, user, node, old, additions):
             if state not in DEFAULT_CHOICES["states"]:
                 node["theme_states"].setdefault(theme, state)
     else:
-        if any(name in ("待标注", "＋ 新增状态") for name in additions.states):
-            raise ValueError("请使用其他状态名称")
-        db.executemany(
-            "INSERT OR IGNORE INTO judgment_choices(owner,kind,name) VALUES(?,?,?)",
-            [(user, kind, name) for kind, names in additions.model_dump().items()
-             for name in names if name not in DEFAULT_CHOICES[kind]],
-        )
+        register_choices(db, user, additions)
     custom = set(node["theme_states"].values()).difference(
         DEFAULT_CHOICES["states"], old.get("theme_states", {}).values()
     )

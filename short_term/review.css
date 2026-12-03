@@ -301,12 +301,17 @@ section header>span,
 #journalFields textarea { width: 100%; }
 #journalForm > .actions { margin-top: 12px; }
 #journalError { color: var(--ui-warm,#efbb86); }
-.profit-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.profit-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.82fr); gap:8px; }
+.profit-fields :is(label,input,select) { min-width:0; width:100%; }
+.profit-fields :is(input,select) { margin:0; min-height:34px; }
+.profit-state { display:inline-block; padding:1px 7px; border:1px solid var(--mint); border-radius:4px;
+    color:var(--mint); font-size:12px; font-weight:650; vertical-align:1px; overflow-wrap:anywhere; }
 .stock-row { display: flex; gap: 6px; margin: 6px 0; }
 .stock-row input { flex: 1; min-width: 0; }
 @media (max-width: 600px) {
     .archive-tools button, .archive-tools select { min-height:44px; }
-    .profit-pair { grid-template-columns: 1fr; }
+    .profit-fields { grid-template-columns:minmax(0,1fr); }
+    .profit-fields :is(input,select) { min-height:44px; }
 }
 #cycleTrail > header { align-items:center; flex-wrap:wrap; }
 #cycleMeta { margin-top: 3px; font-variant-numeric: tabular-nums; }
@@ -503,16 +508,16 @@ body.judgment-pip { padding:0; margin:0; background:var(--panel); }
 #forms input { flex-shrink:0; }
 #addProfitForm { margin:0; font-size:12px; padding:5px 9px; border:1px dashed var(--mint); color:var(--mint); background:transparent; }
 #addProfitForm:hover { background:var(--ui-active,#243f38); }
-#choiceDialog { width:min(390px,92vw); padding:20px; }
-#choiceTitle { overflow-wrap:anywhere; margin:0; }
-#choiceEditor label { display:grid; gap:6px; margin:16px 0 5px; }
-#choiceEditor small { display:block; }
-#choiceEditor .actions { margin-top:18px; justify-content:flex-end; }
-#choiceError:not(:empty) { margin-top:6px; font-weight:650; color:var(--text); }
+dialog.choice-dialog { width:min(390px,92vw); padding:20px; }
+.choice-dialog h2 { overflow-wrap:anywhere; margin:0; }
+.choice-dialog label { display:grid; gap:6px; margin:16px 0 5px; }
+.choice-dialog small { display:block; }
+.choice-dialog .actions { margin-top:18px; justify-content:flex-end; }
+.choice-dialog [role=alert]:not(:empty) { margin-top:6px; font-weight:650; color:var(--text); }
 #choiceStatus:empty { display:none; }
 #judgmentEditor [data-new-state] { font-weight:650; }
 .day-theme > span { overflow-wrap:anywhere; }
-@media(max-width:760px) { #addProfitForm,#choiceEditor :is(button,input) { min-height:44px; } }
+@media(max-width:760px) { #addProfitForm,.choice-dialog :is(button,input) { min-height:44px; } }
 .judgment-notes :is(input,textarea) { min-width:0; }
 .judgment-submit { justify-content:flex-end; }
 .carrier-table { table-layout:fixed; }

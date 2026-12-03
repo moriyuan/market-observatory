@@ -4,15 +4,16 @@ const vm = require('node:vm');
 const source = require('node:fs').readFileSync(require('node:path').join(__dirname,'review_phases.js'),'utf8');
 const phases = vm.runInNewContext(source+'\ncyclePhases', {safe:String});
 const archive = {
+    phase_nodes:[{day:'2026-11-27'}, {day:'2026-12-01'}, {day:'2026-12-03'}],
     phases:[{start:'2026-11-27'}, {start:'2026-12-01'}, {start:'2026-12-03'}],
     days:['2026-11-27','2026-11-30','2026-12-02'].map(day=>({day})), end:'2026-12-03'
 };
 
-test('phase navigation targets the first available card, and empty ranges cannot navigate', () => {
+test('missing boundary cards never move the node to a later quoted day', () => {
     const html = phases.legend(archive,true);
     assert.deepEqual([...html.matchAll(/data-target-day="([^"]+)"/g)].map(m=>m[1]),
-        ['2026-11-27','2026-12-02']);
-    assert.match(html, /disabled="" title="该阶段暂无交易日卡片"/);
+        ['2026-11-27']);
+    assert.match(html, /日卡待补/);
     assert.ok(html.includes('--weight:' + 2/3));
 });
 

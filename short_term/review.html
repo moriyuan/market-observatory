@@ -55,7 +55,7 @@
     </div>
     <div class="archive-tools">
       <button id="archiveReturn" type="button" hidden>返回当日周期</button>
-      <button id="markCycle" type="button">标记起点</button>
+      <button id="markCycle" type="button">设置节点</button>
       <label class="archive-select">切换周期<select id="archivePicker" aria-label="选择周期" disabled></select></label>
       <button id="archiveToggle" type="button" aria-controls="archiveDetail" aria-expanded="false" hidden>查看逐日演绎</button>
     </div>
@@ -81,7 +81,7 @@
   <header><h2>周期节点日历</h2><div><button id="monthPrev" aria-label="上月">‹</button><b id="month"></b><button id="monthNext" aria-label="下月">›</button></div></header>
   <div id="calendar"></div>
   <div id="calendarCycles" aria-label="本月周期图例"></div>
-  <p class="foot calendar-key"><span><b class="calendar-start-label">起点</b>　● 已确认</span><span id="calendarAction"></span></p>
+  <p class="foot calendar-key"><span><b class="boundary-badge primary">节点</b> 周期起点</span><span><b class="boundary-badge secondary">小节点</b> 阶段起点</span><span>● 已确认</span><span id="calendarAction"></span></p>
   <small id="judgmentDraftHint" hidden></small>
   <label>跨月查找节点、载体或龙头<input id="searchCalendar" type="search"></label><div id="calendarResults" class="actions"></div>
 </section>
@@ -96,7 +96,17 @@
 <small id="judgmentArchiveHint" hidden>当日收盘行情尚未归档。</small>
 <p id="judgmentNotice" role="status"></p><div id="judgmentDetail"></div>
 <div id="judgmentEditor" hidden>
-<div class="node-heading"><h3 id="nodeTagsTitle">周期节点</h3><label class="start"><input type="checkbox" id="start"> 周期起点</label></div>
+<div class="boundary-editor">
+  <h3 id="boundaryTitle">节点层级</h3>
+  <div class="boundary-tabs" role="radiogroup" aria-labelledby="boundaryTitle" aria-describedby="boundaryHint">
+    <label><input type="radio" name="boundary" id="ordinaryDay"><span>普通日</span></label>
+    <label><input type="radio" name="boundary" id="start"><span>节点 <small>周期起点</small></span></label>
+    <label><input type="radio" name="boundary" id="stageDay"><span>小节点 <small>阶段起点</small></span></label>
+  </div>
+  <label id="stageField" hidden>阶段名 <input id="stageName" maxlength="40" placeholder="选填"></label>
+  <p id="boundaryHint" role="status"></p>
+</div>
+<div class="node-heading"><h3 id="nodeTagsTitle">当日情绪与事件</h3></div>
 <div id="tags" class="pills" role="group" aria-labelledby="nodeTagsTitle"></div>
 <div class="judgment-body">
   <div class="judgment-themes"><div class="node-heading"><h3 id="judgmentThemes">题材与载体</h3><small>收盘强度前五及补充题材</small></div>
@@ -114,7 +124,6 @@
     <div><div class="plan-title-line"><h2 id="planTitle">次日交易计划</h2><button type="button" class="edit-link" id="editPlan" aria-label="编辑计划" aria-controls="planEditor" disabled>编辑</button><button type="button" id="leavePlan" hidden>收起编辑</button></div><p id="planMeta"></p></div>
     <div class="plan-status"><span id="planState"></span><span id="saveStatus" role="status"></span><button type="button" id="retryPlanSave" hidden>重试</button><button type="button" class="plan-version" id="history">计划历史</button></div>
   </header>
-  <div id="priorPlan"></div>
   <div class="plan-reading" id="publishedPlan" hidden></div>
   <div id="planEditor" hidden>
   <div class="plan-outlook" id="plan" role="group" aria-label="盘面预案"></div>
@@ -130,7 +139,6 @@
   <div class="plan-submit-row"><button class="add-idea" type="button" id="addTradeIdea" aria-controls="tradeIdeaRows">＋ 添加交易机会</button><button type="button" id="confirmPlan" class="accent" aria-describedby="planSubmitHint">提交计划</button></div>
   <small id="planSubmitHint" role="status" hidden></small>
   </div>
-  <div class="plan-comparison"><div class="reading-title"><h3>原计划与实际表现</h3><button type="button" class="edit-link" id="editComparison" aria-label="编辑计划对照">编辑</button></div><p id="comparisonRead"></p></div>
 </section>
 <section id="opportunities"><header><div><h2>模式内机会</h2><p>按信号交易日登记，分别记录规则模拟与实际执行。</p></div><div class="trade-register-actions"><button type="button" id="newTrade">为当日登记</button><button type="button" id="planOpportunity">为目标日登记</button></div></header><div id="trades"></div><div id="statistics"></div></section>
 </div></main>
@@ -172,5 +180,6 @@
 /* REVIEW_PHASES */
 /* REVIEW_JOURNAL */
 /* REVIEW_OUTLOOK */
+/* REVIEW_BOUNDARIES */
 /* REVIEW_READING */
 /* REVIEW_SCRIPT */</script></body></html>

@@ -22,15 +22,22 @@ const cyclePhases = (() => {
         const date = d => (sameYear ? d.slice(5) : d).replaceAll('-','/');
         return '<span class="phase-legend">' + rows.map((p,i) => {
             const attrs = ' class="phase-line" data-phase-tone="' + tone(i) + '"';
-            const name = safe(label(p,i));
+            const badge = i ? '<b class="boundary-badge secondary">小节点</b>' :
+                '<b class="boundary-badge primary">节点</b>';
+            const name = (interactive ? badge + ' ' : '') + safe(label(p,i));
             const dates = date(p.start) + (p.start === p.end ? '' : ' – ' + date(p.end));
             const text = '<span class="phase-name">' + name + '</span><span class="phase-dates">' + dates + '</span>';
             if (!interactive) return '<span' + attrs + '>' + text + '</span>';
             const days = archive.days.filter(d => d.day >= p.start && d.day <= p.end);
             const weight = archive.days.length ? days.length / archive.days.length : 1 / rows.length;
-            const action = days.length ? ' data-target-day="' + safe(days[0].day) + '" title="' +
-                days.length + ' 个交易日，定位到 ' + safe(days[0].day) + '"' : ' disabled="" title="该阶段暂无交易日卡片"';
-            return '<button type="button"' + attrs + action + ' style="--weight:' + weight + '">' + text + '</button>';
+            const target = archive.phase_nodes?.[i]?.day;
+            const found = days.some(d => d.day === target);
+            const hint = !target ? '起点交易日待核验' : !found ? date(target)+' 日卡待补' :
+                target !== p.start ? '首个交易日 '+date(target) : '';
+            const action = found ? ' data-target-day="' + safe(target) + '" title="' +
+                (i ? '小节点 · 阶段起点' : '节点 · 周期起点') + ' · 定位到 ' + safe(target) + '"' : ' disabled="" title="' + hint + '"';
+            return '<button type="button"' + attrs + action + ' style="--weight:' + weight + '">' + text +
+                (hint ? '<small>'+hint+'</small>' : '') + '</button>';
         }).join('') + '</span>';
     }
     function paint(lane, archive) {
@@ -39,6 +46,8 @@ const cyclePhases = (() => {
         for (const card of lane.children) {
             const anchor = card.querySelector('[data-cycle-day]');
             const day = anchor.dataset.cycleDay;
+            card.querySelector('.boundary-badge')?.remove();
+            anchor.insertAdjacentHTML('afterend',cycleBoundary.badge(cycleBoundary.info(archive,day)));
             let marker = card.querySelector('.phase-name');
             while (rows[i] && day > rows[i].end) i++;
             if (!rows[i] || day < rows[i].start) {
@@ -50,7 +59,7 @@ const cyclePhases = (() => {
             if (!marker) {
                 marker = document.createElement('span');
                 marker.className = 'phase-name';
-                anchor.after(marker);
+                (card.querySelector('.boundary-badge') || anchor).after(marker);
             }
             marker.textContent = label(rows[i],i);
         }
@@ -58,7 +67,7 @@ const cyclePhases = (() => {
 
     function edit(root, archive) {
         const {start,end} = archive;
-        const sessions = archive.days.map(d => d.day);
+        const sessions = data.sessions.filter(d => d >= start && d <= end);
         let hidden = (archive.phases || []).filter(p => p.start > end);
         let rows = ranges(archive).map(p => ({start:p.start, name:p.name}));
         const controls = () => Array.from(root.querySelectorAll('.phase-edit-row'));
@@ -76,7 +85,7 @@ const cyclePhases = (() => {
             });
         }
         function draw() {
-            root.innerHTML = '<p class="phase-hint">设置起始日，结束日会自动衔接。' +
+            root.innerHTML = '<p class="phase-hint">周期起点标为节点。第二阶段起，每个阶段的首个交易日标为小节点。' +
                 (archive.status === '进行中' ? '最后一段随周期延长。' : '') + '</p>' +
                 rows.map((p,i) =>
                     '<div class="phase-edit-row" data-phase-tone="' + tone(i) + '">' +

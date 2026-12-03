@@ -19,7 +19,7 @@ function calendarCycleLookup(archives, sessions, today) {
     const cycles = (archives || [])
         .filter(a => a.start && a.status !== '起点已撤销' && a.start <= today)
         .sort((a,b) => a.start.localeCompare(b.start))
-        .map((a,i) => ({start:a.start,end:a.end,tone:calendarPastel(i)}));
+        .map((a,i) => ({...a,tone:calendarPastel(i)}));
     return day => {
         if (day > today || !trading.has(day)) return null;
         const cycle = cycles.findLast(a => a.start <= day);
@@ -37,7 +37,8 @@ const judgmentView = (() => {
 
     function summary() {
         const n = published();
-        if (!n) return '<p class="empty">当日判断未提交</p>';
+        const identity = cycleBoundary.current().title;
+        if (!n) return '<p>' + safe(identity) + '</p><p class="empty">当日判断未提交</p>';
         const pair = (title,html) => html ? '<dt>' + title + '</dt><dd>' + html + '</dd>' : '';
         const carriers = n.carriers || [], states = n.theme_states || {};
         const strength = new Map((data.fact.strength || []).map(r => [r.name,r.strength]));
@@ -47,10 +48,10 @@ const judgmentView = (() => {
             (carriers.includes(name) ? '' : ' · 非载体') +
             (strength.has(name) ? ' · 强度 ' + num(strength.get(name)) : '') + '</span>').join('');
         const links = (n.tags || []).filter(t => n.links?.[t]).map(t => safe(t + ' · ' + n.links[t])).join('<br>');
-        const tags = [...(n.start ? ['周期起点'] : []), ...(n.tags || [])].join(' · ');
+        const tags = (n.tags || []).join(' · ');
         const short = (title,value) => value ? '<div>' + pair(title,safe(value)) + '</div>' : '';
         const fields = pair('题材与状态',items) + pair('节点关联',links) + pair('判断依据',safe(n.assessment));
-        return '<dl class="judgment-facts">' + short('周期节点',tags || '未标注') +
+        return '<dl class="judgment-facts">' + short('周期节点',identity) + short('当日情绪与事件',tags) +
             short('赚钱形式',n.forms?.join('、')) + short('龙头与代表标的',n.leaders) + '</dl>' +
             (fields ? '<dl class="judgment-summary">' + fields + '</dl>' : '');
     }
@@ -72,6 +73,7 @@ const judgmentView = (() => {
             const saved = drafts.get(day);
             const oldDraft = published() && data.note.node && !note.node.confirmed;
             $('judgmentNotice').textContent = readOnly ? '' :
+                saved && saved.boundary?.version !== data.boundary_version ? '周期档案有更新。请核对当前节点，再点编辑恢复输入。' :
                 saved && saved.base !== JSON.stringify(note.node) ? '记录有更新。请先核对，再点编辑恢复本页输入。' :
                 saved || oldDraft ? '有未提交的修改，点编辑可继续填写。' : '';
         }
@@ -92,6 +94,11 @@ const judgmentView = (() => {
         $('judgmentNotice').textContent = changedBase ? '已恢复本页输入，提交后将更新刚才查看的记录。' : '';
         render();
         drawJudgmentEditor();
+        if (draft.boundary && draft.boundary.version !== data.boundary_version) {
+            if (!draft.boundaryEdited) delete draft.boundary;
+            $('judgmentNotice').textContent = '当前记录为「' + cycleBoundary.current().title + '」。请核对层级和名称后再提交。';
+        }
+        cycleBoundary.edit(draft);
         $('custom').value = draft.custom || '';
     }
     function home() {
@@ -199,7 +206,8 @@ const judgmentView = (() => {
             const retained = drafts.get(day);
             // "Mark cycle start" is an explicit edit action. Calendar and search
             // default to the last submitted judgment, even when a draft exists.
-            if ((useCurrent || !published()) && (!retained || retained.base === JSON.stringify(note.node))) begin();
+            if ((useCurrent || !published()) && (!retained || retained.base === JSON.stringify(note.node) &&
+                retained.boundary?.version === data.boundary_version)) begin();
         } catch (error) {
             if (session !== current || day !== target) return;
             opening = true;
@@ -263,25 +271,3 @@ const judgmentView = (() => {
         switchDay(target) { if (day && day !== target) close(); }
     };
 })();
-
-$('editComparison').onclick = () => {
-    if (readOnly) return;
-    const day = data.day;
-    modal(day + ' · 原计划与实际表现',
-        '<textarea id="comparison" rows="5" maxlength="6000" aria-label="原计划与实际表现"></textarea>' +
-        '<div class="actions"><button id="cancelComparison">取消</button><button class="accent" id="saveComparison">提交</button></div><p role="alert" id="comparisonError"></p>');
-    const field = $('comparison'), button = $('saveComparison');
-    field.value = note.plan.comparison || '';
-    field.focus();
-    $('cancelComparison').onclick = () => $('drawer').close();
-    button.onclick = async () => {
-        button.disabled = true;
-        try {
-            await save('draft',{day,comparison:field.value});
-            $('comparisonRead').textContent = note.plan.comparison || '未记录';
-            if (field.isConnected) $('drawer').close();
-        } catch (error) {
-            if (field.isConnected) $('comparisonError').textContent = error.message;
-        } finally { button.disabled = false; }
-    };
-};

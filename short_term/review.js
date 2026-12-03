@@ -262,6 +262,7 @@ async function save(action = 'draft', edit) {
         plan_outlook_version: 2,
         plan_mode_additions: [...pendingPlanModes],
         judgment_additions: edit?.additions || {},
+        boundary: edit?.boundary,
         plan_action: action,
         note: structuredClone(note)
     };
@@ -270,20 +271,18 @@ async function save(action = 'draft', edit) {
         body.note.plan.confirmed = true;
     }
     if (edit?.node) body.note.node = edit.node;
-    if (edit?.comparison != null) body.note.plan.comparison = edit.comparison;
     for (const list of planLists) {
         body.note.plan[list.key] = body.note.plan[list.key].filter(hasPlanText);
     }
     body.note.plan.mainlines = body.note.plan.mainlines.filter(hasPlanText);
     $('saveStatus').textContent = confirm ? '正在提交…' : '正在保存…';
-    inFlight = api('note?day=' + data.day, body).then(r => {
+    inFlight = cycleBoundary.submit('note?day=' + data.day, body).then(r => {
         rev = r.revision;
         for (const name of body.plan_mode_additions) pendingPlanModes.delete(name);
         if (edit?.node) {
             note.node = data.note.published_node = edit.node;
             for (const kind of ['states','forms']) data.judgment_choices[kind].push(...edit.additions[kind]);
         }
-        if (edit?.comparison != null) note.plan.comparison = edit.comparison;
         dirty = sequence !== changeSeq;
         failedSave = null;
         $('retryPlanSave').hidden = true;
@@ -392,7 +391,7 @@ function paint() {
     drawEditor();
     drawTrades();
     if (readOnly) for (const el of document.querySelectorAll(
-        '#markCycle,#editDaily,#start,#custom,#addCarrier,#lead,#assessment,#editComparison,#confirmNode,#newTrade,' +
+        '#markCycle,#editDaily,#start,#custom,#addCarrier,#lead,#assessment,#confirmNode,#newTrade,' +
         '#editPlan,#confirmPlan,#planOpportunity,#tags input,#forms input,#carriers input,#themeStates select,#plan textarea'
     )) el.disabled=true;
 }
@@ -410,15 +409,18 @@ function drawCalendar() {
             entry = data.calendar[d]?.confirmed ? data.calendar[d] : null;
         const available = data.days.includes(d) || data.sessions.includes(d) && d <= today;
         const cycle = cycleFor(d), start = cycle?.start === d;
+        const node = cycleBoundary.info(cycle,d);
         if (cycle) visibleCycles.add(cycle);
         const words = [...(entry?.tags || []), ...(entry?.carriers || [])];
+        if (cycle) words.unshift(node.title);
+        if (entry) words.push('已确认');
         if (cycle) words.unshift('所属周期 ' + cycle.start + (cycle.end ? ' 至 ' + cycle.end : ' 起'));
         words.unshift(d, available ? (entry || readOnly ? '查看当日判断' : '填写当日判断') : (d > today ? '日期未到' : '无可核验交易日记录'));
         cells.push('<button data-day="' + d + '" class="' + (start ? 'node ' : '') + (d === data.day ? 'today' : '') + '"' +
             (cycle ? ' style="--cycle-bg:' + cycle.tone + '" data-cycle-start="' + safe(cycle.start) + '"' : '') +
             (d === data.day ? ' aria-current="date"' : '') + (available ? '' : ' disabled') +
-            ' title="' + safe(words.join(' · ')) + '"><span>' + i +
-            (start ? ' <b class="calendar-start-label">起点</b>' : entry?.confirmed ? ' ●' : '') + '</span>' +
+            ' aria-label="' + safe(words.join(' · ')) + '" title="' + safe(words.join(' · ')) + '"><span class="cal-date"><span>' + i +
+            (entry ? '<i>●</i>' : '') + '</span>' + cycleBoundary.badge(node,true) + '</span>' +
             '<small>' + safe((entry?.carriers || []).slice(0, 2).join('、') || entry?.tags?.[0] || '') + ((entry?.carriers?.length || 0) > 2 ? ' +' + (entry.carriers.length - 2) : '') + '</small></button>');
     }
     $('calendar').innerHTML = '<div class="cal">' + cells.join('') + '</div>';
@@ -442,10 +444,23 @@ $('chartLabels').onchange = () => {
 
 function findCalendar() {
     const words = $('searchCalendar').value.trim().split(/\s+/u).filter(Boolean);
-    $('calendarResults').innerHTML = words.length ? Object.entries(data.calendar).filter(([d, n]) => {
-        const text = [d, n.start ? '周期起点' : '', ...(n.tags || []), ...(n.carriers || []), ...(n.forms || []), n.leaders, ...Object.values(n.links || {})].join(' ');
-        return n.confirmed && words.every(w => text.includes(w));
-    }).map(([d]) => '<button data-day="' + safe(d) + '">' + safe(d) + '</button>').join('') || '没有匹配的日评' : '';
+    if (!words.length) { $('calendarResults').innerHTML = ''; return; }
+    const cycleFor = calendarCycleLookup(data.archives,data.sessions,new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}));
+    const dates = new Set(Object.keys(data.calendar));
+    for (const a of data.archives) {
+        dates.add(a.start);
+        for (const p of a.phase_nodes || []) if (p.day) dates.add(p.day);
+    }
+    $('calendarResults').innerHTML = [...dates].sort().reverse().map(d => {
+        const n = data.calendar[d]?.confirmed ? data.calendar[d] : {};
+        const node = cycleBoundary.info(cycleFor(d),d);
+        if (!n.confirmed && !node.level) return '';
+        const text = [d, node.title, ['','一级节点 大节点','二级节点'][node.level],
+            node.level === 2 ? '段'+node.index : '', ...(n.tags || []), ...(n.carriers || []),
+            ...(n.forms || []), n.leaders, ...Object.values(n.links || {})].join(' ');
+        return words.every(w => text.includes(w)) ? '<button data-day="' + safe(d) + '">' + safe(d) +
+            (node.level ? ' · ' + safe(node.title) : '') + '</button>' : '';
+    }).join('') || '没有匹配的节点或日评';
 }
 $('searchCalendar').oninput = findCalendar;
 $('calendarResults').onclick = run(e => {
@@ -525,9 +540,7 @@ function drawJudgmentEditor() {
 
 function drawEditor() {
     judgmentView.render();
-    $('comparisonRead').textContent = note.plan.comparison || '未记录';
     drawPool();
-    drawPriorPlan(data.prevPlan);
     drawPlan();
     $('saveStatus').textContent = rev ? '已保存' : '';
     $('retryPlanSave').hidden = true;
@@ -535,8 +548,8 @@ function drawEditor() {
 
 function updatePlanControls() {
     const target = planEditing ? data.next : publishedPlan?.target || data.next;
-    $('planMeta').textContent = '复盘日 ' + data.day + '　→　目标交易日 ' +
-        (target || '待核验，可先保存草稿');
+    $('planMeta').textContent = data.day + ' 制定 → ' +
+        (target ? target + ' 执行' : '执行日待核验，可先保存草稿');
     $('planState').dataset.status = planEditing || publishedPlan && !note.plan.confirmed ? 'draft' : publishedPlan ? 'confirmed' : 'empty';
     $('planState').textContent = readOnly ? '只读 · 请允许浏览器使用本地存储' : planEditing ? '编辑中' : !publishedPlan ? '未提交'
         : (note.plan.confirmed ? '已确认' : '已确认 · 有修改草稿');
@@ -595,11 +608,11 @@ function fitPlanTextareas(container) {
 }
 if (!nativeFieldSizing) window.addEventListener('resize', () => fitPlanTextareas($('nextPlan')));
 
-function planRowContent(list, row, editing, removeButton = '') {
+function planRowContent(list, row, editing, removeButton = '', historical = false) {
     function renderField([key, label, hint, tone], detail) {
         if (!editing && !row[key]?.trim()) return '';
         const cls = (detail ? 'idea-detail' : 'idea-meta') + ' idea-' + key + (tone ? ' ' + tone : '');
-        const title = '<span>' + label + '</span>';
+        const title = '<span>' + (historical && key === 'expectation' ? '持仓预期' : label) + '</span>';
         const value = safe(row[key]);
         if (!editing) return '<div class="' + cls + '">' + title + '<strong>' + value + '</strong></div>';
         const attrs = ' data-' + list.kind + '-field="' + key + '" placeholder="' + hint + '"' + (readOnly ? ' disabled' : '');
@@ -628,7 +641,7 @@ function drawPlanRows(list) {
 function readPlanRows(list, plan, heading, currentHoldings = false) {
     const rows = (plan[list.key] || []).filter(hasPlanText);
     const cards = rows.map(row =>
-        '<div class="prior-idea ' + list.kind + '-row">' + planRowContent(list, row, false) + '</div>').join('');
+        '<div class="prior-idea ' + list.kind + '-row">' + planRowContent(list, row, false, '', !currentHoldings) + '</div>').join('');
     if (currentHoldings) {
         const empty = '<p class="holding-empty">这份计划尚未填写持仓预案。' +
             (readOnly ? '' : '点击「编辑计划」即可添加持仓。') + '</p>';
@@ -639,14 +652,10 @@ function readPlanRows(list, plan, heading, currentHoldings = false) {
 }
 
 function planReading(plan, current = false) {
-    const text = planOutlook(plan, false);
+    const text = planOutlook(plan, false, !current);
     const legacy = plan.actions ? '<div class="plan-note legacy-plan"><span>原有交易机会及操作思路</span><p>' + safe(plan.actions) + '</p></div>' : '';
     return '<div class="plan-outlook">' + text + '</div>' + readPlanRows(holdings, plan, '现有持仓预案', current) + legacy +
         readPlanRows(tradeIdeas, plan, '计划中的交易机会');
-}
-
-function drawPriorPlan(prior) {
-    $('priorPlan').innerHTML = prior ? '<h3>' + safe(prior.day) + ' 确认的计划</h3>' + planReading(prior.plan) : '';
 }
 
 function openPlanEditor() {
@@ -765,10 +774,6 @@ $('addCarrier').onclick = () => {
 };
 $('custom').onkeydown = e => {
     if (e.key === 'Enter') $('addCarrier').click();
-};
-$('start').onchange = () => {
-    judgmentView.node.start = $('start').checked;
-    refreshNode();
 };
 $('lead').oninput = () => {
     judgmentView.node.leaders = $('lead').value;

@@ -13,7 +13,8 @@ def directory(db, owner):
     records = db.execute(
         """
         SELECT a.start,a.active,substr(d.body,1,120) AS excerpt,coalesce(d.rev,0) AS revision,
-          substr(json_extract(o.fields,'$.mainline'),1,120) AS headline
+          substr(json_extract(o.fields,'$.mainline'),1,120) AS headline,
+          json_extract(o.fields,'$.phases') AS phases
         FROM cycle_archives a LEFT JOIN cycle_descriptions d
           ON a.owner=d.owner AND a.start=d.start AND d.rev=(SELECT MAX(v.rev) FROM cycle_descriptions v
               WHERE v.owner=a.owner AND v.start=a.start)
@@ -30,6 +31,7 @@ def directory(db, owner):
         AND (json_extract(body,'$.journal.stamp') IS NOT NULL OR json_extract(body,'$.node.confirmed')=1))""",
         (owner,),
     ).fetchone()[0]
+    sessions = [r[0] for r in db.execute("SELECT day FROM sessions ORDER BY day")]
     newer = None
     result = []
     for row in records:
@@ -55,11 +57,26 @@ def directory(db, owner):
                 headline=row["headline"] or "",
                 excerpt=row["excerpt"] or "",
                 revision=row["revision"],
+                phase_nodes=phase_nodes(json.loads(row["phases"] or "[]"), end, sessions),
             )
         )
         if active:
             newer = start
     return result
+
+
+def phase_nodes(phases, end, sessions):
+    """Locate each visible boundary by verified session, independently of quote coverage."""
+    nodes = []
+    for i, phase in enumerate(phases):
+        if not end or phase["start"] > end:
+            break
+        first = bisect_left(sessions, phase["start"])
+        day = sessions[first] if first < len(sessions) else None
+        if day and (day > end or (i + 1 < len(phases) and day >= phases[i + 1]["start"])):
+            day = None
+        nodes.append(dict(phase, day=day))
+    return nodes
 
 
 def description_versions(db, owner, start, limit=-1):

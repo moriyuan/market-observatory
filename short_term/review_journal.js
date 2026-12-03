@@ -198,7 +198,8 @@ const reviewJournal = (() => {
                 const content = target.phaseOnly ? {description:target.archive.description}
                     : reviewText.collect(fields,Object.keys(cycleFields));
                 if (target.phases) content.phases = target.phases();
-                await api('archive?start=' + target.day,{revision, ...content});
+                await cycleBoundary.submit('archive?start=' + target.day,
+                    {revision, boundary_version:data.boundary_version, ...content});
             } else {
                 const groups = collect();
                 const state_additions = [...addedStates].filter(s => groups.some(g => g.state === s));

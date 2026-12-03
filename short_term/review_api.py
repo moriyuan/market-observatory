@@ -14,6 +14,7 @@ from .api import authenticated_write
 from .navigation import with_appearance, with_navigation
 from .review_data import chart_series, dashboard_data, detail, node_lookup
 from .review_store import Conflict, load_note, owner_id, plan_publication, plan_snapshot, plan_versions, restore_plan_publication
+from . import review_boundaries as boundaries
 from .review_archives import (
     archive_detail,
     description_versions,
@@ -146,7 +147,15 @@ class JudgmentAdditions(Model):
     forms: Annotated[list[Choice], Field(max_length=100)] = []
 
 
+class NodeBoundary(Model):
+    level: Literal[0, 1, 2]
+    name: Annotated[str, Field(max_length=40)] | None = None
+    version: str = Field(max_length=64)
+
+
 class Save(Model):
+    boundary: NodeBoundary | None = None
+    confirm_boundary: bool = False
     revision: int = Field(ge=0)
     trade_idea_fields_version: Literal[1, 2, 3] = 1
     plan_outlook_version: Literal[1, 2] = 1
@@ -198,6 +207,8 @@ class CyclePhase(Model):
 
 
 class DescriptionEdit(FormattedText):
+    boundary_version: str | None = Field(default=None, max_length=64)
+    confirm_boundary: bool = False
     text_fields = ("mainline", "leaders", "height", "description")
     revision: int = Field(ge=0)
     mainline: Text = ""
@@ -261,6 +272,7 @@ def page(request: Request, day: date | None = None):
         ("REVIEW_CHARTS", "review_charts.js"),
         ("REVIEW_CYCLE", "review_cycle.js"),
         ("REVIEW_CHOICES", "review_choices.js"),
+        ("REVIEW_BOUNDARIES", "review_boundaries.js"),
         ("REVIEW_READING", "review_reading.js"),
         ("REVIEW_TEXT", "review_text.js"),
         ("REVIEW_PHASES", "review_phases.js"),
@@ -363,6 +375,7 @@ def data(
         )]
         if overview:
             result["archives"] = directory(db, user)
+            result["boundary_version"] = boundaries.version(result["archives"])
         return result
 
 
@@ -400,12 +413,19 @@ def edit_archive(
     with app.review.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
-            return dict(
-                revision=save_description(
-                    db, user, start.isoformat(), body.revision, body.description,
-                    body.model_dump(mode="json", include=body.model_fields_set - {"revision", "description"}),
-                )
-            )
+            ds = start.isoformat()
+            before = None
+            if body.boundary_version is not None:
+                before = boundaries.checked_directory(db, user, body.boundary_version)
+            fields = body.model_fields_set - {"revision", "description", "boundary_version", "confirm_boundary"}
+            revision = save_description(db, user, ds, body.revision, body.description,
+                                        body.model_dump(mode="json", include=fields))
+            if before is not None and not body.confirm_boundary:
+                changes = boundaries.impact(db, before, directory(db, user), ds)
+                if changes:
+                    db.rollback()
+                    return dict(preview=changes)
+            return dict(revision=revision)
         except KeyError as exc:
             raise HTTPException(404, "该空间没有这份周期档案") from exc
         except Conflict as exc:
@@ -707,6 +727,10 @@ def save(
                 raise ValueError("该交易日尚未经核验")
             notes = store.notes(db, user, ds)
             old = notes.get(ds, {})
+            if body.boundary is not None:
+                if not note["node"]["confirmed"] or note["node"]["start"] != (body.boundary.level == 1):
+                    raise ValueError("请明确提交当日判断与节点层级")
+                before = boundaries.checked_directory(db, user, body.boundary.version)
             save_choices(db, user, note["node"], old.get("node", {}), body.judgment_additions)
             previous_plan = old.get("plan", {})
             # Preserve plan fields that the writing client did not send.
@@ -844,6 +868,13 @@ def save(
                         confirmed[-1]["node"]["tags"] if confirmed else []
                     )
             revision = store.write(db, user, ds, body.revision, note)
+            if body.boundary is not None:
+                boundaries.update_stage(db, user, ds, body.boundary)
+                if not body.confirm_boundary:
+                    changes = boundaries.impact(db, before, directory(db, user), ds)
+                    if changes:
+                        db.rollback()
+                        return dict(preview=changes)
             db.executemany("INSERT OR IGNORE INTO plan_mode_library(owner,name) VALUES(?,?)",
                            [(user, name) for name in body.plan_mode_additions if name])
             result = dict(revision=revision, published_plan=published_plan, published_plan_revision=publication_rev)

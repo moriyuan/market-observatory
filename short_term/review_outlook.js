@@ -15,7 +15,7 @@ function legacyOutlook(plan, key, label, editing) {
         outlookField(label + '（原文）', plan[key], 'data-plan="' + key + '"', editing) + '</div>';
 }
 
-function mainlineCards(lines, editing) {
+function mainlineCards(lines, editing, historical = false) {
     return lines.map((line, index) => {
         const name = editing
             ? '<label class="line-name"><span class="outlook-label">主线名称</span><input data-line-field="name" maxlength="150" value="' +
@@ -24,7 +24,7 @@ function mainlineCards(lines, editing) {
         const remove = editing ? '<button type="button" class="line-remove" data-line-remove aria-label="移除主线 ' +
             safe(line.name || String(index + 1)) + '">移除</button>' : '';
         return '<div class="mainline-card" data-line-index="' + index + '"><div class="mainline-head">' +
-            name + remove + '</div>' + outlookField('明日演绎预期', line.outlook, 'data-line-field="outlook"', editing,
+            name + remove + '</div>' + outlookField(historical ? '主线预期' : '明日演绎预期', line.outlook, 'data-line-field="outlook"', editing,
                 '写下这条主线可能的走势和验证信号') + '</div>';
     }).join('');
 }
@@ -41,11 +41,11 @@ function modeChips(plan, editing) {
         : '<span class="plan-mode selected-mode">' + safe(name) + '</span>').join('');
 }
 
-function planOutlook(plan, editing) {
+function planOutlook(plan, editing, historical = false) {
     const market = editing || plan.node_expectation || plan.market_outlook
         ? '<div class="outlook-market">' +
-            outlookField('明天节点预期', plan.node_expectation, 'data-plan="node_expectation"', editing, '如分歧、修复或回流') +
-            outlookField('明日大盘演绎预期', plan.market_outlook, 'data-plan="market_outlook"', editing, '写下指数、量能和承接的预期') + '</div>'
+            outlookField(historical ? '节点预期' : '明天节点预期', plan.node_expectation, 'data-plan="node_expectation"', editing, '如分歧、修复或回流') +
+            outlookField(historical ? '大盘演绎预期' : '明日大盘演绎预期', plan.market_outlook, 'data-plan="market_outlook"', editing, '写下指数、量能和承接的预期') + '</div>'
         : '';
     const lines = (plan.mainlines || []).filter(line => editing || hasPlanText(line));
     const addLine = editing ? '<button type="button" class="outlook-add" data-line-add>＋ 添加主线</button>' : '';
@@ -55,7 +55,8 @@ function planOutlook(plan, editing) {
     const empty = '<p class="outlook-empty">未填写</p>';
     return '<section class="outlook-section"><h3>大盘预期</h3>' + market + legacyOutlook(plan, 'market', '大盘预期', editing) +
         (!market && !plan.market ? empty : '') + '</section>' +
-        '<section class="outlook-section"><h3>明天主线演绎</h3><div class="outlook-lines">' + mainlineCards(lines, editing) +
+        '<section class="outlook-section"><h3>' + (historical ? '主线演绎' : '明天主线演绎') +
+        '</h3><div class="outlook-lines">' + mainlineCards(lines, editing, historical) +
         '</div>' + addLine + legacyOutlook(plan, 'themes', '主线演绎', editing) + (!lines.length && !plan.themes && !editing ? empty : '') + '</section>' +
         '<section class="outlook-section"><h3>适合模式</h3><div class="outlook-modes"><div class="mode-choices">' + modeChips(plan, editing) +
         '</div>' + addMode + '</div>' + legacyOutlook(plan, 'modes', '适合模式', editing) +

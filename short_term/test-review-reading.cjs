@@ -1,7 +1,8 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const source = require('node:fs').readFileSync(require('node:path').join(__dirname,'review_reading.js'),'utf8');
+const source = ['review_boundaries.js','review_reading.js'].map(file =>
+    require('node:fs').readFileSync(require('node:path').join(__dirname,file),'utf8')).join('\n');
 
 function workspace(submitted=true) {
     const items = new Map();
@@ -26,6 +27,22 @@ function workspace(submitted=true) {
     const view=vm.runInNewContext(source+'\njudgmentView',env);
     return {env,view,$};
 }
+
+test('one primary, two secondaries across months, independent of daily judgments', () => {
+    const {env}=workspace();
+    const boundary=vm.runInContext('cycleBoundary',env);
+    const sessions=['2026-11-27','2026-11-30','2026-12-01','2026-12-02'];
+    const phases=[0,2,3].map(i => ({start:sessions[i],day:sessions[i],name:'回流'}));
+    const lookup=env.calendarCycleLookup([{start:sessions[0],end:sessions[3],phase_nodes:phases}],sessions,sessions[3]);
+    const nodes=sessions.map(d=>boundary.info(lookup(d),d));
+    assert.deepEqual(nodes.map(n=>n.level),[1,0,2,2]);
+    assert.match(nodes[0].title,/兼第一阶段/);
+    assert.match(nodes[3].title,/小节点.*第三阶段.*回流/);
+    assert.match(boundary.badge(nodes[0],true),/>节点<\/b>/);
+    assert.match(boundary.badge(nodes[3],true),/>小节点<\/b>/);
+    assert.equal(boundary.badge(nodes[1]),'');
+    assert.equal(boundary.info({start:sessions[0],phase_nodes:[]},sessions[0]).title,'节点 · 周期起点');
+});
 
 test('calendar pastels remain distinct in long histories and support dark text', () => {
     const {env}=workspace();

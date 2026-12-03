@@ -94,7 +94,7 @@ const cycleTimeline = (() => {
         return '<li class="cycle-stop' + (d.day === selected ? ' is-current' : '') + (d.day === start ? ' is-start' : '') +
             '"><article><header><a data-cycle-day="' + d.day + '" href="' + url + '" aria-label="复盘 ' + d.day + '">' +
             '<time datetime="' + d.day + '">' + date + '</time> <small>周' + weekday + '</small></a><span>' +
-            [d.day === start && '周期起点', d.day === selected && '观察日'].filter(Boolean).join(' · ') +
+            (d.day === selected ? '观察日' : '') +
             '</span></header><div class="reading-title"><div class="day-mood' + (d.tags.length ? '' : ' unmarked') + '">' +
             safe(d.tags.join(' · ') || '情绪待标注') + '</div>' +
             (readOnly ? '' : '<button class="edit-link" aria-label="编辑 ' + d.day + ' 的盘面记录" data-edit-journal="' + d.day + '">编辑</button>') +

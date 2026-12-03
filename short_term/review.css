@@ -474,7 +474,7 @@ section header>span,
 .judgment-facts dd { margin:3px 0 0; font-weight:600; overflow-wrap:anywhere; }
 .judgment-facts + .judgment-summary { margin-top:12px; }
 .judgment-facts dt, .judgment-summary dt { font-size:13px; color:var(--soft); }
-.judgment-summary dd, #comparisonRead { min-width:0; margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.judgment-summary dd { min-width:0; margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .judgment-context { border-top:1px solid var(--line); margin-top:18px; padding-top:14px; }
 .judgment-context .journal-entry h4 { font-size:16px; }
 .reading-theme { display:inline-block; margin-right:14px; max-width:100%; }
@@ -496,7 +496,6 @@ body.judgment-pip { padding:0; margin:0; background:var(--panel); }
 #judgmentEditor .judgment-submit { position:sticky; bottom:-16px; background:var(--panel); padding-block:10px; }
 #choiceStatus { flex:1; }
 #trades .reading-title { padding:5px 0; border-bottom:1px solid var(--line); }
-#comparisonRead { padding-top:6px; }
 @media(max-width:600px) {
     #judgmentPanel { padding-inline:12px; }
     #judgmentTitle { font-size:15px; }
@@ -895,7 +894,7 @@ button.edit-link:focus-visible { outline:2px solid var(--mint); outline-offset:1
     scroll-margin-block-start: calc(var(--plan-header-height, 88px) + 12px);
 }
 .holding-empty { margin: 8px 0 0; color: var(--soft); }
-.trade-ideas, .plan-reading, #priorPlan { container: ideas / inline-size; }
+.trade-ideas, .plan-reading { container: ideas / inline-size; }
 #tradeIdeaRows, #holdingRows:not(:empty) { display: grid; gap: 10px; margin-top: 12px; }
 #holdingRows:not(:empty) + .add-idea { margin-top: 6px; }
 .trade-idea-row, .prior-idea {
@@ -981,7 +980,6 @@ button.edit-link:focus-visible { outline:2px solid var(--mint); outline-offset:1
 .idea-identity:only-child { grid-column: 1 / -1; border: 0; border-radius: 7px; }
 .add-idea { padding-inline: 2px; min-height: 36px; border-color: transparent; color: var(--mint); background: transparent; font-weight: 600; }
 .add-idea:hover { border-color: transparent; text-decoration: underline; text-underline-offset: 3px; }
-.plan-comparison { margin-top: 16px; border-top: 1px solid var(--line); }
 .plan-submit-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 #confirmPlan {
     background: var(--ui-primary,#a4d7c4);
@@ -997,10 +995,8 @@ section > header:has(.trade-register-actions) { flex-wrap: wrap; }
 .trade-register-actions #planOpportunity { background: transparent; border-color: transparent; color: var(--mint); }
 .trade-register-actions #planOpportunity:hover { text-decoration: underline; text-underline-offset: 3px; }
 .trade-register-actions :is(select, button):focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
-#priorPlan:not(:empty) { margin-bottom: 20px; padding: 12px 16px; background: var(--ui-raised,#162022); border-inline-start: 2px solid var(--line); }
-#priorPlan h4 { margin: 12px 0 0; }
-:is(#priorPlan, .plan-reading) .plan-note > p, .prior-idea strong, .legacy-plan { white-space: pre-wrap; overflow-wrap: anywhere; }
-:is(#priorPlan, .plan-reading) .plan-note > p { min-width: 0; padding: 4px 7px; color: var(--text); }
+.plan-reading .plan-note > p, .prior-idea strong, .legacy-plan { white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-reading .plan-note > p { min-width: 0; padding: 4px 7px; color: var(--text); }
 .prior-idea { margin-top: 8px; }
 .prior-idea strong { display: block; min-width: 0; font-weight: normal; color: var(--text); }
 .plan-reading { line-height: 1.7; }
@@ -1095,12 +1091,6 @@ section > header:has(.trade-register-actions) { flex-wrap: wrap; }
 .cal button.node > span {
     display:flex; align-items:center; flex-wrap:wrap; gap:2px 3px; font-weight:750;
 }
-.calendar-start-label {
-    display:inline-block; padding:1px 2px; border-radius:3px;
-    background:var(--calendar-ink); color:#fff; font-size:11px;
-    line-height:1.35; font-weight:650; white-space:nowrap;
-}
-.calendar-key .calendar-start-label { box-shadow:0 0 0 1px var(--soft); }
 @media (max-width:370px) {
     .cal button.node { padding-inline:2px; }
 }

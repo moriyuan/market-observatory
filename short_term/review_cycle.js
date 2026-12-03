@@ -66,7 +66,7 @@ const cycleTimeline = (() => {
             [d.day === start && '周期起点', d.day === selected && '观察日'].filter(Boolean).join(' · ') +
             '</span></header><div class="day-mood' + (d.tags.length ? '' : ' unmarked') + '">' +
             safe(d.tags.join(' · ') || '情绪待标注') + '</div>' + reviewJournal.summary(d.journal, 'cycle-' + start + '-' + d.day) +
-            (d.assessment ? '<p class="journal-text"><small>当日判断原文' + (d.legacy_draft ? ' · 草稿' : '') + '</small>' + safe(d.assessment) + '</p>' : '') +
+            (d.assessment ? '<div class="journal-entry"><h4>当日判断' + (d.legacy_draft ? ' · 草稿' : '') + '</h4><p>' + safe(d.assessment) + '</p></div>' : '') +
             (d.forms?.length ? '<small>已记录形式' + (d.legacy_draft ? '（草稿）' : '') + '　' + safe(d.forms.join('、')) + '</small>' : '') +
             '<button class="edit-card-day" data-edit-journal="' + d.day + '">编辑这一天</button><ul class="day-themes">' +
             (d.themes.map(themeRow).join('') || '<li class="empty">当日题材待补</li>') + '</ul>' +
@@ -168,7 +168,8 @@ const cycleTimeline = (() => {
         toggle.setAttribute('aria-expanded','true');
         toggle.textContent = '收起逐日演绎';
         detailPanel.hidden = false;
-        $('archiveDescription').textContent = result.description || '周期描述待填写';
+        $('archiveDescription').innerHTML = reviewJournal.overview(result, !readOnly);
+        $('editDescription').disabled = readOnly;
         $('descriptionStamp').textContent = result.stamp ? '上次修改　' + result.stamp.slice(0,16).replace('T',' ') : '';
         $('archiveTrack').hidden = !result.days.length;
         $('archiveEmpty').hidden = !!result.days.length;
@@ -192,11 +193,17 @@ const cycleTimeline = (() => {
         return open();
     };
     $('editDescription').onclick = e => run(() => reviewJournal.editDescription(opened))(e);
+    $('archiveDescription').onclick = e => {
+        const field = e.target.closest('[data-cycle-field]');
+        if (field && !getSelection()?.toString()) return run(() => reviewJournal.editDescription(opened, field.dataset.cycleField))(e);
+    };
     $('descriptionHistory').onclick = e => run(async () => {
-        const versions = await api('archive/history?start=' + opened.start);
-        modal('周期描述修改记录', versions.map(v => '<details><summary>第 ' + v.rev + ' 版　' +
-            safe(v.stamp.slice(0,16).replace('T',' ')) + '</summary><p class="journal-text">' +
-            safe(v.body || '（已清空）') + '</p></details>').join('') || '尚无修改记录');
+        const cycle = opened;
+        const versions = await api('archive/history?start=' + cycle.start);
+        if (opened !== cycle) return;
+        modal(cycle.name + ' · 修改记录', versions.map(v => '<details><summary>第 ' + v.rev + ' 版　' +
+            safe(v.stamp.slice(0,16).replace('T',' ')) + '</summary>' +
+            reviewJournal.overview({...v, description:v.body}, false) + '</details>').join('') || '尚无修改记录');
     })(e);
     $('themeStates').onchange = event => {
         const select = event.target.closest('select[data-state-for]');

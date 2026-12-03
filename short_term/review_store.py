@@ -109,6 +109,8 @@ class ReviewStore:
                     PRIMARY KEY(owner,start));
                 CREATE TABLE IF NOT EXISTS cycle_descriptions(owner TEXT, start TEXT, rev INTEGER,
                     stamp TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(owner,start,rev));
+                CREATE TABLE IF NOT EXISTS cycle_overviews(owner TEXT, start TEXT, rev INTEGER,
+                    fields TEXT NOT NULL, PRIMARY KEY(owner,start,rev));
             """)
             db.execute("BEGIN IMMEDIATE")
             db.execute(

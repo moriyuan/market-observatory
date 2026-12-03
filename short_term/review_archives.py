@@ -1,5 +1,7 @@
 """Private archive boundaries and dated, user-selected evidence."""
 
+import json
+
 from .review_cycle import cycle_track
 from .review_store import Conflict, ReviewStore
 from .review_data import quotes
@@ -56,14 +58,25 @@ def directory(db, owner):
     return result
 
 
+def description_versions(db, owner, start, limit=-1):
+    records = db.execute(
+        """SELECT d.rev,d.stamp,d.body,o.fields FROM cycle_descriptions d
+           LEFT JOIN cycle_overviews o USING(owner,start,rev)
+           WHERE d.owner=? AND d.start=? ORDER BY d.rev DESC LIMIT ?""",
+        (owner, start, limit),
+    )
+    return [
+        dict(rev=r["rev"], stamp=r["stamp"], body=r["body"], **json.loads(r["fields"] or "{}"))
+        for r in records
+    ]
+
+
 def archive_detail(db, owner, start):
     meta = next((a for a in directory(db, owner) if a["start"] == start), None)
     if meta is None:
         return None
-    latest = db.execute(
-        "SELECT stamp,body FROM cycle_descriptions WHERE owner=? AND start=? ORDER BY rev DESC LIMIT 1",
-        (owner, start),
-    ).fetchone()
+    versions = description_versions(db, owner, start, 1)
+    latest = versions[0] if versions else {}
     days = []
     if meta["end"]:
         notes = ReviewStore.notes(db, owner, meta["end"], since=start)
@@ -80,29 +93,51 @@ def archive_detail(db, owner, start):
             d["journal"] = record.get("journal", {})
     return dict(
         **meta,
-        description=latest["body"] if latest else "",
-        stamp=latest["stamp"] if latest else None,
+        description=latest.get("body", ""),
+        mainline=latest.get("mainline", ""),
+        leaders=latest.get("leaders", ""),
+        height=latest.get("height", ""),
+        formats=latest.get("formats", {}),
+        stamp=latest.get("stamp"),
         days=days,
     )
 
 
-def save_description(db, owner, start, revision, content):
+def keep_formats(value, previous):
+    """Legacy editors send only plain text. Offsets remain valid for unchanged fields."""
+    formats = value.pop("formats", None)
+    if formats is None:
+        formats = {k: v for k, v in previous.get("formats", {}).items() if previous[k] == value.get(k)}
+    if formats:
+        value["formats"] = formats
+
+
+def save_description(db, owner, start, revision, content, overview=None):
     if not db.execute(
         "SELECT 1 FROM cycle_archives WHERE owner=? AND start=?", (owner, start)
     ).fetchone():
         raise KeyError(start)
-    row = db.execute(
-        "SELECT rev,body FROM cycle_descriptions WHERE owner=? AND start=? ORDER BY rev DESC LIMIT 1",
-        (owner, start),
-    ).fetchone()
-    current = row["rev"] if row else 0
-    if (row["body"] if row else "") == content:
+    versions = description_versions(db, owner, start, 1)
+    latest = versions[0] if versions else {}
+    current = latest.get("rev", 0)
+    old = {k: latest.get(k, "") for k in ("mainline", "leaders", "height")}
+    old["description"] = latest.get("body", "")
+    value = {**old, **(overview or {}), "description": content}
+    if latest.get("formats"):
+        old["formats"] = latest["formats"]
+    keep_formats(value, old)
+    if value == old:
         return current
     if revision != current:
         raise Conflict("周期描述已被修改，请保留草稿并核对最新版本")
     db.execute(
         "INSERT INTO cycle_descriptions VALUES(?,?,?,?,?)",
         (owner, start, current + 1, now().isoformat(), content),
+    )
+    del value["description"]
+    db.execute(
+        "INSERT INTO cycle_overviews VALUES(?,?,?,?)",
+        (owner, start, current + 1, json.dumps(value, ensure_ascii=False)),
     )
     return current + 1
 

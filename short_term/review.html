@@ -29,8 +29,8 @@
   </div>
   <p id="cycleMeta" role="status"></p>
   <div id="archiveDetail" hidden>
-    <div class="archive-section-title"><h3>周期描述</h3><div><button id="editDescription">编辑描述</button> <button id="descriptionHistory">修改记录</button></div></div>
-    <p id="archiveDescription" class="journal-text"></p><small id="descriptionStamp"></small>
+    <div class="archive-section-title"><h3>周期总览</h3><small id="descriptionStamp"></small><div><button id="editDescription">编辑周期</button> <button id="descriptionHistory">修改记录</button></div></div>
+    <div id="archiveDescription"></div>
     <p id="archiveEmpty" hidden>暂无已归档的交易日卡片。</p>
     <div id="archiveTrack"><div class="archive-section-title"><h3>逐日演绎</h3><div class="cycle-controls"><button id="cycleBack" type="button" aria-label="向前浏览交易日">‹</button><button id="cycleForward" type="button" aria-label="向后浏览交易日">›</button></div></div>
     <ol id="cycleDays" aria-label="逐日周期轨迹" tabindex="0"></ol></div>
@@ -87,11 +87,19 @@
 </section>
 </template>
 <dialog id="drawer"><header><h2 id="drawerTitle"></h2><button id="close" aria-label="关闭">关闭</button></header><div id="drawerBody"></div></dialog>
-<dialog id="journalDialog" aria-labelledby="journalTitle"><header><h2 id="journalTitle"></h2></header>
-<form id="journalForm"><div id="journalFields"></div><p id="journalError" role="alert"></p><div class="actions"><button class="accent" id="journalSave" type="submit">保存</button><button id="journalCancel" type="button">取消</button><button id="journalVersions" type="button">修改记录</button></div><div id="journalHistory"></div></form></dialog>
+<dialog id="journalDialog" aria-labelledby="journalTitle">
+  <form id="journalForm">
+    <h2 id="journalTitle"></h2>
+    <div id="textTools" role="group" aria-label="文字格式"></div>
+    <div class="journal-scroll"><div id="journalFields"></div><div id="journalHistory"></div></div>
+    <p id="journalError" role="alert"></p>
+    <div class="actions"><button id="journalVersions" type="button">修改记录</button><button id="journalCancel" type="button">取消</button><button class="accent" id="journalSave" type="submit">保存</button></div>
+  </form>
+</dialog>
 <script id="chartLibrary" src="./review/assets/echarts-5.6.0.min.js"></script>
 <script>const writeToken='__TOKEN__';/* REVIEW_CHARTS */
 /* REVIEW_CYCLE */
+/* REVIEW_TEXT */
 /* REVIEW_JOURNAL */
 /* REVIEW_OUTLOOK */
 /* REVIEW_SCRIPT */</script></body></html>

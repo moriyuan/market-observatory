@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
@@ -16,7 +16,9 @@ from .review_data import chart_series, dashboard_data, detail, node_lookup
 from .review_store import Conflict, load_note, owner_id, plan_publication, plan_snapshot, plan_versions, restore_plan_publication
 from .review_archives import (
     archive_detail,
+    description_versions,
     directory,
+    keep_formats,
     save_description,
     attach_stock_quotes,
     day_quotes,
@@ -149,8 +151,48 @@ class Save(Model):
     note: Note
 
 
-class DescriptionEdit(Model):
+class TextMark(Model):
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    bold: bool = False
+    color: Literal["", "red", "green", "blue", "orange", "purple"] = ""
+
+
+class FormattedText(Model):
+    text_fields: ClassVar[tuple[str, ...]]
+    formats: dict[str, list[TextMark]] | None = None
+
+    @model_validator(mode="after")
+    def check_marks(self):
+        # Offsets count Unicode code points in the stored (trimmed) plain text.
+        for name, marks in (self.formats or {}).items():
+            if name not in self.text_fields:
+                raise ValueError("该字段不支持文字格式")
+            merged = []
+            for mark in marks:
+                last = merged[-1] if merged else None
+                if not (0 <= mark.start < mark.end <= len(getattr(self, name))) or (
+                    last and last.end > mark.start
+                ):
+                    raise ValueError("文字格式的范围无效，请重新选择文字")
+                if not (mark.bold or mark.color):
+                    continue
+                if last and last.end == mark.start and (last.bold, last.color) == (mark.bold, mark.color):
+                    last.end = mark.end
+                else:
+                    merged.append(mark)
+            self.formats[name] = merged
+        if self.formats is not None:
+            self.formats = {k: v for k, v in self.formats.items() if v}
+        return self
+
+
+class DescriptionEdit(FormattedText):
+    text_fields = ("mainline", "leaders", "height", "description")
     revision: int = Field(ge=0)
+    mainline: Text = ""
+    leaders: Text = ""
+    height: Text = ""
     description: Text
 
 
@@ -165,7 +207,8 @@ class CarrierStock(Model):
         return self
 
 
-class ProfitGroup(Model):
+class ProfitGroup(FormattedText):
+    text_fields = ("evidence",)
     theme: Short = ""
     form: Short = ""
     evidence: Text = ""
@@ -178,7 +221,8 @@ class ProfitGroup(Model):
         return self
 
 
-class JournalEdit(Model):
+class JournalEdit(FormattedText):
+    text_fields = ("market", "profit")
     revision: int = Field(ge=0)
     market: Text = ""
     profit: Text = ""
@@ -201,6 +245,7 @@ def page(request: Request, day: date | None = None):
         ("REVIEW_STYLE", "review.css"),
         ("REVIEW_CHARTS", "review_charts.js"),
         ("REVIEW_CYCLE", "review_cycle.js"),
+        ("REVIEW_TEXT", "review_text.js"),
         ("REVIEW_JOURNAL", "review_journal.js"),
         ("REVIEW_OUTLOOK", "review_outlook.js"),
         ("REVIEW_SCRIPT", "review.js"),
@@ -338,7 +383,8 @@ def edit_archive(
         try:
             return dict(
                 revision=save_description(
-                    db, user, start.isoformat(), body.revision, body.description
+                    db, user, start.isoformat(), body.revision, body.description,
+                    body.model_dump(include=body.model_fields_set - {"revision", "description"}),
                 )
             )
         except KeyError as exc:
@@ -350,13 +396,7 @@ def edit_archive(
 @router.get("/archive/history")
 def archive_history(request: Request, start: date, user=Depends(owner)):
     with request.app.state.short_term.review.connect() as db:
-        return [
-            dict(row)
-            for row in db.execute(
-                "SELECT rev,stamp,body FROM cycle_descriptions WHERE owner=? AND start=? ORDER BY rev DESC",
-                (user, start.isoformat()),
-            )
-        ]
+        return description_versions(db, user, start.isoformat())
 
 
 @router.get("/journal")
@@ -419,7 +459,16 @@ def edit_journal(
             if value["groups"]:
                 attach_stock_quotes(value["groups"], day_quotes(db, ds))
             old = record.get("journal", {})
-            if old and value == {k: old[k] for k in value}:
+            keep_formats(value, old)
+            previous_groups = defaultdict(list)
+            for group in old.get("groups", []):
+                previous_groups[group["theme"], group["form"], group["evidence"]].append(group)
+            for group in value["groups"]:
+                matches = previous_groups[group["theme"], group["form"], group["evidence"]]
+                keep_formats(group, matches.pop(0) if matches else {})
+            prior = {"market": "", "profit": "", "groups": [], **old}
+            prior.pop("stamp", None)
+            if value == prior:
                 return dict(revision=revision, journal=old)
             if revision != body.revision:
                 raise Conflict("当日日评已更新，请保留草稿并核对最新版本")

@@ -1039,6 +1039,52 @@ def test_archive_migration_split_revoke_and_private_history(client):
     )
 
 
+def test_cycle_overview_preserves_old_body_and_versions_only_real_edits(client):
+    start = DAYS[4]
+    write(client, start, {"node": {"confirmed": True, "start": True}}).raise_for_status()
+    url = "/api/short-term/review/archive"
+    params = {"start": start}
+    client.post(url, params=params, json={"description": "旧描述", "revision": 0}).raise_for_status()
+    with client.app.state.short_term.review.connect() as db:
+        db.execute("DELETE FROM cycle_overviews")
+    assert client.get(url, params=params).json()["description"] == "旧描述"
+    mark = {"start": 1, "end": 3, "bold": True, "color": "red"}
+    body = dict(revision=1, description="旧描述", mainline="🔎算力", leaders="甲、乙",
+                height="6板", formats={"mainline": [mark]})
+    for _ in range(2):
+        assert client.post(url, params=params, json=body).json()["revision"] == 2
+    assert client.post(url, params=params, json=dict(body, leaders="丙")).status_code == 409
+    client.post(url, params=params, json={"description": "旧端修改", "revision": 2}).raise_for_status()
+    result = client.get(url, params=params).json()
+    assert result["mainline"] == body["mainline"] and result["formats"] == body["formats"]
+    rows = client.get(url + "/history", params=params).json()
+    assert [r["body"] for r in rows] == ["旧端修改", "旧描述", "旧描述"]
+    assert rows[1]["leaders"] == "甲、乙" and rows[1]["height"] == "6板"
+    assert client.get(url + "/history", params=params, headers={"X-Review-Key": "b"*64}).json() == []
+
+
+def test_journal_format_only_edits_are_versioned_and_validated(client):
+    url = "/api/short-term/review/journal"
+    params = {"day": DAYS[5]}
+    mark = {"start": 1, "end": 3, "bold": True, "color": "blue"}
+    group = dict(theme="算力", evidence="🔎回流")
+    body = dict(revision=0, market="🔎回流", profit="分化", groups=[group])
+    client.post(url, params=params, json=body).raise_for_status()
+    styled = dict(body, revision=1, formats={"market": [mark]},
+                  groups=[dict(group, formats={"evidence": [mark]})])
+    assert client.post(url, params=params, json=styled).json()["revision"] == 2
+    assert client.post(url, params=params, json=body).json()["revision"] == 2
+    for marks in ([dict(mark, end=4)], [mark, mark], [dict(mark, color="url(example)")]):
+        bad = dict(styled, revision=2, formats={"market": marks})
+        assert client.post(url, params=params, json=bad).status_code == 422
+    clear = dict(styled, revision=2, formats={})
+    assert client.post(url, params=params, json=clear).json()["revision"] == 3
+    rows = client.get(url + "/history", params=params).json()
+    assert len(rows) == 3 and "formats" not in rows[0]["journal"]
+    assert rows[1]["journal"]["formats"]["market"] == [mark]
+    assert rows[0]["journal"]["groups"][0]["formats"]["evidence"] == [mark]
+
+
 def test_journal_is_shared_across_day_and_archive(client):
     root = "/api/short-term/review"
     start, day = DAYS[4], DAYS[5]

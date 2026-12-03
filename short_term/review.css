@@ -222,7 +222,7 @@ section header>span,
 #descriptionStamp { margin-right:auto; }
 #descriptionStamp:empty { display:none; }
 .cycle-overview {
-    display:grid; grid-template-columns:1fr 1fr .9fr 1.8fr; gap:1px;
+    display:grid; grid-template-columns:.95fr 1fr .68fr 1.45fr minmax(244px,1.35fr); gap:1px;
     border:1px solid var(--line); border-radius:7px; overflow:hidden; background:var(--line);
 }
 .cycle-overview > * {
@@ -235,7 +235,11 @@ section header>span,
 .overview-value { white-space:pre-wrap; overflow-wrap:anywhere; font-size:16px; font-weight:400; color:var(--text); line-height:1.65; }
 .overview-value b, .note-editor b, .journal-read b { font-weight:750; }
 #drawerBody .cycle-overview { margin:9px 0; grid-template-columns:repeat(2,1fr); }
-@media (max-width:920px) { .cycle-overview { grid-template-columns:repeat(2,1fr); } }
+#drawerBody .cycle-overview > :last-child { grid-column:1/-1; }
+@media (max-width:920px) {
+    .cycle-overview { grid-template-columns:repeat(2,1fr); }
+    .cycle-overview > :last-child { grid-column:1/-1; }
+}
 @media (max-width:580px) {
     .cycle-overview, #drawerBody .cycle-overview { grid-template-columns:1fr; }
     .cycle-overview > * { padding:10px 12px; gap:2px; }
@@ -332,6 +336,48 @@ section header>span,
 .cycle-stop header a { color: var(--text); text-decoration: none; }
 .cycle-stop header time { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .cycle-stop header span, .day-theme span, .manual-leader { color: var(--mint); font-size: 12px; }
+[data-phase-tone="0"] { --phase-light:#e6f1ff; --phase-dark:#192f47; --swatch:#4887cf; }
+[data-phase-tone="1"] { --phase-light:#fff0d2; --phase-dark:#3e311c; --swatch:#bd811d; }
+[data-phase-tone="2"] { --phase-light:#ddf4ec; --phase-dark:#173935; --swatch:#348f81; }
+[data-phase-tone="3"] { --phase-light:#fbe8ec; --phase-dark:#402832; --swatch:#be627e; }
+[data-phase-tone="4"] { --phase-light:#ebeafa; --phase-dark:#2c2c45; --swatch:#7b78be; }
+[data-phase-tone="5"] { --phase-light:#eef1da; --phase-dark:#333820; --swatch:#89933b; }
+[data-phase-tone] { --phase-bg:var(--phase-dark); }
+:root[data-appearance="light"] [data-phase-tone] { --phase-bg:var(--phase-light); }
+.cycle-stop[data-phase-tone] article { background:var(--phase-bg); border-color:color-mix(in srgb,var(--swatch) 50%,var(--line)); }
+.cycle-stop[data-phase-tone].is-current article { outline:2px solid var(--mint); outline-offset:-2px; }
+.cycle-stop[data-phase-tone] .profit-list li { background:color-mix(in srgb,var(--panel) 68%,var(--phase-bg)); }
+.cycle-stop[data-phase-tone] header { flex-wrap:wrap; align-items:center; justify-content:flex-start; }
+.cycle-stop[data-phase-tone] header > :last-child { margin-left:auto; }
+.cycle-stop header .phase-name, .phase-name { font-size:13px; color:var(--text); font-weight:650; overflow-wrap:anywhere; }
+.phase-name::before {
+    content:""; display:inline-block; width:10px; height:10px; margin-right:6px;
+    background:var(--swatch); border-radius:3px;
+}
+.phase-legend { display:grid; gap:4px; }
+.phase-line {
+    display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:0 6px;
+    padding:3px 8px; border-radius:4px; background:var(--phase-bg);
+}
+.phase-dates, .phase-edit-row output { font-size:13px; color:var(--text); font-variant-numeric:tabular-nums; }
+#textTools[hidden] { display:none; }
+.phase-heading { margin:18px 0 0; }
+.phase-hint { margin:10px 0; }
+.phase-edit-row {
+    display:grid; grid-template-columns:78px minmax(0,1fr) 158px 100px 85px;
+    align-items:center; gap:8px; padding:10px; margin:6px 0; border-radius:6px; background:var(--phase-bg);
+}
+.phase-edit-row input { width:100%; min-width:0; margin:0; }
+.phase-edit-row input[readonly] { background:transparent; border-color:transparent; }
+.phase-actions { display:flex; justify-content:space-between; margin:10px 0 2px; }
+@media (max-width:760px) {
+    .phase-edit-row { grid-template-columns:minmax(142px,1fr) auto; gap:8px 3px; padding:8px; }
+    .phase-edit-row input[type=text] { grid-row:2; grid-column:1/-1; }
+    .phase-edit-row button { grid-row:1; grid-column:2; }
+    .phase-edit-row input[type=date] { grid-row:3; padding-inline:5px; }
+    .phase-edit-row output { grid-row:3; text-align:right; }
+    .phase-edit-row input { min-height:44px; }
+}
 .day-mood { font-weight: 650; }
 .day-mood.unmarked { font-size: 13px; font-weight: normal; color: var(--soft); }
 .day-themes { list-style: none; margin: 0; padding: 0; }

@@ -6,10 +6,12 @@ const reviewJournal = (() => {
     const dayFields = {market:'盘面演绎', profit:'赚钱效应体现'};
 
     function overview(archive, editable) {
-        const cells = Object.entries(cycleFields).map(([key,title]) => {
-            const text = reviewText.render(archive,key) || '<span class="awaiting-note">待填写</span>';
+        const cells = Object.entries({...cycleFields, phases:'周期阶段划分'}).map(([key,title]) => {
+            const text = key === 'phases' ? cyclePhases.legend(archive)
+                : reviewText.render(archive,key) || '<span class="awaiting-note">待填写</span>';
             const content = '<span class="overview-label">' + title + '</span><span class="overview-value">' + text + '</span>';
-            return editable ? '<button type="button" data-cycle-field="' + key + '" title="编辑' + title + '">' + content + '</button>'
+            return editable && (key !== 'phases' || archive.end)
+                ? '<button type="button" data-cycle-field="' + key + '" title="编辑' + title + '">' + content + '</button>'
                 : '<div>' + content + '</div>';
         });
         return '<div class="cycle-overview">' + cells.join('') + '</div>';
@@ -41,7 +43,8 @@ const reviewJournal = (() => {
                 pool.rows(stocks).map(s => '<span class="carrier-stock" data-index="' + s.index + '" data-code="' + safe(s.code || '') +
                     '" data-change="' + (Number.isFinite(s.change) ? s.change : '') + '">' + safe(s.name || '名称待补') +
                     ' <small>' + safe(s.code || '代码待核') + '</small>　' +
-                    (s.change == null ? '涨幅待补' : (s.change > 0 ? '+' : '') + pct(s.change)) + '</span>').join('') +
+                    '<span class="' + cycleDirectionClass(s.change) + '">' +
+                    (s.change == null ? '涨幅待补' : (s.change > 0 ? '+' : '') + pct(s.change)) + '</span></span>').join('') +
                 '</div></li>';
         }).join('');
         return '<div class="journal-read">' + paragraphs + (groups ? '<ul class="profit-list">' + groups + '</ul>' : '') +
@@ -69,9 +72,12 @@ const reviewJournal = (() => {
         $('journalVersions').hidden = edit.type !== 'day';
         $('journalSave').disabled = false;
         fields.innerHTML = html;
+        if (edit.archive?.end) edit.phases = cyclePhases.edit($('phaseEditor'), edit.archive);
+        $('textTools').hidden = focus === 'phases';
         fields.parentElement.scrollTop = 0;
         if (!dialog.open) dialog.showModal();
-        fields.querySelector('[data-rich="' + focus + '"]').focus();
+        const first = focus === 'phases' ? '#phaseEditor input, #phaseEditor button' : '[data-rich="' + focus + '"]';
+        fields.querySelector(first)?.focus();
     }
     async function editDay(day) {
         const serial = ++editTicket;
@@ -92,9 +98,17 @@ const reviewJournal = (() => {
         await save();
         if (serial !== editTicket) return;
         reviewText.prepare();
-        const inputs = Object.entries(cycleFields).map(([key,title]) => reviewText.editor(archive,key,title));
-        show({type:'archive', day:archive.start}, '编辑周期 · ' + archive.start, archive.revision,
-            '<div class="cycle-edit">' + inputs.join('') + '</div>', focus);
+        const phaseOnly = focus === 'phases';
+        const heading = phaseOnly ? '周期阶段划分' : '编辑周期';
+        let html = '';
+        if (!phaseOnly) {
+            const inputs = Object.entries(cycleFields).map(([key,title]) => reviewText.editor(archive,key,title));
+            html = '<div class="cycle-edit">' + inputs.join('') + '</div>';
+            if (archive.end) html += '<h3 class="phase-heading">周期阶段划分</h3>';
+        }
+        if (archive.end) html += '<div id="phaseEditor"></div>';
+        show({type:'archive', day:archive.start, archive, phaseOnly}, heading + ' · ' + archive.start,
+            archive.revision, html, focus);
     }
     function collect() {
         return Array.from(fields.querySelectorAll('.profit-group'), group => ({
@@ -154,7 +168,10 @@ const reviewJournal = (() => {
         $('journalError').textContent = '';
         try {
             if (target.type === 'archive') {
-                await api('archive?start=' + target.day,{revision, ...reviewText.collect(fields,Object.keys(cycleFields))});
+                const content = target.phaseOnly ? {description:target.archive.description}
+                    : reviewText.collect(fields,Object.keys(cycleFields));
+                if (target.phases) content.phases = target.phases();
+                await api('archive?start=' + target.day,{revision, ...content});
             } else {
                 const result = await api('journal?day=' + target.day,
                     {revision, ...reviewText.collect(fields,Object.keys(dayFields)), groups:collect()});

@@ -1,6 +1,7 @@
 """Private archive boundaries and dated, user-selected evidence."""
 
 import json
+from bisect import bisect_left
 
 from .review_cycle import cycle_track
 from .review_store import Conflict, ReviewStore
@@ -97,6 +98,7 @@ def archive_detail(db, owner, start):
         mainline=latest.get("mainline", ""),
         leaders=latest.get("leaders", ""),
         height=latest.get("height", ""),
+        phases=latest.get("phases", []),
         formats=latest.get("formats", {}),
         stamp=latest.get("stamp"),
         days=days,
@@ -112,16 +114,37 @@ def keep_formats(value, previous):
         value["formats"] = formats
 
 
+def validate_phases(db, start, end, phases, previous):
+    if not end:
+        raise ValueError("周期起点已撤销，请先恢复起点再修改阶段")
+    if not phases:
+        return
+    starts = [p["start"] for p in phases]
+    if starts[0] != start or starts != sorted(set(starts)):
+        raise ValueError("第一阶段须从周期起点开始，后续阶段起始日须依次递增")
+    # Splitting a parent cycle hides later boundaries. Keep them until explicitly cleared.
+    hidden = [p for p in previous if p["start"] > end]
+    if [p for p in phases if p["start"] > end] != hidden:
+        raise ValueError("阶段起始日超出当前周期，请核对周期范围")
+    sessions = [r[0] for r in db.execute(
+        "SELECT day FROM sessions WHERE day BETWEEN ? AND ? ORDER BY day", (start, end)
+    )]
+    bounds = [bisect_left(sessions, d) for d in starts if d <= end] + [len(sessions)]
+    for index, (left, right) in enumerate(zip(bounds, bounds[1:]), 1):
+        if left == right:
+            raise ValueError(f"第 {index} 阶段没有交易日，请调整分界")
+
+
 def save_description(db, owner, start, revision, content, overview=None):
-    if not db.execute(
-        "SELECT 1 FROM cycle_archives WHERE owner=? AND start=?", (owner, start)
-    ).fetchone():
+    meta = next((a for a in directory(db, owner) if a["start"] == start), None)
+    if meta is None:
         raise KeyError(start)
     versions = description_versions(db, owner, start, 1)
     latest = versions[0] if versions else {}
     current = latest.get("rev", 0)
     old = {k: latest.get(k, "") for k in ("mainline", "leaders", "height")}
     old["description"] = latest.get("body", "")
+    old["phases"] = latest.get("phases", [])
     value = {**old, **(overview or {}), "description": content}
     if latest.get("formats"):
         old["formats"] = latest["formats"]
@@ -129,7 +152,12 @@ def save_description(db, owner, start, revision, content, overview=None):
     if value == old:
         return current
     if revision != current:
-        raise Conflict("周期描述已被修改，请保留草稿并核对最新版本")
+        raise Conflict("周期档案已被修改，请保留草稿并核对最新版本")
+    if value["phases"] != old["phases"]:
+        validate_phases(db, start, meta["end"], value["phases"], old["phases"])
+    if value["phases"]:
+        # History uses the end at submission. The active view uses the current end.
+        value["phase_end"] = meta["end"]
     db.execute(
         "INSERT INTO cycle_descriptions VALUES(?,?,?,?,?)",
         (owner, start, current + 1, now().isoformat(), content),

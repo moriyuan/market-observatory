@@ -1063,6 +1063,52 @@ def test_cycle_overview_preserves_old_body_and_versions_only_real_edits(client):
     assert client.get(url + "/history", params=params, headers={"X-Review-Key": "b"*64}).json() == []
 
 
+def test_phase_boundaries_survive_old_editors_and_parent_cycle_changes(client):
+    start = DAYS[0]
+    write(client, start, {"node": {"start": True, "confirmed": True}}).raise_for_status()
+    url = "/api/short-term/review/archive"
+    params = {"start": start}
+    phases = [dict(start=start, name="启动"), dict(start=DAYS[2], name="分化"),
+              dict(start="2026-11-28", name="回流")]
+    payload = dict(description="原文", revision=0, phases=phases)
+    for _ in range(2):
+        assert client.post(url, params=params, json=payload).json()["revision"] == 1
+    assert client.post(url, params=params, json=dict(payload, phases=[])).status_code == 409
+    client.post(url, params=params, json={"description": "旧客户端编辑", "revision": 1}).raise_for_status()
+    write(client, DAYS[3], {"node": {"start": True, "confirmed": True}}).raise_for_status()
+    data = client.get(url, params=params).json()
+    assert data["end"] == DAYS[2] and data["phases"] == phases
+    shortened = dict(payload, revision=2, phases=phases[:2])
+    assert client.post(url, params=params, json=shortened).status_code == 422
+    phases[1]["name"] = "调整"
+    client.post(url, params=params, json=dict(payload, revision=2)).raise_for_status()
+    write(client, DAYS[3], {"node": {"start": False, "confirmed": True}}, 1).raise_for_status()
+    with client.app.state.short_term.review.connect() as db:
+        ReviewStore.put(db, "facts", DAYS[6], {"date": DAYS[6], "stocks": []})
+    restored = client.get(url, params=params).json()
+    assert restored["end"] == DAYS[6] and restored["phases"] == phases
+    history = client.get(url + "/history", params=params).json()
+    assert [row["phase_end"] for row in history] == [DAYS[2], DAYS[5], DAYS[5]]
+    assert history[1]["phases"][1]["name"] == "分化"
+    client.post(url, params=params, json=dict(payload, revision=3, phases=[])).raise_for_status()
+    assert not client.get(url, params=params).json()["phases"]
+    assert not client.get(url + "/history", params=params, headers={"X-Review-Key":"b"*64}).json()
+
+
+def test_phase_intervals_require_order_and_a_trading_day(client):
+    start = DAYS[4]
+    write(client, start, {"node": {"start": True, "confirmed": True}}).raise_for_status()
+    url = "/api/short-term/review/archive?start=" + start
+    for starts in ([DAYS[5]], [start, start], [start, DAYS[6]], [start, DAYS[5], "2026-11-28"],
+                   [start, "2026-11-28", "2026-11-29"]):
+        body = dict(description="", revision=0, phases=[dict(start=day) for day in starts])
+        assert client.post(url, json=body).status_code == 422
+    assert client.get(url).json()["revision"] == 0
+    write(client, DAYS[5], {"node": {"start": True, "confirmed": True}}).raise_for_status()
+    client.post(url, json=dict(description="", revision=0, phases=[dict(start=start)])).raise_for_status()
+    assert client.get(url).json()["phases"] == [dict(start=start, name="")]
+
+
 def test_journal_format_only_edits_are_versioned_and_validated(client):
     url = "/api/short-term/review/journal"
     params = {"day": DAYS[5]}

@@ -187,6 +187,11 @@ class FormattedText(Model):
         return self
 
 
+class CyclePhase(Model):
+    start: date
+    name: Annotated[str, Field(max_length=40)] = ""
+
+
 class DescriptionEdit(FormattedText):
     text_fields = ("mainline", "leaders", "height", "description")
     revision: int = Field(ge=0)
@@ -194,6 +199,7 @@ class DescriptionEdit(FormattedText):
     leaders: Text = ""
     height: Text = ""
     description: Text
+    phases: list[CyclePhase] = Field(default_factory=list)
 
 
 class CarrierStock(Model):
@@ -246,6 +252,7 @@ def page(request: Request, day: date | None = None):
         ("REVIEW_CHARTS", "review_charts.js"),
         ("REVIEW_CYCLE", "review_cycle.js"),
         ("REVIEW_TEXT", "review_text.js"),
+        ("REVIEW_PHASES", "review_phases.js"),
         ("REVIEW_JOURNAL", "review_journal.js"),
         ("REVIEW_OUTLOOK", "review_outlook.js"),
         ("REVIEW_SCRIPT", "review.js"),
@@ -384,13 +391,15 @@ def edit_archive(
             return dict(
                 revision=save_description(
                     db, user, start.isoformat(), body.revision, body.description,
-                    body.model_dump(include=body.model_fields_set - {"revision", "description"}),
+                    body.model_dump(mode="json", include=body.model_fields_set - {"revision", "description"}),
                 )
             )
         except KeyError as exc:
             raise HTTPException(404, "该空间没有这份周期档案") from exc
         except Conflict as exc:
             raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/archive/history")

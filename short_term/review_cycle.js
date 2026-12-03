@@ -1,3 +1,5 @@
+const cycleDirectionClass = value => value > 0 ? 'cycle-gain' : value < 0 ? 'cycle-loss' : '';
+
 const cycleTimeline = (() => {
     const lane = $('cycleDays');
     const indices = [['sh000001', '上证'], ['sz399001', '深成'], ['sz399006', '创业板'], ['sh000688', '科创50']];
@@ -27,7 +29,8 @@ const cycleTimeline = (() => {
                 ' 只</summary><small>' + safe(t.board_leaders.join('、')) + '</small></details>';
         }
         if (leader) {
-            leaders = '<small>' + safe(t.scope) + '　<b>' + safe(leader[1]) + '</b> ' + signed(t.change) + '</small>';
+            leaders = '<small>' + safe(t.scope) + '　<b>' + safe(leader[1]) + '</b> ' +
+                '<span class="' + cycleDirectionClass(t.change) + '">' + signed(t.change) + '</span></small>';
             if (t.leaders.length > 1) {
                 leaders += '<details><summary>并列 ' + t.leaders.length + ' 只</summary><small>' +
                     t.leaders.map(([code, name]) => safe(name) + ' ' + safe(code)).join('、') + '</small></details>';
@@ -39,7 +42,7 @@ const cycleTimeline = (() => {
 
     function marketRows(d) {
         function cell(name, text, direction) {
-            const color = direction > 0 ? 'cycle-gain' : direction < 0 ? 'cycle-loss' : '';
+            const color = cycleDirectionClass(direction);
             return '<div><dt>' + name + '</dt><dd class="' + color + '">' + text + '</dd></div>';
         }
         const indexRow = indices.map(([symbol, name]) => {
@@ -138,6 +141,14 @@ const cycleTimeline = (() => {
         $('archiveStatus').dataset.current = String(selected.start === current?.start);
         $('archiveExcerpt').textContent = selected.excerpt || '周期描述待填写';
     }
+    function updateOverview(result) {
+        opened = result;
+        $('archiveDescription').innerHTML = reviewJournal.overview(result, !readOnly);
+        $('descriptionStamp').textContent = result.stamp ? '上次修改　' + result.stamp.slice(0,16).replace('T',' ') : '';
+        $('archiveRange').textContent = result.end ? result.start + ' — ' + result.end : '起点 ' + result.start;
+        $('archiveStatus').textContent = result.status;
+        $('archiveExcerpt').textContent = result.excerpt || '周期描述待填写';
+    }
     async function open(signal) {
         if (!selected) return;
         collapse();
@@ -163,17 +174,16 @@ const cycleTimeline = (() => {
             }
         }
         if (combined.aborted || serial !== ticket) return;
-        opened = result;
+        updateOverview(result);
         status.textContent = '';
         toggle.setAttribute('aria-expanded','true');
         toggle.textContent = '收起逐日演绎';
         detailPanel.hidden = false;
-        $('archiveDescription').innerHTML = reviewJournal.overview(result, !readOnly);
         $('editDescription').disabled = readOnly;
-        $('descriptionStamp').textContent = result.stamp ? '上次修改　' + result.stamp.slice(0,16).replace('T',' ') : '';
         $('archiveTrack').hidden = !result.days.length;
         $('archiveEmpty').hidden = !!result.days.length;
         lane.innerHTML = result.days.map(d => card(d,start,data.day)).join('');
+        cyclePhases.paint(lane, result);
         lane.scrollLeft = history.state?.cycleLeft || 0;
         controls();
     }
@@ -224,14 +234,14 @@ const cycleTimeline = (() => {
             const start=opened.start, serial=ticket;
             const result=await api('archive?start='+encodeURIComponent(start),null,signal);
             if (signal.aborted || serial!==ticket || opened?.start!==start) return;
-            for (const day of result.days) {
+            for (const [index,day] of result.days.entries()) {
                 const anchor=lane.querySelector('[data-cycle-day="'+CSS.escape(day.day)+'"]');
                 const existing=anchor?.closest('.cycle-stop');
                 const fragment=document.createElement('template');
                 fragment.innerHTML=card(day,start,data.day);
                 const fresh=fragment.content.firstElementChild;
                 if (!existing) {
-                    lane.append(fresh);
+                    lane.insertBefore(fresh,lane.children[index] || null);
                     continue;
                 }
                 for (const selector of ['.day-themes','.cycle-market']) {
@@ -251,7 +261,12 @@ const cycleTimeline = (() => {
             }
             $('archiveTrack').hidden = !dates.size;
             $('archiveEmpty').hidden = !!dates.size;
-            opened.days=result.days;
+            if (result.end !== opened.end || result.revision !== opened.revision || result.status !== opened.status) {
+                updateOverview(result);
+            } else {
+                opened.days = result.days;
+            }
+            cyclePhases.paint(lane, result);
             controls();
         },
         draw(model) {

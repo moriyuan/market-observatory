@@ -4,7 +4,6 @@ const cycleTimeline = (() => {
     const lane = $('cycleDays');
     const indices = [['sh000001', '上证'], ['sz399001', '深成'], ['sz399006', '创业板'], ['sh000688', '科创50']];
     const breadth = [['up', '上涨家数'], ['down', '下跌家数'], ['limit_up', '涨停家数'], ['limit_down', '跌停家数']];
-    const states = ['启动', '延续', '主升', '分歧', '回流', '高潮', '退潮', '轮动'];
     const detailPanel = $('archiveDetail');
     const picker = $('archivePicker'), toggle = $('archiveToggle'), status = $('cycleMeta');
     let selected = null, current = null, opened = null, request = null, ticket = 0;
@@ -218,8 +217,15 @@ const cycleTimeline = (() => {
     $('themeStates').onchange = event => {
         const select = event.target.closest('select[data-state-for]');
         if (!select || readOnly) return;
+        if (select.selectedOptions[0]?.hasAttribute('data-new-state')) {
+            const name = select.dataset.stateFor;
+            select.value = note.node.theme_states[name] || '';
+            judgmentChoices.open('states', name);
+            return;
+        }
         if (select.value) note.node.theme_states[select.dataset.stateFor] = select.value;
         else delete note.node.theme_states[select.dataset.stateFor];
+        select.title = select.value;
         refreshNode();
     };
     $('carriers').addEventListener('focusout', () => {
@@ -294,16 +300,19 @@ const cycleTimeline = (() => {
             const names = new Set([...strength.keys(), ...node.carriers, ...(model.calendar[model.nodeDays[0]]?.carriers || []),
                 ...model.themes.map(theme => theme.name), ...Object.keys(node.theme_states)]);
             const disabled = readOnly ? ' disabled' : '';
+            const states = judgmentChoices.values('states');
             const markup = [...names].map(name => {
                 const text = safe(name), row = strength.get(name);
                 const options = states.map(state => '<option' + (node.theme_states[name] === state ? ' selected' : '') +
-                    '>' + state + '</option>').join('');
+                    ' value="' + safe(state) + '">' + safe(state) + '</option>').join('');
                 return '<tr><th scope="row"><span class="strength-rank">' + safe(row?.rank || '·') + '</span>' +
                     text + '</th><td class="strength-value">' + num(row?.strength) + '</td><td><label class="carrier-check">' +
                     '<input type="checkbox" data-group="carriers" value="' + text + '" aria-label="' + text + '节点载体"' +
                     (node.carriers.includes(name) ? ' checked' : '') + disabled + '></label></td><td>' +
-                    '<select data-state-for="' + text + '" aria-label="' + text + '当日状态"' + disabled +
-                    '><option value="">待标注</option>' + options + '</select></td></tr>';
+                    '<select data-state-for="' + text + '" title="' + safe(node.theme_states[name]) +
+                    '" aria-label="' + text + '当日状态"' + disabled +
+                    '><option value="">待标注</option>' + options +
+                    (readOnly ? '' : '<option data-new-state>＋ 新增状态</option>') + '</select></td></tr>';
             }).join('');
             if (!marketRefresh || markup !== carrierMarkup) {
                 $('themeStates').innerHTML = markup;

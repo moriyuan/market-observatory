@@ -38,6 +38,11 @@ router = APIRouter(
 Text = Annotated[str, Field(max_length=6000)]
 Short = Annotated[str, Field(max_length=150)]
 Names = Annotated[list[Short], Field(max_length=100)]
+Choice = Annotated[str, Field(min_length=1, max_length=24, pattern=r"^[^\x00-\x1f\x7f]+$")]
+DEFAULT_CHOICES = {
+    "states": ("启动", "延续", "主升", "分歧", "回流", "高潮", "退潮", "轮动"),
+    "forms": ("连板接力", "高位抱团／绕异动", "300 弹性", "大容量趋势", "可转债"),
+}
 Money = Annotated[float, Field(gt=0, lt=1e12, allow_inf_nan=False)]
 Cost = Annotated[float, Field(ge=0, lt=1e12, allow_inf_nan=False)]
 
@@ -56,13 +61,7 @@ class Node(Model):
     leaders: Short = ""
     assessment: Text = ""
     links: dict[Short, Short] = {}
-    theme_states: Annotated[
-        dict[
-            Short,
-            Literal["启动", "延续", "主升", "分歧", "回流", "高潮", "退潮", "轮动"],
-        ],
-        Field(max_length=120),
-    ] = {}
+    theme_states: Annotated[dict[Short, Choice], Field(max_length=120)] = {}
 
 
 class TradeIdea(Model):
@@ -142,11 +141,17 @@ class Note(Model):
     opportunities: Annotated[list[Opportunity], Field(max_length=200)] = []
 
 
+class JudgmentAdditions(Model):
+    states: Annotated[list[Choice], Field(max_length=120)] = []
+    forms: Annotated[list[Choice], Field(max_length=100)] = []
+
+
 class Save(Model):
     revision: int = Field(ge=0)
     trade_idea_fields_version: Literal[1, 2, 3] = 1
     plan_outlook_version: Literal[1, 2] = 1
     plan_mode_additions: Names = []
+    judgment_additions: JudgmentAdditions | None = None
     plan_action: Literal["draft", "confirm"] | None = None
     note: Note
 
@@ -251,6 +256,7 @@ def page(request: Request, day: date | None = None):
         ("REVIEW_STYLE", "review.css"),
         ("REVIEW_CHARTS", "review_charts.js"),
         ("REVIEW_CYCLE", "review_cycle.js"),
+        ("REVIEW_CHOICES", "review_choices.js"),
         ("REVIEW_TEXT", "review_text.js"),
         ("REVIEW_PHASES", "review_phases.js"),
         ("REVIEW_JOURNAL", "review_journal.js"),
@@ -346,6 +352,7 @@ def data(
         result["publication"] = store.publication(db, requested)
         if market_only:
             return {k: v for k, v in result.items() if k not in ("note", "calendar", "prevPlan")}
+        result["judgment_choices"] = judgment_choices(db, user)
         result["plan_mode_library"] = [row[0] for row in db.execute(
             "SELECT name FROM plan_mode_library WHERE owner=? ORDER BY rowid", (user,)
         )]
@@ -618,6 +625,40 @@ def keep_legacy_positions(previous, inputs, rows):
             rows.insert(index, old_row)
 
 
+def judgment_choices(db, user):
+    result = {kind: list(values) for kind, values in DEFAULT_CHOICES.items()}
+    for kind, name in db.execute(
+        "SELECT kind,name FROM judgment_choices WHERE owner=? ORDER BY rowid", (user,)
+    ):
+        if name not in DEFAULT_CHOICES[kind]:
+            result[kind].append(name)
+    return result
+
+
+def save_choices(db, user, node, old, additions):
+    if additions is None:
+        # Older editors cannot render custom checkboxes or state options.
+        for name in old.get("forms", []):
+            if name not in DEFAULT_CHOICES["forms"] and name not in node["forms"]:
+                node["forms"].append(name)
+        for theme, state in old.get("theme_states", {}).items():
+            if state not in DEFAULT_CHOICES["states"]:
+                node["theme_states"].setdefault(theme, state)
+    else:
+        if any(name in ("待标注", "＋ 新增状态") for name in additions.states):
+            raise ValueError("请使用其他状态名称")
+        db.executemany(
+            "INSERT OR IGNORE INTO judgment_choices(owner,kind,name) VALUES(?,?,?)",
+            [(user, kind, name) for kind, names in additions.model_dump().items()
+             for name in names if name not in DEFAULT_CHOICES[kind]],
+        )
+    custom = set(node["theme_states"].values()).difference(
+        DEFAULT_CHOICES["states"], old.get("theme_states", {}).values()
+    )
+    if custom and not custom.issubset(judgment_choices(db, user)["states"]):
+        raise ValueError("请先添加题材状态")
+
+
 @router.post("/note")
 def save(
     request: Request,
@@ -640,6 +681,7 @@ def save(
                 raise ValueError("该交易日尚未经核验")
             notes = store.notes(db, user, ds)
             old = notes.get(ds, {})
+            save_choices(db, user, note["node"], old.get("node", {}), body.judgment_additions)
             previous_plan = old.get("plan", {})
             # Preserve plan fields that the writing client did not send.
             # An explicitly empty value clears the corresponding field.

@@ -412,6 +412,20 @@ section header>span,
 .judgment-themes, .judgment-notes { min-width:0; }
 .judgment-notes :is(label,.field-label) { margin:9px 0 5px; color:var(--soft); }
 .judgment-notes .pills label { margin:0; }
+#forms label { max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+#forms input { flex-shrink:0; }
+#addProfitForm { margin:0; font-size:12px; padding:5px 9px; border:1px dashed var(--mint); color:var(--mint); background:transparent; }
+#addProfitForm:hover { background:var(--ui-active,#243f38); }
+#choiceDialog { width:min(390px,92vw); padding:20px; }
+#choiceTitle { overflow-wrap:anywhere; margin:0; }
+#choiceEditor label { display:grid; gap:6px; margin:16px 0 5px; }
+#choiceEditor small { display:block; }
+#choiceEditor .actions { margin-top:18px; justify-content:flex-end; }
+#choiceError:not(:empty) { margin-top:6px; font-weight:650; color:var(--text); }
+#choiceStatus:empty { display:none; }
+#judgment [data-new-state] { font-weight:650; }
+.day-theme > span { overflow-wrap:anywhere; }
+@media(max-width:760px) { #addProfitForm,#choiceEditor :is(button,input) { min-height:44px; } }
 .judgment-notes :is(input,textarea) { min-width:0; }
 .judgment-submit { justify-content:flex-end; }
 .carrier-table { table-layout:fixed; }
@@ -425,7 +439,12 @@ section header>span,
 .carrier-table tr:has(input:checked) { background:var(--ui-active,#243f38); }
 .carrier-table .carrier-check { display:grid; place-items:center; min-height:36px; margin:0; cursor:pointer; }
 .carrier-check input { width:16px; height:16px; margin:0; accent-color:var(--mint); }
-.carrier-table select { max-width:100%; width:100%; padding:4px; }
+.carrier-table select { max-width:100%; width:100%; padding:4px; text-overflow:ellipsis; }
+@container judgment (max-width:450px) {
+    .carrier-table th:first-child { width:31%; }
+    .carrier-table :is(th,td):nth-child(3) { width:12%; }
+    #judgment > header { flex-wrap:wrap; }
+}
 #strengthStatus:empty { display:none; }
 .judgment-notes textarea { min-height:76px; }
 @container judgment (max-width:750px) {

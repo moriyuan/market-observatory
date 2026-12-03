@@ -1,6 +1,5 @@
 'use strict';
 const tags = ['拐点', '拐点确认', '主升', '高潮', '主升中分化弱分歧', '高位震荡', '分歧', '周期中修复回流', '退潮', '冰点', '连续冰点', '大盘放量节点'];
-const forms = ['连板接力', '高位抱团／绕异动', '300 弹性', '大容量趋势', '可转债'];
 const holdings = {
     key: 'holdings', kind: 'holding', label: '持仓', rowsId: 'holdingRows', addId: 'addHolding',
     identity: [['stock', '股票名称', '名称或代码'], ['position', '当前仓位', '如 2 成']],
@@ -170,6 +169,7 @@ async function displayDay(result, updateUrl, ticket, signal) {
     const changedDay = data?.day && data.day !== result.day;
     data = result;
     pendingPlanModes.clear();
+    judgmentChoices.reset();
     pendingLatest=false;
     $('content').hidden = !data.day;
     $('followReview').setAttribute('aria-pressed',String(followLatest));
@@ -250,6 +250,7 @@ async function save(action = 'draft') {
         trade_idea_fields_version: 3,
         plan_outlook_version: 2,
         plan_mode_additions: [...pendingPlanModes],
+        judgment_additions: judgmentChoices.additions(),
         plan_action: action,
         note: structuredClone(note)
     };
@@ -265,6 +266,7 @@ async function save(action = 'draft') {
     inFlight = api('note?day=' + data.day, body).then(r => {
         rev = r.revision;
         for (const name of body.plan_mode_additions) pendingPlanModes.delete(name);
+        judgmentChoices.saved(body.judgment_additions);
         dirty = sequence !== changeSeq;
         failedSave = null;
         $('retryPlanSave').hidden = true;
@@ -282,6 +284,7 @@ async function save(action = 'draft') {
         dirty = true;
         failedSave = action;
         saveConflict = e.status === 409;
+        if (judgmentChoices.pending()) $('choiceStatus').textContent = '选项尚未保存，请核对保存提示。';
         $('saveStatus').textContent = saveConflict ? '版本冲突，本页输入已保留'
             : (confirm ? '提交失败，输入仍在本页' : '保存失败，输入仍在本页');
         $('retryPlanSave').textContent = saveConflict ? '载入最新版本' : '重试';
@@ -444,7 +447,7 @@ function drawEditor() {
     const n = note.node;
     $('start').checked = n.start;
     buttons('tags', tags, n.tags, 'tags');
-    buttons('forms', forms, n.forms, 'forms');
+    judgmentChoices.drawForms();
     cycleTimeline.editor(data, n);
     drawTagLinks();
     $('assessment').value = n.assessment;
@@ -651,7 +654,13 @@ $('tags').onchange = () => {
     drawTagLinks();
     refreshNode();
 };
-$('forms').onchange = () => {
+$('forms').onchange = event => {
+    if (event.target.checked && note.node.forms.length >= 100) {
+        event.target.checked = false;
+        $('choiceStatus').textContent = '每天最多勾选 100 种形式';
+        return;
+    }
+    if (!judgmentChoices.pending()) $('choiceStatus').textContent = '';
     note.node.forms = selected('forms');
     refreshNode();
 };
@@ -983,7 +992,7 @@ $('followReview').onclick = run(async () => {
     $('reviewSyncStatus').textContent='';
 });
 function editingDay() {
-    return dirty || inFlight || planSubmission || (publishedPlan && planEditing) || $('journalDialog').open || $('drawer').open ||
+    return dirty || inFlight || planSubmission || (publishedPlan && planEditing) || $('journalDialog').open || $('drawer').open || $('choiceDialog').open ||
         document.activeElement?.matches('textarea,input:not(#day),#themeStates select');
 }
 let pendingLatest=false;
@@ -993,7 +1002,7 @@ function resumeFollowing() {
     }
 }
 document.addEventListener('focusout',()=>{ if (pendingLatest) setTimeout(resumeFollowing,0); });
-for (const id of ['journalDialog','drawer']) $(id).addEventListener('close',resumeFollowing);
+for (const id of ['journalDialog','drawer','choiceDialog']) $(id).addEventListener('close',resumeFollowing);
 function syncStatus(text,pub) {
     if (pub) pendingLatest=followLatest && pub.latest>data?.day && editingDay();
     $('reviewSyncStatus').textContent=text || (pendingLatest ? '已有新复盘日，完成当前编辑后跟随' : '');

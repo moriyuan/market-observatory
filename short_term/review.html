@@ -48,7 +48,7 @@
   </div>
   <div class="judgment-notes"><h3>赚钱效应与依据</h3><div class="field-label" id="formTitle">赚钱形式</div><div id="forms" class="pills" role="group" aria-labelledby="formTitle"></div><label>龙头与代表标的<input id="lead" placeholder="代码或名称，可记录多个"></label><div id="tagLinks"></div><label>判断依据<textarea id="assessment" rows="3" placeholder="记录当日赚钱效应及判断依据"></textarea></label></div>
 </div>
-<div class="judgment-submit"><button id="confirmNode" class="accent">确认当日节点与载体</button></div></section></div>
+<div class="judgment-submit"><small id="choiceStatus" role="status"></small><button id="confirmNode" class="accent">确认当日节点与载体</button></div></section></div>
 <section id="dailyJournal"><header><div><h2>当日盘面与赚钱效应</h2><p id="journalDate"></p></div><button id="editDaily" class="accent">编辑当日记录</button></header><div id="dailyContent"></div></section>
 <section><header><div><h2>节点日涨停股跟踪</h2><span id="poolMeta"></span></div><button id="fillQuotes" type="button" disabled>补取全池报价</button></header><p id="poolStatus" role="status" aria-live="polite"></p><div id="nodePool"></div></section>
 <section id="nextPlan" aria-labelledby="planTitle">
@@ -87,6 +87,15 @@
 </section>
 </template>
 <dialog id="drawer"><header><h2 id="drawerTitle"></h2><button id="close" aria-label="关闭">关闭</button></header><div id="drawerBody"></div></dialog>
+<dialog id="choiceDialog" aria-labelledby="choiceTitle">
+  <form id="choiceEditor">
+    <h2 id="choiceTitle"></h2>
+    <label><span id="choiceLabel"></span><input id="choiceName" autofocus autocomplete="off" aria-describedby="choiceHelp choiceError"></label>
+    <small id="choiceHelp">最多 24 字。保存后可在其他复盘日选用。</small>
+    <small id="choiceError" role="alert"></small>
+    <div class="actions"><button id="choiceCancel" type="button">取消</button><button id="choiceApply" class="accent" type="submit">添加并选用</button></div>
+  </form>
+</dialog>
 <dialog id="journalDialog" aria-labelledby="journalTitle">
   <form id="journalForm">
     <h2 id="journalTitle"></h2>
@@ -99,6 +108,7 @@
 <script id="chartLibrary" src="./review/assets/echarts-5.6.0.min.js"></script>
 <script>const writeToken='__TOKEN__';/* REVIEW_CHARTS */
 /* REVIEW_CYCLE */
+/* REVIEW_CHOICES */
 /* REVIEW_TEXT */
 /* REVIEW_PHASES */
 /* REVIEW_JOURNAL */

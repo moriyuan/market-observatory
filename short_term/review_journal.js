@@ -90,7 +90,7 @@ const reviewJournal = (() => {
             (info.assessment ? '<details><summary>已有当日判断</summary><p class="journal-text">' + safe(info.assessment) +
             '</p></details>' : '') + '<div id="profitGroups">' + (j.groups || []).map(groupRow).join('') + '</div>' +
             '<button type="button" data-add-group>添加赚钱方向</button><datalist id="journalStockHints"></datalist><datalist id="journalForms">' +
-            forms.map(v => '<option value="' + safe(v) + '"></option>').join('') + '</datalist>';
+            judgmentChoices.values('forms').map(v => '<option value="' + safe(v) + '"></option>').join('') + '</datalist>';
         show({type:'day', day}, day + ' · 当日记录', info.revision, html, 'market');
     }
     async function editDescription(archive, focus = 'mainline') {

@@ -125,6 +125,52 @@ def view(client, day):
     return client.get("/api/short-term/review/data", params=dict(day=day)).json()
 
 
+def test_private_judgment_choices_reusable_without_changing_history(client):
+    day, later = DAYS[4:6]
+    node = dict(start=True, confirmed=True, tags=["拐点"], carriers=["芯片"],
+                theme_states={"芯片": "分歧转强"}, forms=["连板接力", "趋势加速"])
+    extra = dict(states=[" 分歧转强 ", "分歧转强"], forms=["趋势加速", "连板接力"])
+    for _ in range(2):
+        saved = write(client, day, dict(node=node), judgment_additions=extra)
+        assert saved.json()["revision"] == 1
+    model = view(client, later)
+    library = model["judgment_choices"]
+    assert library["states"].count("分歧转强") == library["forms"].count("连板接力") == 1
+    assert "趋势加速" in library["forms"] and "趋势加速" not in library["states"]
+    assert not model["note"].get("node", {}).get("theme_states")
+    assert not model["note"].get("node", {}).get("forms")
+    cleared = dict(node, confirmed=False, theme_states={}, forms=["连板接力"])
+    assert write(client, day, {"node": cleared}, 1).is_success
+    old = view(client, day)["note"]
+    assert old["node"]["forms"] == node["forms"] and old["node"]["theme_states"] == node["theme_states"]
+    assert write(client, day, {"node": cleared}, old["rev"], judgment_additions={}).is_success
+    model = view(client, day)
+    assert model["note"]["node"]["theme_states"] == {} and model["note"]["plan_version"] == 0
+    card = client.get("/api/short-term/review/archive", params={"start": day}).json()["days"][0]
+    assert card["themes"][0]["state"] == "分歧转强" and card["forms"] == node["forms"]
+    assert model["judgment_choices"] == library
+    public = client.get("/api/short-term/review/data", params={"day": day, "market_only": True})
+    assert "judgment_choices" not in public.json()
+    client.headers["X-Review-Key"] = "b" * 64
+    other = view(client, day)["judgment_choices"]
+    assert "分歧转强" not in other["states"] and "趋势加速" not in other["forms"]
+    assert write(client, day, dict(node=node)).status_code == 422
+
+
+def test_judgment_choice_validation_and_atomic_conflict(client):
+    day = DAYS[4]
+    assert write(client, day, {"node": {"assessment": "先保存"}}).is_success
+    for name in [" ", "字" * 25, "待标注", "＋ 新增状态", "跨\n行"]:
+        assert write(client, day, {}, 1, judgment_additions={"states": [name]}).status_code == 422
+    extra = {"states": ["二次启动"], "forms": ["二次启动"]}
+    assert write(client, day, {}, 0, judgment_additions=extra).status_code == 409
+    model = view(client, day)
+    assert all("二次启动" not in names for names in model["judgment_choices"].values())
+    assert model["note"]["rev"] == 1
+    assert write(client, day, {}, 1, judgment_additions=extra).is_success
+    assert all("二次启动" in names for names in view(client, day)["judgment_choices"].values())
+
+
 def test_structured_plan_history_and_private_mode_library(client):
     day, target = DAYS[2:4]
     legacy = {"market": "指数判断\n第二行", "themes": "1、主线\n2、备选", "modes": "模式和说明"}

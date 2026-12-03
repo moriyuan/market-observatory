@@ -101,6 +101,8 @@ class ReviewStore:
                     entry_rule TEXT NOT NULL, exit_rule TEXT NOT NULL, PRIMARY KEY(owner,name,version));
                 CREATE TABLE IF NOT EXISTS plan_mode_library(owner TEXT NOT NULL, name TEXT NOT NULL,
                     PRIMARY KEY(owner,name));
+                CREATE TABLE IF NOT EXISTS judgment_choices(owner TEXT NOT NULL,kind TEXT NOT NULL,
+                    name TEXT NOT NULL,PRIMARY KEY(owner,kind,name));
                 CREATE TABLE IF NOT EXISTS notes(owner TEXT NOT NULL,day TEXT NOT NULL,
                     rev INTEGER NOT NULL,stamp TEXT NOT NULL,body TEXT NOT NULL,
                     PRIMARY KEY(owner,day,rev));

@@ -1,11 +1,6 @@
 'use strict';
 const tags = ['拐点', '拐点确认', '主升', '高潮', '主升中分化弱分歧', '高位震荡', '分歧', '周期中修复回流', '退潮', '冰点', '连续冰点', '大盘放量节点'];
 const forms = ['连板接力', '高位抱团／绕异动', '300 弹性', '大容量趋势', '可转债'];
-const planNotes = [
-    ['market', '大盘预期', '写下明天的大盘判断…'],
-    ['themes', '主线演绎', '写下主线可能的演绎…'],
-    ['modes', '适合模式', '写下适合当前环境的模式…']
-];
 const holdings = {
     key: 'holdings', kind: 'holding', label: '持仓', rowsId: 'holdingRows', addId: 'addHolding',
     identity: [['stock', '股票名称', '名称或代码'], ['position', '当前仓位', '如 2 成']],
@@ -132,6 +127,10 @@ function defaults(record) {
         market: '',
         themes: '',
         modes: '',
+        node_expectation: '',
+        market_outlook: '',
+        mainlines: [],
+        selected_modes: [],
         actions: '',
         comparison: '',
         holdings: [],
@@ -142,6 +141,7 @@ function defaults(record) {
         plan[list.key] = (plan[list.key] || []).map(row => ({...emptyPlanRow(list), ...row}));
     }
     if (!plan.trade_ideas.length) plan.trade_ideas.push(emptyPlanRow(tradeIdeas));
+    if (!plan.mainlines.length) plan.mainlines = [blankMainline(), blankMainline()];
     return {
         node,
         plan,
@@ -169,6 +169,7 @@ async function restoreDayDetails(ticket,signal) {
 async function displayDay(result, updateUrl, ticket, signal) {
     const changedDay = data?.day && data.day !== result.day;
     data = result;
+    pendingPlanModes.clear();
     pendingLatest=false;
     $('content').hidden = !data.day;
     $('followReview').setAttribute('aria-pressed',String(followLatest));
@@ -247,6 +248,8 @@ async function save(action = 'draft') {
     const body = {
         revision: rev,
         trade_idea_fields_version: 3,
+        plan_outlook_version: 2,
+        plan_mode_additions: [...pendingPlanModes],
         plan_action: action,
         note: structuredClone(note)
     };
@@ -257,9 +260,11 @@ async function save(action = 'draft') {
     for (const list of planLists) {
         body.note.plan[list.key] = body.note.plan[list.key].filter(hasPlanText);
     }
+    body.note.plan.mainlines = body.note.plan.mainlines.filter(hasPlanText);
     $('saveStatus').textContent = confirm ? '正在提交…' : '正在保存…';
     inFlight = api('note?day=' + data.day, body).then(r => {
         rev = r.revision;
+        for (const name of body.plan_mode_additions) pendingPlanModes.delete(name);
         dirty = sequence !== changeSeq;
         failedSave = null;
         $('retryPlanSave').hidden = true;
@@ -465,7 +470,7 @@ function updatePlanControls() {
     $('history').setAttribute('aria-label', '查看已提交计划，共 ' + planVersion + ' 个版本');
     $('editPlan').disabled = readOnly || !!planSubmission;
     $('planEditor').hidden = !planEditing;
-    $('planEditor').inert = !!planSubmission;
+    $('planEditor').inert = readOnly || !!planSubmission;
     $('publishedPlan').hidden = planEditing;
     $('confirmPlan').textContent = publishedPlan ? '提交修改' : '提交计划';
     $('confirmPlan').disabled = readOnly || !data.next || !!planSubmission || saveConflict;
@@ -488,10 +493,7 @@ function drawPlan() {
     }
     $('publishedPlan').replaceChildren();
     holdingEditor.id = 'holdingPlans';
-    $('plan').innerHTML = planNotes.map(([key, label, hint]) =>
-        '<label class="plan-note"><span>' + label + '</span><textarea data-plan="' + key + '" rows="1" maxlength="6000" placeholder="' +
-        hint + '">\n' + safe(note.plan[key]) + '</textarea></label>'
-    ).join('');
+    $('plan').innerHTML = planOutlook(note.plan, true);
     if (note.plan.actions) {
         $('plan').insertAdjacentHTML('beforeend','<label class="plan-note legacy-plan"><span>原有交易机会及操作思路</span><textarea id="legacyPlanActions" maxlength="6000" rows="1" data-plan="actions">\n' + safe(note.plan.actions) + '</textarea></label>');
     }
@@ -559,7 +561,7 @@ function readPlanRows(list, plan, heading, currentHoldings = false) {
 }
 
 function planReading(plan, current = false) {
-    const text = planNotes.map(([key,title]) => '<div class="plan-note"><span>' + title + '</span><p>' + safe(plan[key] || '—') + '</p></div>').join('');
+    const text = planOutlook(plan, false);
     const legacy = plan.actions ? '<div class="plan-note legacy-plan"><span>原有交易机会及操作思路</span><p>' + safe(plan.actions) + '</p></div>' : '';
     return '<div class="plan-outlook">' + text + '</div>' + readPlanRows(holdings, plan, '现有持仓预案', current) + legacy +
         readPlanRows(tradeIdeas, plan, '计划中的交易机会');
@@ -695,13 +697,7 @@ $('assessment').oninput = () => {
     note.node.assessment = $('assessment').value;
     refreshNode();
 };
-$('plan').oninput = e => {
-    if (planEditing && !readOnly && !planSubmission && e.target.dataset.plan) {
-        note.plan[e.target.dataset.plan] = e.target.value;
-        fitPlanTextarea(e.target);
-        planChanged();
-    }
-};
+bindPlanOutlook($('plan'));
 $('comparison').oninput = () => {
     note.plan.comparison = $('comparison').value;
     fitPlanTextarea($('comparison'));
@@ -826,12 +822,7 @@ $('themes').onclick = run(async e => {
     if (b.dataset.detail) return showTheme(b.dataset.detail);
     if (b.dataset.toPlan) {
         if (!openPlanEditor()) return;
-        note.plan.themes += (note.plan.themes ? '\n' : '') + b.dataset.toPlan + '：';
-        planChanged();
-        const field = document.querySelector('[data-plan="themes"]');
-        field.value = note.plan.themes;
-        fitPlanTextarea(field);
-        field.focus();
+        bringMainlineIntoPlan(b.dataset.toPlan);
         return;
     }
     const name = b.dataset.source;

@@ -26,8 +26,11 @@ def load_note(body):
 def plan_snapshot(plan):
     # The closing comparison is a separate retrospective note and stays editable.
     snapshot = {k: v for k, v in plan.items() if k != "comparison"} | {"confirmed": True}
-    for field in ("market", "themes", "modes", "actions"):
+    for field in ("market", "themes", "modes", "actions", "node_expectation", "market_outlook"):
         snapshot.setdefault(field, "")
+    snapshot["mainlines"] = [row for row in snapshot.get("mainlines", [])
+                             if row.get("name", "").strip() or row.get("outlook", "").strip()]
+    snapshot.setdefault("selected_modes", [])
     snapshot.setdefault("holdings", [])
     snapshot["trade_ideas"] = [{"position": "", **row} for row in snapshot.get("trade_ideas", [])]
     return snapshot
@@ -96,6 +99,8 @@ class ReviewStore:
                 CREATE TABLE IF NOT EXISTS score_pending(day TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS modes(owner TEXT, name TEXT, version TEXT,
                     entry_rule TEXT NOT NULL, exit_rule TEXT NOT NULL, PRIMARY KEY(owner,name,version));
+                CREATE TABLE IF NOT EXISTS plan_mode_library(owner TEXT NOT NULL, name TEXT NOT NULL,
+                    PRIMARY KEY(owner,name));
                 CREATE TABLE IF NOT EXISTS notes(owner TEXT NOT NULL,day TEXT NOT NULL,
                     rev INTEGER NOT NULL,stamp TEXT NOT NULL,body TEXT NOT NULL,
                     PRIMARY KEY(owner,day,rev));

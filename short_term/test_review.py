@@ -125,6 +125,38 @@ def view(client, day):
     return client.get("/api/short-term/review/data", params=dict(day=day)).json()
 
 
+def test_structured_plan_history_and_private_mode_library(client):
+    day, target = DAYS[2:4]
+    legacy = {"market": "指数判断\n第二行", "themes": "1、主线\n2、备选", "modes": "模式和说明"}
+    def submit(plan, rev, **options):
+        return write(client, day, {"plan": {"target": target, **plan}}, rev,
+                     plan_action="confirm", **options)
+
+    old = submit(legacy, 0).json()
+    draft = {**legacy, "node_expectation": "回流", "market_outlook": "放量确认",
+             "mainlines": [{"name": "算力"}, {"outlook": "等确认"}, {"name": " "}],
+             "selected_modes": ["高位接力", "轮动确认", "轮动确认"]}
+    new = submit(draft, old["revision"], plan_outlook_version=2,
+                 plan_mode_additions=[" 轮动确认 ", "轮动确认"]).json()
+    plan = new["published_plan"]
+    assert new["plan_version"] == 2
+    assert plan["mainlines"] == [{"name": "算力", "outlook": ""}, {"name": "", "outlook": "等确认"}]
+    assert plan["selected_modes"] == ["高位接力", "轮动确认"]
+    for field, value in legacy.items():
+        assert plan[field] == value
+    repeated = submit(draft, new["revision"], plan_outlook_version=2).json()
+    assert repeated["plan_version"] == 2
+    assert submit(legacy, repeated["revision"]).json()["published_plan"] == plan
+    history = client.get("/api/short-term/review/plan/history", params={"day": day}).json()
+    assert history[1]["plan"]["themes"] == legacy["themes"]
+    assert history[1]["plan"]["mainlines"] == []
+    assert view(client, target)["plan_mode_library"] == ["轮动确认"]
+    assert "plan_mode_library" not in client.get("/api/short-term/review/data",
+                                                  params={"day": day, "market_only": True}).json()
+    client.headers["X-Review-Key"] = "b" * 64
+    assert view(client, target)["plan_mode_library"] == []
+
+
 def test_refill_uses_observation_date_preserves_pool_and_is_private(
     client, monkeypatch
 ):

@@ -596,10 +596,52 @@ textarea {
     border-bottom: 1px solid var(--line);
 }
 .plan-note > span { color: var(--ui-secondary,#c6d3d3); font-weight: 600; }
-@media (min-width:1150px) {
-    .plan-outlook { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0 16px; }
-    .plan-outlook > .plan-note { display:block; }
-    .plan-outlook > .legacy-plan { grid-column:1 / -1; }
+.plan-outlook { display:grid; gap:24px; container-type:inline-size; }
+.plan-outlook .outlook-section { margin:0; padding:0; box-shadow:none; border:0; background:transparent; min-width:0; }
+.outlook-section > h3 {
+    display:flex; align-items:center; gap:18px; margin:0 0 12px;
+    font:600 clamp(21px,2vw,26px)/1.35 'Microsoft YaHei',sans-serif; letter-spacing:.015em;
+}
+.outlook-section > h3::after { content:''; flex:1; height:1px; background:var(--line); }
+.outlook-market, .outlook-lines { display:grid; min-width:0; gap:12px; }
+.outlook-market { grid-template-columns:minmax(0,2fr) minmax(0,3fr); }
+.outlook-lines { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.outlook-market > .outlook-field, .mainline-card {
+    border:1px solid var(--line); border-radius:7px; padding:14px 16px;
+    background:color-mix(in srgb,var(--mint) 3%,var(--panel));
+}
+.outlook-market > .outlook-field:first-child { border-inline-start:3px solid var(--mint); }
+.outlook-field, .line-name { display:block; min-width:0; margin:0; }
+.outlook-label { display:block; font-size:14px; font-weight:600; color:var(--soft); margin-bottom:5px; }
+.outlook-section .outlook-field p, .mainline-head h4 { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--text); font-size:16px; margin:0; }
+.outlook-section .outlook-field p { line-height:1.7; }
+.mainline-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin:0 0 12px; }
+.mainline-head .line-name { flex:1; }
+.mainline-head h4 { font-size:18px; font-weight:600; }
+.line-remove { font-size:13px; padding:4px 8px; border-color:transparent; color:var(--soft); background:transparent; }
+.outlook-add { border-style:dashed; color:var(--mint); background:transparent; padding:6px 12px; }
+.outlook-lines + .outlook-add { margin-top:10px; }
+.outlook-modes, .mode-choices, .mode-entry { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.mode-entry[hidden], .outlook-add[hidden], .mode-choices:empty { display:none; }
+.mode-entry button { min-height:36px; }
+.plan-mode {
+    display:inline-flex; align-items:baseline; gap:6px; border:1px solid var(--line); border-radius:5px;
+    padding:6px 11px; line-height:1.5; overflow-wrap:anywhere; max-width:100%; text-align:start;
+}
+.plan-mode[aria-pressed="true"], .selected-mode {
+    color:var(--mint); background:color-mix(in srgb,var(--mint) 12%,var(--panel)); border-color:var(--mint);
+}
+.plan-mode[aria-pressed="true"] .mode-check::before { content:'✓'; }
+.plan-mode[aria-pressed="false"] .mode-check { display:none; }
+.outlook-legacy { margin-top:12px; border-inline-start:2px solid var(--line); padding-inline-start:12px; }
+.outlook-empty { font-size:14px; }
+#nextPlan .outlook-field textarea, #nextPlan .line-name input, #nextPlan .mode-entry input {
+    background:var(--panel); border:1px solid var(--line); padding:8px 10px; font-size:16px;
+}
+#nextPlan .mode-entry input { width:min(16em,100%); }
+@container (max-width:680px) {
+    .outlook-market, .outlook-lines { grid-template-columns:minmax(0,1fr); }
+    .outlook-market > .outlook-field, .mainline-card { padding:12px; }
 }
 #nextPlan input, #nextPlan textarea {
     width: 100%;

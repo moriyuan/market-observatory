@@ -80,12 +80,23 @@ class HoldingPlan(Model):
     response: Text = ""
 
 
+class Mainline(Model):
+    name: Short = ""
+    outlook: Text = ""
+
+
 class Plan(Model):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
     target: date | None = None
     confirmed: bool = False
     market: Text = ""
     themes: Text = ""
     modes: Text = ""
+    node_expectation: Text = ""
+    market_outlook: Text = ""
+    mainlines: list[Mainline] = Field(default_factory=list, max_length=100)
+    selected_modes: Names = []
     actions: Text = ""
     trade_ideas: list[TradeIdea] = Field(default_factory=list)
     holdings: list[HoldingPlan] = Field(default_factory=list)
@@ -132,6 +143,8 @@ class Note(Model):
 class Save(Model):
     revision: int = Field(ge=0)
     trade_idea_fields_version: Literal[1, 2, 3] = 1
+    plan_outlook_version: Literal[1, 2] = 1
+    plan_mode_additions: Names = []
     plan_action: Literal["draft", "confirm"] | None = None
     note: Note
 
@@ -189,6 +202,7 @@ def page(request: Request, day: date | None = None):
         ("REVIEW_CHARTS", "review_charts.js"),
         ("REVIEW_CYCLE", "review_cycle.js"),
         ("REVIEW_JOURNAL", "review_journal.js"),
+        ("REVIEW_OUTLOOK", "review_outlook.js"),
         ("REVIEW_SCRIPT", "review.js"),
     ]:
         template = template.replace(
@@ -280,6 +294,9 @@ def data(
         result["publication"] = store.publication(db, requested)
         if market_only:
             return {k: v for k, v in result.items() if k not in ("note", "calendar", "prevPlan")}
+        result["plan_mode_library"] = [row[0] for row in db.execute(
+            "SELECT name FROM plan_mode_library WHERE owner=? ORDER BY rowid", (user,)
+        )]
         if overview:
             result["archives"] = directory(db, user)
         return result
@@ -568,9 +585,11 @@ def save(
             previous_plan = old.get("plan", {})
             # Preserve plan fields that the writing client did not send.
             # An explicitly empty value clears the corresponding field.
-            for field in ("trade_ideas", "actions"):
+            outlook_fields = ("node_expectation", "market_outlook", "mainlines", "selected_modes")
+            for field in ("trade_ideas", "actions", *outlook_fields):
                 if (
-                    field not in body.note.plan.model_fields_set
+                    (field not in body.note.plan.model_fields_set
+                     or (field in outlook_fields and body.plan_outlook_version == 1))
                     and field in previous_plan
                 ):
                     note["plan"][field] = previous_plan[field]
@@ -594,11 +613,18 @@ def save(
                     raise ValueError("缺少待提交的交易计划")
                 plan = note["plan"] = {**plan, **previous_plan}
             candidate = plan_snapshot(plan)
+            plan["mainlines"] = candidate["mainlines"]
+            plan["selected_modes"] = candidate["selected_modes"] = list(dict.fromkeys(
+                name.strip() for name in plan["selected_modes"] if name.strip()
+            ))
             # Older editors explicitly set confirmed on submission and clear it when editing.
             submitting = body.plan_action == "confirm" or (
                 body.plan_action is None and plan.get("confirmed") and "plan" in body.note.model_fields_set
             )
             if submitting:
+                if (body.plan_outlook_version == 1 and
+                    any(candidate[k] != plan_snapshot(published_plan or {})[k] for k in outlook_fields)):
+                    raise Conflict("盘面预案有待确认的修改，请在新版复盘页核对后提交")
                 # Older editors can echo holdings through an object spread even
                 # though they never rendered them for the owner to confirm.
                 if (not editable_holdings
@@ -692,6 +718,8 @@ def save(
                         confirmed[-1]["node"]["tags"] if confirmed else []
                     )
             revision = store.write(db, user, ds, body.revision, note)
+            db.executemany("INSERT OR IGNORE INTO plan_mode_library(owner,name) VALUES(?,?)",
+                           [(user, name) for name in body.plan_mode_additions if name])
             result = dict(revision=revision, published_plan=published_plan, published_plan_revision=publication_rev)
             if submitting:
                 result["plan_version"] = len(plan_versions(db, user, ds))

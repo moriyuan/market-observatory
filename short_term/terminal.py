@@ -21,6 +21,8 @@ from .listing_market import listing_market
 from .ten_day_source import PreviewSource
 from .retention import cutoff_day
 REFRESH_SECONDS = 60
+LIMIT_GROUPS = range(1, 6)
+POOL_FEEDS = {f'pool_{group}' for group in LIMIT_GROUPS}
 
 
 def now():
@@ -37,6 +39,56 @@ def encode(data):
 
 def slim(data):
     return {k: v for k, v in data.items() if k != 'raw'}
+
+
+def ladder_snapshot(feeds, previous_stocks):
+    """Publish only this round's dated rows; completeness is a separate decision."""
+    old_quotes = {s['code']: s.get('quote') or {} for s in previous_stocks}
+    stocks, conflicts, missing, times = {}, set(), [], []
+    for group in LIMIT_GROUPS:
+        feed = feeds[f'pool_{group}']
+        if not feed['ok']:
+            missing.append('5板及以上' if group == 5 else f'{group}板')
+            continue
+        times.append(feed['received_at'])
+        for row in feed['data']:
+            code = row['code']
+            if code in stocks:
+                conflicts.add(code)
+                continue
+            old = old_quotes.get(code, {})
+            q = {k:old.get(k) for k in ('reason', 'high', 'low', 'turnover')}
+            q.update(source_time=None, detail_source_time=old.get('detail_source_time') or old.get('source_time'),
+                     observed_at=feed['received_at'], price_basis='current_limit_pool')
+            for key, index in (('price',21), ('change',22), ('amount',11)):
+                try:
+                    value = float(row['raw'][index])
+                    valid = math.isfinite(value) and not (key == 'price' and value <= 0 or key == 'amount' and value < 0)
+                    q[key] = value if valid else None
+                except (ValueError, TypeError, IndexError, OverflowError):
+                    q[key] = None
+            stocks[code] = {**slim(row), 'quote':q}
+    for code in conflicts:
+        del stocks[code]
+    issues = []
+    if missing:
+        issues.append('未取得' + '、'.join(missing) + '分组')
+    if conflicts:
+        issues.append(f'{len(conflicts)} 只股票跨组重复，已暂缓列入')
+    emotion = feeds['emotion']['data'] if feeds['emotion']['ok'] else {}
+    rise = feeds['riseFall']['data'] if feeds['riseFall']['ok'] else {}
+    count = len(stocks)
+    if emotion.get('limit_up') != count or rise.get('limit_up') != count:
+        issues.append(f"名单 {count} 只，情绪统计 {emotion.get('limit_up', '—')} 只，涨跌统计 {rise.get('limit_up', '—')} 只")
+    if max((s['boards'] for s in stocks.values()), default=0) != emotion.get('highest'):
+        issues.append('最高板待核对')
+    snapshot = {'ladderComplete':not issues, 'ladderIssues':issues}
+    if times:
+        snapshot.update(stocks=sorted(stocks.values(),key=lambda s:(s['limit_timestamp'],s['code'])),
+                        ladderAsOf=max(times), ladderState='partial' if issues else 'complete')
+    else:
+        snapshot['ladderState'] = 'retained'
+    return snapshot
 
 
 def active_time(current):
@@ -269,7 +321,7 @@ class RefreshEngine:
             if transport:
                 transport.set_deadline(None)
 
-    def _view(self, feeds, previous, day, pool_levels, pool_validated):
+    def _view(self, feeds, previous, day, ladder=None):
         view = copy.deepcopy(previous) if previous.get('date') == day else {
             'date': day, 'market': {}, 'emotion': {}, 'riseFall': {}, 'boards': [], 'stocks': [],
             'drawdowns': [], 'trends': {}, 'source': '开盘啦公开接口'}
@@ -291,10 +343,9 @@ class RefreshEngine:
             else:
                 data = slim(data)
             view[key] = data
-        old_quotes = {r['code']: r.get('quote') or {} for r in view.get('stocks', [])}
-        old_ten_quotes = {r['code']: r.get('quote') or {} for r in previous.get('tenDay', {}).get('rows', [])}
+        old_ten_quotes = {r['code']: r.get('quote') or {} for r in (previous.get('tenDay') or {}).get('rows', [])}
         if view.get('tenDay'):
-            for row in view['tenDay']['rows']:
+            for row in view['tenDay'].get('rows', []):
                 feed = feeds.get('quote_'+row['code'], {})
                 if feed.get('ok'):
                     q = feed['data']
@@ -305,23 +356,10 @@ class RefreshEngine:
             ten_feed = feeds.get('tenDay', {})
             if ten_feed.get('ok'):
                 view['tenDay']['observed_at'] = ten_feed['received_at']
-        if pool_validated:
-            stocks = []
-            for level in pool_levels:
-                for row in feeds[f'pool_{level}']['data']:
-                    raw = row['raw']
-                    price, change, amount = [float(raw[i]) for i in (21, 22, 11)]
-                    if not all(math.isfinite(v) for v in (price, change, amount)) or price <= 0 or amount < 0:
-                        raise SourceError('涨停池价格字段异常')
-                    previous_quote = old_quotes.get(row['code'], {})
-                    q = {'price': price, 'change': change, 'amount': amount, 'source_time': None,
-                         'price_basis': 'current_limit_pool', 'observed_at': feeds[f'pool_{level}']['received_at'],
-                         'reason': previous_quote.get('reason'), 'high': previous_quote.get('high'),
-                         'low': previous_quote.get('low'), 'turnover': previous_quote.get('turnover'),
-                         'detail_source_time': previous_quote.get('detail_source_time') or previous_quote.get('source_time')}
-                    stocks.append({**{k:row[k] for k in ('code','name','boards','limit_time','limit_timestamp','theme','tags')},
-                                   'quote': q})
-            view['stocks'] = sorted(stocks, key=lambda r: (r['limit_timestamp'], r['code']))
+        view.update(copy.deepcopy(ladder) if ladder is not None else
+                    {'ladderState':'pending', 'ladderComplete':False, 'ladderIssues':[]})
+        if not view.get('ladderAsOf'):
+            view['ladderAsOf'] = max((s.get('quote', {}).get('observed_at') or '' for s in view['stocks']), default='') or None
         for row in view.get('stocks', []):
             feed = feeds.get('quote_'+row['code'], {})
             if feed.get('ok'):
@@ -333,6 +371,9 @@ class RefreshEngine:
         trends = {name[6:]: f['data']['raw'] for name, f in feeds.items() if name.startswith('trend_') and f.get('ok')}
         view.setdefault('trends', {}).update(trends)
         statuses = view.setdefault('sectionStatus', {})
+        for name in tuple(statuses):
+            if name.startswith('pool_') and name not in POOL_FEEDS:
+                del statuses[name]
         for name, feed in feeds.items():
             previous_status = statuses.get(name, {})
             item = {k:v for k,v in feed.items() if k != 'data'}
@@ -344,7 +385,6 @@ class RefreshEngine:
         view['hasMarketData'] = has_market_data(view)
         if view['hasMarketData']:
             view['source'] = '开盘啦公开接口'
-        view['ladderComplete'] = bool(pool_validated)
         view['capturedAt'] = stamp()
         view['mode'] = 'progressive_refresh'
         if all(isinstance(view.get(section, {}).get(key), (int, float)) for section, key in
@@ -361,8 +401,8 @@ class RefreshEngine:
         with self.lock:
             previous = copy.deepcopy(self.latest)
             old_feeds = copy.deepcopy(self.feeds) if previous.get('date') == day else {}
-        feeds, futures, levels = {}, {}, None
-        extras_started, pool_validated = False, False
+        feeds, futures = {}, {}
+        ladder = None
         def submit(name, fn):
             futures[self.workers.submit(self._measure, name, fn, deadline)] = name
         source = self.source
@@ -373,6 +413,10 @@ class RefreshEngine:
                              ('boards', lambda: source.fetch_strength_board(day, include_raw=True)),
                              ('drawdowns', lambda: source.fetch_drawdowns(day))]:
                 submit(name, fn)
+            for group in LIMIT_GROUPS:
+                submit(f'pool_{group}', lambda group=group: source.fetch_limit_group(day, group))
+            with self.lock:
+                self.job['total'] += len(LIMIT_GROUPS)
             while futures:
                 finished, _ = wait(futures, return_when=FIRST_COMPLETED)
                 for future in finished:
@@ -391,14 +435,6 @@ class RefreshEngine:
                             self.job['errors'].append(f'{name}: {result["error"]}')
                         elif self.job['first_data_ms'] is None:
                             self.job['first_data_ms'] = round((time.monotonic()-start)*1000)
-                    if name == 'emotion':
-                        highest = result['data']['highest'] if result['ok'] else max(6, previous.get('emotion', {}).get('highest', 0))
-                        levels = list(range(1, highest+1))
-                        for level in levels:
-                            submit(f'pool_{level}', lambda level=level: source.fetch_limit_pool(day, level))
-                        with self.lock:
-                            self.job['total'] += len(levels)
-                            self.job['phase'] = '更新完整梯队'
                     if name == 'tenDay' and result['ok']:
                         known = set(feeds) | set(futures.values())
                         for row in result['data']['rows']:
@@ -407,17 +443,11 @@ class RefreshEngine:
                                 submit('quote_'+code, lambda code=code: source.fetch_quote(code, day))
                                 with self.lock:
                                     self.job['total'] += 1
-                pool_done = levels is not None and all(f'pool_{n}' in feeds for n in levels)
-                if pool_done and not extras_started:
-                    extras_started = True
-                    emotion = feeds['emotion']
-                    rows = [r for n in levels for r in (feeds[f'pool_{n}']['data'] or []) if feeds[f'pool_{n}']['ok']]
-                    pool_validated = (emotion['ok'] and all(feeds[f'pool_{n}']['ok'] for n in levels)
-                        and len(rows) == len({r['code'] for r in rows}) == emotion['data']['limit_up']
-                        and max((r['boards'] for r in rows), default=0) == emotion['data']['highest'])
-                    if not pool_validated:
-                        with self.lock:
-                            self.job['errors'].append('梯队完整性未通过，保留旧名单和原始时间')
+                if ladder is None and 'emotion' in feeds and 'riseFall' in feeds and POOL_FEEDS.issubset(feeds):
+                    ladder = ladder_snapshot(feeds, previous.get('stocks', []) if previous.get('date') == day else [])
+                    rows = ladder.get('stocks', [])
+                    with self.lock:
+                        self.job['errors'].extend(ladder['ladderIssues'])
                     # Complete current prices already come from the bulk pool. Only core details need individual requests.
                     codes = [r['code'] for r in sorted(rows, key=lambda r: (-r['boards'],r['limit_timestamp']))[:4]]
                     if self.selected and self.selected in {r['code'] for r in rows} and self.selected not in codes:
@@ -433,21 +463,15 @@ class RefreshEngine:
                         self.job['phase'] = '补充核心盘口与分时'
                 if 'boards' in feeds and feeds['boards']['ok'] and not any(n.startswith('trend_') for n in feeds) and not any(n.startswith('trend_') for n in futures.values()):
                     # Queue trends after prices, keeping the ladder on the critical path.
-                    if extras_started:
+                    if ladder is not None:
                         for row in feeds['boards']['data'][:3]:
                             submit('trend_'+row['code'], lambda code=row['code']: source.fetch_sector_trend(code, day))
                         with self.lock:
                             self.job['total'] += min(3, len(feeds['boards']['data']))
                 if now().date().isoformat() != day:
                     raise SourceError('采集跨日，本轮不发布')
-                if pool_validated and feeds.get('riseFall', {}).get('ok'):
-                    if feeds['riseFall']['data']['limit_up'] != feeds['emotion']['data']['limit_up']:
-                        pool_validated = False
-                        with self.lock:
-                            if '跨接口涨停总数不一致' not in self.job['errors']:
-                                self.job['errors'].append('跨接口涨停总数不一致')
-                current_view = self._view(feeds, previous, day, levels or [], pool_validated)
-                core_ready = all(feeds.get(n, {}).get('ok') for n in ('emotion','market','riseFall','boards')) and pool_validated
+                current_view = self._view(feeds, previous, day, ladder)
+                core_ready = current_view['ladderComplete'] and all(feeds.get(n, {}).get('ok') for n in ('emotion','market','riseFall','boards'))
                 if core_ready:
                     with self.lock:
                         if self.job['core_ms'] is None:
@@ -471,7 +495,7 @@ class RefreshEngine:
                 self.revision += 1
                 self.job.update(state='degraded' if self.job['errors'] else 'complete',
                                 phase='更新完成', elapsed_ms=elapsed, metrics=metrics, archive_revision=revision)
-                if pool_validated:
+                if view['ladderComplete']:
                     self.verified_day = day
         except Exception as exc:
             # Unfinished worker requests retain their deadline. Do not allow the next job to overlap them.
@@ -574,6 +598,12 @@ root.addEventListener('kpl-recent-ranking',event=>{
   }
 });
 root.addEventListener('kpl-refresh-data',event=>{
+  if(D.date!==event.detail.date){
+    state.theme='全市场';
+    state.search='';
+    $('[data-board-search]').value='';
+    $('.kt-tape-markets input[value="全部"]').checked=true;
+  }
   D=event.detail;
   sorted=D.stocks.slice().sort((a,b)=>a.limit_timestamp-b.limit_timestamp||a.code.localeCompare(b.code));
   counts={};D.stocks.forEach(r=>counts[r.theme]=(counts[r.theme]||0)+1);
@@ -590,7 +620,7 @@ root.addEventListener('kpl-refresh-data',event=>{
     (names[n]||n)+' '+(s.ok?'成功':'未更新')+' · 检查 '+clock(s.checked_at||s.received_at)+
     ' · 上次成功 '+clock(s.last_success_at||(s.ok?s.received_at:null))+' · 行情时刻 '+clock(s.source_time)
   ).join('；');
-  $('[data-source-note]').textContent='涨停股价格、涨幅和成交额取自本轮涨停池；10日榜新增个股取自独立盘口，盘口信息单独标明来源时间。'+times;
+  $('[data-source-note]').textContent=poolCaption()+'。涨停股价格、涨幅和成交额对应名单采样时刻，补充盘口单独计时。'+times;
   metrics();renderLoss();render();
 });
 metrics();renderLoss();render();''')

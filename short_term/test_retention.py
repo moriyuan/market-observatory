@@ -283,7 +283,7 @@ def test_incomplete_first_round_remains_explicitly_empty(tmp_path, monkeypatch):
     archive = preview.SnapshotArchive(tmp_path/'history.sqlite3')
     engine = preview.RefreshEngine(archive, {'date':'2020-01-01'}, Fake())
     try:
-        view = engine._view({}, {'date':'2026-11-23'}, '2026-11-24', [], False)
+        view = engine._view({}, {'date':'2026-11-23'}, '2026-11-24')
         assert view['noData']
         archive.save(view['date'],'test','',{},view,{})
         restored, _ = archive.restore(view['date'])

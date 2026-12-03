@@ -128,9 +128,12 @@ def cycle_track(db, day, notes, nodes):
         indices[d][symbol] = change
     start_carriers = nodes[0][1]["node"].get("carriers", []) if nodes else []
     days = []
-    for d, previous in db.execute(
+    for d, previous, up, down, limit_up, limit_down in db.execute(
         """
-        SELECT s.day,e.day FROM sessions s LEFT JOIN session_edges e ON e.following=s.day
+        SELECT s.day,e.day,json_extract(f.body,'$.up'),json_extract(f.body,'$.down'),
+               json_extract(f.body,'$.limit_up'),json_extract(f.body,'$.limit_down')
+        FROM sessions s LEFT JOIN session_edges e ON e.following=s.day
+        LEFT JOIN facts f ON f.day=s.day
         WHERE s.day BETWEEN ? AND ? ORDER BY s.day""",
         (first, day),
     ):
@@ -176,6 +179,7 @@ def cycle_track(db, day, notes, nodes):
                 leaders=n.get("leaders", ""),
                 themes=themes,
                 indices=indices[d],
+                breadth=dict(up=up, down=down, limit_up=limit_up, limit_down=limit_down),
             )
         )
     return dict(start=start, days=days)

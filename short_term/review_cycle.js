@@ -1,6 +1,7 @@
 const cycleTimeline = (() => {
     const lane = $('cycleDays');
-    const indices = [['sh000001', '上证'], ['sz399001', '深成'], ['sz399006', '创业板']];
+    const indices = [['sh000001', '上证'], ['sz399001', '深成'], ['sz399006', '创业板'], ['sh000688', '科创50']];
+    const breadth = [['up', '上涨家数'], ['down', '下跌家数'], ['limit_up', '涨停家数'], ['limit_down', '跌停家数']];
     const states = ['启动', '延续', '主升', '分歧', '回流', '高潮', '退潮', '轮动'];
     const detailPanel = $('archiveDetail');
     const picker = $('archivePicker'), toggle = $('archiveToggle'), status = $('cycleMeta');
@@ -36,15 +37,29 @@ const cycleTimeline = (() => {
             '</span></div><small>' + metrics.join(' · ') + '</small>' + leaders + '</li>';
     }
 
+    function marketRows(d) {
+        function cell(name, text, direction) {
+            const color = direction > 0 ? 'cycle-gain' : direction < 0 ? 'cycle-loss' : '';
+            return '<div><dt>' + name + '</dt><dd class="' + color + '">' + text + '</dd></div>';
+        }
+        const indexRow = indices.map(([symbol, name]) => {
+            const value = d.indices?.[symbol];
+            return cell(name, signed(value), value);
+        }).join('');
+        const countRow = breadth.map(([key, name]) => {
+            const value = d.breadth?.[key];
+            if (!Number.isInteger(value) || value < 0) return cell(name, '待补', 0);
+            return cell(name, num(value), key.endsWith('down') ? -value : value);
+        }).join('');
+        return '<div class="cycle-market">' +
+            '<dl class="cycle-indices" aria-label="指数收盘涨跌幅" title="上证指数、深证成指、创业板指、科创50 · 收盘相对昨收">' + indexRow + '</dl>' +
+            '<dl class="cycle-breadth" aria-label="全市场收盘家数" title="全市场 · 当日收盘归档">' + countRow + '</dl></div>';
+    }
+
     function card(d, start, selected) {
         const url = '?day=' + encodeURIComponent(d.day) + '&amp;cycle=' + encodeURIComponent(start) + '#dailyJournal';
         const date = d.day.slice(5).replace('-', '/');
         const weekday = '日一二三四五六'[new Date(d.day + 'T12:00:00Z').getUTCDay()];
-        const indexRow = indices.map(([symbol, name]) => {
-            const value = d.indices[symbol];
-            return '<div><dt>' + name + '</dt><dd class="' + (value > 0 ? 'cycle-gain' : value < 0 ? 'cycle-loss' : '') +
-                '">' + signed(value) + '</dd></div>';
-        }).join('');
         return '<li class="cycle-stop' + (d.day === selected ? ' is-current' : '') + (d.day === start ? ' is-start' : '') +
             '"><article><header><a data-cycle-day="' + d.day + '" href="' + url + '" aria-label="复盘 ' + d.day + '">' +
             '<time datetime="' + d.day + '">' + date + '</time> <small>周' + weekday + '</small></a><span>' +
@@ -56,7 +71,7 @@ const cycleTimeline = (() => {
             '<button class="edit-card-day" data-edit-journal="' + d.day + '">编辑这一天</button><ul class="day-themes">' +
             (d.themes.map(themeRow).join('') || '<li class="empty">当日题材待补</li>') + '</ul>' +
             (d.leaders ? '<p class="manual-leader">人工龙头' + (d.legacy_draft ? '（草稿）' : '') + '　' + safe(d.leaders) + '</p>' : '') +
-            '<dl class="cycle-indices" title="上证指数、深证成指、创业板指 · 收盘相对昨收">' + indexRow + '</dl></article></li>';
+            marketRows(d) + '</article></li>';
     }
 
     function controls() {
@@ -212,7 +227,7 @@ const cycleTimeline = (() => {
                     lane.append(fresh);
                     continue;
                 }
-                for (const selector of ['.day-themes','.cycle-indices']) {
+                for (const selector of ['.day-themes','.cycle-market']) {
                     const prior=existing.querySelector(selector), updated=fresh.querySelector(selector);
                     if (prior.innerHTML===updated.innerHTML) continue;
                     const expandedThemes=new Set([...prior.querySelectorAll('details[open]')].map(detail=>

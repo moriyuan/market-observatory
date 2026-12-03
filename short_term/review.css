@@ -259,7 +259,7 @@ section header>span,
 .day-themes { list-style: none; margin: 0; padding: 0; }
 @media (min-width: 900px) {
     .cycle-stop:only-child .day-themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-    .cycle-stop:only-child .cycle-indices { width: min(100%, 450px); }
+    .cycle-stop:only-child .cycle-market { width: min(100%, 450px); }
 }
 .day-themes > li { padding: 7px 0; border-top: 1px solid var(--line); }
 .day-themes small { display: block; line-height: 1.55; }
@@ -267,9 +267,14 @@ section header>span,
 .day-theme { flex-wrap: wrap; }
 .day-theme span { color: var(--soft); }
 .day-themes details { font-size: 12px; padding: 0; }
-.cycle-indices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; border-top: 1px solid var(--line); margin: auto 0 0; padding-top: 8px; }
-.cycle-indices dt { font-size: 11px; color: var(--soft); }
-.cycle-indices dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.cycle-market { margin-top: auto; container-type: inline-size; }
+.cycle-market dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; border-top: 1px solid var(--line); margin: 0; padding-top: 8px; }
+.cycle-market dl + dl { margin-top: 8px; }
+.cycle-market dt { font-size: clamp(11px, 4.7cqi, 12px); color: var(--soft); }
+.cycle-market dd { margin: 2px 0 0; font-size: clamp(12px, 5.3cqi, 15px); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@container (max-width: 215px) {
+    .cycle-market dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .cycle-gain { color: var(--ui-up,#ff9891); }
 .cycle-loss { color: var(--ui-down,#87d4b2); }
 .twocol.journal { grid-template-columns:minmax(300px, .85fr) minmax(0, 2.15fr); }
@@ -307,7 +312,7 @@ section header>span,
     .twocol.journal { grid-template-columns:minmax(0,1fr); }
 }
 @media (max-width: 600px) {
-    .cycle-stop { flex-basis: min(86%, 345px); }
+    .cycle-stop { flex-basis: min(100%, clamp(250px, 86%, 345px)); }
 }
 
 .warm {

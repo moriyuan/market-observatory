@@ -901,6 +901,7 @@ def test_cycle_cards_follow_confirmed_starts_and_owner(client):
     assert track["start"] == DAYS[4]
     a, b = track["days"]
     assert [a["day"], b["day"]] == [DAYS[4], DAYS[5]]
+    assert a["breadth"] == dict(up=4000, down=300, limit_up=2, limit_down=0)
     assert a["tags"] == ["拐点", "分歧"] and a["leaders"] == "人工龙头"
     chip, manual = a["themes"]
     assert (
@@ -918,6 +919,7 @@ def test_cycle_cards_follow_confirmed_starts_and_owner(client):
     assert view(client, DAYS[4])["cycle"]["start"] == DAYS[4]
     # An archived trading day with no close facts remains visible after crossing the month.
     missing = view(client, DAYS[6])["cycle"]["days"][-1]
+    assert all(value is None for value in missing["breadth"].values())
     assert (
         missing["day"] == DAYS[6]
         and missing["indices"] == {}
@@ -945,6 +947,35 @@ def test_cycle_index_pair_requires_matching_symbol_and_verified_prior():
     bars.append(bars[0])
     with pytest.raises(ValueError):
         closing_rows(packet, symbol, [])
+
+
+def test_daily_index_sync_fills_star50_gaps_without_replacing_older_closes(client, monkeypatch):
+    from types import SimpleNamespace
+    from . import review_indices
+
+    store = client.app.state.short_term.review
+    with store.connect() as db:
+        db.execute("INSERT INTO review_indices VALUES(?,?,?,?,?)", (DAYS[1], "sh000688", 104, 100, 4))
+        fact = store.get(db, "facts", DAYS[2])
+        fact.update(complete=False, limit_up=53, down=None)
+        store.put(db, "facts", DAYS[2], fact)
+
+    requests = {}
+    def get(url, params, timeout):
+        symbol, _, first, last, count, _ = params["param"].split(",")
+        requests[symbol] = int(count)
+        bars = [[day, None, 100+i] for i, day in enumerate(DAYS) if first <= day <= last]
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"code":0, "data":{symbol:{"day":bars}}})
+
+    monkeypatch.setattr(review_indices.requests, "get", get)
+    review_indices.archive_indices(store, DAYS[3], 1, fill_gaps=True)
+    assert requests["sh000688"] == 3
+    days = {d["day"]:d for d in view(client, DAYS[3])["cycle"]["days"]}
+    assert days[DAYS[1]]["indices"]["sh000688"] == 4
+    assert days[DAYS[2]]["indices"]["sh000688"] == 0.99
+    assert days[DAYS[2]]["breadth"] == dict(up=4000, down=None, limit_up=53, limit_down=0)
+    review_indices.archive_indices(store, DAYS[3], 1, fill_gaps=True)
+    assert set(requests.values()) == {2}
 
 
 def test_archive_migration_split_revoke_and_private_history(client):

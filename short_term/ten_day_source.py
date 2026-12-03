@@ -58,25 +58,10 @@ class PreviewSource(KaipanlaSource):
 
     @checked
     def fetch_completed_limit_group(self, day, group):
-        # Historical endpoint uses PidType=5 for ALL five-board-and-higher stocks.
-        if not 1<=group<=5 or day>datetime.now(TZ).date().isoformat():
+        if day>datetime.now(TZ).date().isoformat():
             raise SourceError('历史分组或日期无效')
-        def fetch(index):
-            return self._post('https://apphis.longhuvip.com/w1/api/index.php',{
-                'c':'HisHomeDingPan','a':'DailyLimitPerformance','Day':day,'Index':index,
-                'st':self.page_size,'Order':0,'Type':4,'PidType':group,'apiv':'w31','VerSion':'5.7.0.12'})
-        def extract(payload):
-            source_date(payload['info'][1],day)
-            return payload['info'][0]
-        raw=self._pages(fetch,extract)
-        rows=[]
-        for r in raw:
-            boards=int(r[15])
-            if (group<5 and boards!=group) or (group==5 and not 5<=boards<=30):
-                raise SourceError('历史分组与实际连板高度不符')
-            source_date(datetime.fromtimestamp(int(r[4]),TZ).date().isoformat(),day)
-            rows.append({'code':code_value(r[0]),'name':str(r[1]),'boards':boards})
-        return rows
+        rows = self._fetch_limit_group(day, group, historical=True)
+        return [{k: row[k] for k in ('code', 'name', 'boards')} for row in rows]
 
     @checked
     def fetch_ten_day_leaders(self, day):

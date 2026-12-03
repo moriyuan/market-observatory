@@ -8,7 +8,7 @@ import requests
 from .clock import TZ
 from .review_store import valid_day
 
-SYMBOLS = ("sh000001", "sz399001", "sz399006")
+SYMBOLS = ("sh000001", "sz399001", "sz399006", "sh000688")
 URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
 
 
@@ -35,7 +35,7 @@ def closing_rows(packet, symbol, sessions):
     return rows
 
 
-def archive_indices(store, end, count):
+def archive_indices(store, end, count, *, fill_gaps=False):
     clock = datetime.now(TZ)
     with store.connect() as db:
         sessions = db.execute(
@@ -48,22 +48,32 @@ def archive_indices(store, end, count):
                 clock.date().isoformat(),
                 clock.date().isoformat(),
                 clock.hour >= 15,
-                count,
+                max(count, 250) if fill_gaps else count,
             ),
         ).fetchall()
+        stored = set()
+        if fill_gaps and sessions:
+            stored = {(day, symbol) for day, symbol in db.execute(
+                "SELECT day,symbol FROM review_indices WHERE day BETWEEN ? AND ?",
+                (sessions[-1][0], sessions[0][0]),
+            )}
     if not sessions:
         return
     errors = []
     for symbol in SYMBOLS:
         try:
-            first, last = sessions[-1][1], sessions[0][0]
+            # Always refresh the requested closes. Extend a daily request only for missing pairs.
+            wanted = [pair for i, pair in enumerate(sessions)
+                      if i < count or (pair[0], symbol) not in stored]
+            first, last = wanted[-1][1], wanted[0][0]
+            span = sessions.index(wanted[-1]) + 2
             response = requests.get(
                 URL,
-                params={"param": f"{symbol},day,{first},{last},{len(sessions) + 1},"},
+                params={"param": f"{symbol},day,{first},{last},{span},"},
                 timeout=(5, 15),
             )
             response.raise_for_status()
-            rows = closing_rows(response.json(), symbol, sessions)
+            rows = closing_rows(response.json(), symbol, wanted)
             with store.connect() as db:
                 db.executemany(
                     """INSERT INTO review_indices VALUES(?,?,?,?,?)
@@ -71,8 +81,8 @@ def archive_indices(store, end, count):
                        previous_close=excluded.previous_close,change=excluded.change
                        WHERE close!=excluded.close OR previous_close!=excluded.previous_close OR change!=excluded.change""", rows
                 )
-            if len(rows) < len(sessions):
-                errors.append(f"{symbol} 仅覆盖 {len(rows)}/{len(sessions)} 日")
+            if len(rows) < len(wanted):
+                errors.append(f"{symbol} 仅覆盖 {len(rows)}/{len(wanted)} 日")
         except (
             requests.RequestException,
             KeyError,

@@ -26,10 +26,10 @@ def test_partial_new_day_never_inherits_yesterday_and_empty_days_restore_last_va
     engine.archive.save(yesterday,'test','',{},previous,{})
     feed={'ok':True, 'data':{'values':{'SZJS':12,'XDJS':34}}, 'received_at':today.isoformat()+'T09:31:00+08:00'}
     day=today.isoformat()
-    partial=engine._view({'market':feed},previous,day,[],False)
+    partial=engine._view({'market':feed},previous,day)
     assert partial['hasMarketData'] and partial['noData'] and partial['date']==day
     assert partial['market']['SZJS']==12 and not partial['riseFall'] and not partial['stocks']
-    empty=engine._view({},previous,day,[],False)
+    empty=engine._view({},previous,day)
     assert empty['noData'] and not empty['hasMarketData']
     engine.archive.save(day,'test','',{},empty,{})
     cold=preview.RefreshEngine(engine.archive,{},Fake())

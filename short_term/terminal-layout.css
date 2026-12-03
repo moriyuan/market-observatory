@@ -62,6 +62,7 @@
 #kpl-today .kt-ladder {align-items:start;overflow-anchor:none}
 #kpl-today .kt-tier {min-height:100%}
 #kpl-today .kt-tape {display:block;position:relative;overflow-anchor:none}
+#kpl-today .kt-tape-item {grid-template-columns:8ch minmax(0,1fr) auto}
 #kpl-today .kt-tape-markets {
   display:flex; flex-wrap:wrap; gap:5px; flex:none;
   min-width:0; margin:0; border:0; padding:0 12px 10px;

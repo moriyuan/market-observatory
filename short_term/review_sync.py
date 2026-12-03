@@ -80,6 +80,15 @@ def close_facts(view):
     stamp = datetime.fromisoformat(view["capturedAt"]).astimezone(TZ)
     if stamp.date().isoformat() != day or stamp.hour < 15 or view.get("noData"):
         raise ValueError("尚无当日收盘快照")
+    if view.get("ladderState") in ("retained", "pending"):
+        raise ValueError("本轮未获得收盘涨停池")
+    pool_at = view.get("ladderAsOf") or max(
+        ((s.get("quote") or {}).get("observed_at") or "" for s in view.get("stocks", [])), default=""
+    )
+    if pool_at:
+        sampled = datetime.fromisoformat(pool_at).astimezone(TZ)
+        if sampled.date() != stamp.date() or sampled.hour < 15:
+            raise ValueError("涨停池采样早于当日收盘")
     stocks = []
     for s in view.get("stocks", []):
         quote = s.get("quote") or {}
@@ -118,13 +127,20 @@ def close_facts(view):
     )
 
 
-def ingest(store, fact, ranking=None, *, fill_only=False):
+def ingest(store, fact, ranking=None, *, fill_only=False, partial_frame=False):
     day = fact["date"]
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         if fill_only and store.get(db, "facts", day):
             return
         old = store.get(db, "facts", day, {})
+        if partial_frame and old:
+            if old.get("complete") or not fact.get("at") or fact["at"] < (old.get("at") or ""):
+                return
+            prior_codes = {s["code"] for s in old.get("stocks", [])}
+            new_codes = {s["code"] for s in fact["stocks"]}
+            if not prior_codes < new_codes:
+                return
         fact = {**{k: v for k, v in old.items() if k.startswith(("legacy_", "kline_", "leaders_")) or k == "emotion_pool"}, **fact}
         store.put(db, "facts", day, fact)
         store.calendar(db, fact.get("calendar", []))
@@ -211,10 +227,7 @@ def ingest_archive(store, root):
                 if fact["complete"]:
                     ingest(store, fact, view.get("tenDay"))
                     break
-                with store.connect() as db:
-                    prior = store.get(db, "facts", day, {})
-                if not prior:
-                    ingest(store, fact, view.get("tenDay"))
+                ingest(store, fact, view.get("tenDay"), partial_frame=True)
     if days:
         with store.connect() as db:
             db.execute(
@@ -613,8 +626,9 @@ def run(
     if index_days and (days or latest):
         archive_indices(store, max(days) if days else latest, index_days)
     elif market:
+        end = max(days, default=None)
         for d in days:
-            archive_indices(store, d, 1)
+            archive_indices(store, d, 1, fill_gaps=d == end)
     if errors:
         raise RuntimeError(" / ".join(errors))
 

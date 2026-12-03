@@ -130,3 +130,47 @@ test('partial-day metric cards distinguish unknown from verified zero',()=>{
   D.sectionStatus.drawdowns={ok:true}; vm.runInContext('metrics()',ctx);
   assert.match(target.innerHTML,/kt-big kt-down">0</);
 });
+
+test('tape preserves every timed row and distinguishes filters, cached lists and unknown counts', () => {
+  const template = fs.readFileSync(require.resolve('./terminal-template.html'), 'utf8');
+  const caption = template.slice(template.indexOf('function poolCaption()'), template.indexOf('function updateTapeRows('));
+  const render = template.slice(template.indexOf('function renderTape()'), template.indexOf('function renderDetail()'));
+  const fields = new Map();
+  function field(key) {
+    if (!fields.has(key)) fields.set(key, {setAttribute() {}});
+    return fields.get(key);
+  }
+  const options = ['全部','主板','创业板','北交所'].map(value => ({
+    value, parentElement: {querySelector: () => field(value)}
+  }));
+  const D = {date:'2026-12-01', ladderComplete:true, stocks:[], riseFall:{limit_up:53}};
+  for (let i=0; i<53; i++) {
+    D.stocks.push({code:String(600000+i), name:'测试股票', theme:'主题', boards:i===52?6:1,
+      limit_time:'09:57:21', listing_market:i%2?'创业板':'主板'});
+  }
+  const ctx = vm.createContext({D, $:field, esc:String, state:{theme:'全市场'},
+    root:{querySelectorAll:()=>options}, filtered:()=>D.stocks.slice(),
+    updateTapeRows:html=>{field('rows').html=html;}});
+  vm.runInContext(caption+render, ctx);
+  const selected = field('.kt-tape-markets input:checked');
+  function show(market) {
+    selected.value = market;
+    vm.runInContext('renderTape()',ctx);
+    return Array.from(field('rows').html.matchAll(/data-stock="(\d+)"/g), m=>m[1]);
+  }
+  assert.deepEqual(show('全部'),D.stocks.map(s=>s.code));
+  assert.deepEqual(show('创业板'),D.stocks.filter(s=>s.listing_market==='创业板').map(s=>s.code));
+  assert.match(field('[data-tape-count]').textContent,/26 只 \/ 名单 53 只/);
+  D.stocks = D.stocks.slice(0,15);
+  Object.assign(D,{ladderComplete:false,ladderState:'retained',ladderAsOf:'2026-12-01T09:32:02+08:00'});
+  show('全部');
+  assert.match(field('[data-tape-coverage]').textContent,/上次名单 15 只（09:32:02）.*涨跌统计 53 只/);
+  assert.equal(field('北交所').textContent,'—');
+  D.stocks = [];
+  show('全部');
+  assert.equal(field('[data-tape-count]').textContent,'—');
+  D.ladderComplete = true;
+  show('全部');
+  assert.equal(field('北交所').textContent,0);
+  assert.match(field('[data-tape-count]').textContent,/显示 0 只/);
+});

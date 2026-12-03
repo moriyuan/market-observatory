@@ -28,7 +28,8 @@ class Fake:
         if self.fail:raise preview.SourceError('temporary board error')
         return [{'code':'801001','name':'芯片','strength':99,'change':1,'rank':1}]
     def fetch_drawdowns(self,day):return {'rows':[]}
-    def fetch_limit_pool(self,day,level):
+    def fetch_limit_group(self,day,level):
+        if level != 1: return []
         raw=[None]*23
         raw[21],raw[22],raw[11]=10,10,100000
         return [{'code':'600001','name':'甲','boards':1,'limit_timestamp':1,'limit_time':'09:30:00',
@@ -80,6 +81,38 @@ def test_bulk_prices_publish_before_optional_details(engine):
     assert stock['quote']['price_basis']=='current_limit_pool'
     assert stock['quote']['source_time'] is None
     assert stock['quote']['detail_source_time'] is not None
+
+
+def test_live_high_streaks_share_one_bucket_and_keep_actual_heights(engine, monkeypatch):
+    day = preview.now().date().isoformat()
+    source = preview.KaipanlaSource()
+    requested = []
+    timestamp = int(preview.now().timestamp())
+    def post(url, payload):
+        group = payload['PidType']
+        assert 1 <= group <= 5
+        requested.append(group)
+        rows = []
+        if group == 5 and payload['Index'] == 0:
+            for code, height in [('600555', 5), ('000158', 6), ('600888', 8)]:
+                row = [0] * 23
+                row[0],row[1],row[4],row[15],row[21] = code,code,timestamp,height,10
+                rows.append(row)
+        return {'info':[rows,day]}
+    monkeypatch.setattr(source, '_post', post)
+    monkeypatch.setattr(engine.source, 'fetch_limit_group', source.fetch_limit_group)
+    monkeypatch.setattr(engine.source, 'fetch_emotion', lambda _: {'highest':8,'limit_up':3,'temperature':50})
+    monkeypatch.setattr(engine.source, 'fetch_rise_fall', lambda _: {'limit_up':3})
+    try:
+        engine.request()
+        complete(engine)
+        view = engine.data()['data']
+        assert set(requested) == {1,2,3,4,5}
+        assert view['ladderComplete'] and view['ladderAsOf'].startswith(day)
+        assert {s['code']:s['boards'] for s in view['stocks']} == {'600555':5,'000158':6,'600888':8}
+        assert [s['code'] for s in source.fetch_limit_pool(day,6)] == ['000158']
+    finally:
+        source.close()
 
 
 def test_failed_module_preserves_old_values_and_status(engine):

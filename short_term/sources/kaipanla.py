@@ -87,7 +87,7 @@ class KaipanlaSource(SourceClient):
         return self._post(_RT, {'c': controller, 'a': action, **params})
 
     @checked
-    def _pages(self, fetch, extract, *, total_field=None, page_count=False):
+    def _pages(self, fetch, extract, *, total_field=None, page_count=False, require_empty=False):
         rows, seen, offset, expected_total = [], set(), 0, None
         for _ in range(self.max_pages):
             payload = fetch(offset)
@@ -121,7 +121,7 @@ class KaipanlaSource(SourceClient):
                     raise SourceError('分页结果与总数不一致')
                 if offset == expected_total:
                     return rows
-            elif len(page) < self.page_size:
+            elif not page or (not require_empty and len(page) < self.page_size):
                 return rows
         raise SourceError('分页超过安全上限，结果未完整')
 
@@ -296,23 +296,33 @@ class KaipanlaSource(SourceClient):
     def fetch_limit_pool(self, day, level):
         if not 1 <= level <= 30:
             raise SourceError('梯队级别超出有效范围')
-        historical = day < datetime.now(TZ).date().isoformat()
+        return [row for row in self.fetch_limit_group(day, min(level, 5)) if row['boards'] == level]
+
+    @checked
+    def fetch_limit_group(self, day, group):
+        """DailyLimitPerformance groups 1–4 are exact; group 5 contains all higher streaks."""
+        return self._fetch_limit_group(day, group, historical=day < datetime.now(TZ).date().isoformat())
+
+    def _fetch_limit_group(self, day, group, *, historical):
+        if not 1 <= group <= 5:
+            raise SourceError('涨停池分组超出有效范围')
         def fetch(index):
             return self._post(_HIS if historical else _RT, {'c': 'HisHomeDingPan' if historical else 'HomeDingPan',
                 'a': 'DailyLimitPerformance', 'Day': day, 'Index': index, 'st': self.page_size,
-                'Order': 0, 'Type': 4, 'PidType': level,
+                'Order': 0, 'Type': 4, 'PidType': group,
                 'apiv': 'w31' if historical else 'w47', 'VerSion': '5.7.0.12' if historical else '6.2.20.2'})
         def extract(payload):
             source_date(payload['info'][1], day)
             return payload['info'][0]
-        raw = self._pages(fetch, extract)
+        raw = self._pages(fetch, extract, require_empty=True)
         rows = []
         for r in raw:
-            if len(r) < 16 or int(r[15]) != level:
+            boards = int(r[15])
+            if isinstance(r[15], bool) or float(r[15]) != boards or not 1 <= boards <= 30 or min(boards, 5) != group:
                 raise SourceError('涨停股所属梯队不符')
             stamp = datetime.fromtimestamp(int(r[4]), TZ)
             source_date(stamp.date().isoformat(), day)
-            rows.append({'code': r[0], 'name': r[1], 'boards': level,
+            rows.append({'code': r[0], 'name': r[1], 'boards': boards,
                          'limit_time': stamp.strftime('%H:%M:%S'),
                          'limit_timestamp': int(r[4]), 'theme': r[5], 'tags': r[12], 'raw': r})
         rows.sort(key=lambda r: (r['limit_timestamp'], r['code']))

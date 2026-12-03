@@ -256,6 +256,8 @@ def page(request: Request, day: date | None = None):
     )
     for slot, file in [
         ("REVIEW_STYLE", "review.css"),
+        ("REVIEW_DESK", "review_desk.css"),
+        ("REVIEW_WORKBENCH", "review_workbench.js"),
         ("REVIEW_CHARTS", "review_charts.js"),
         ("REVIEW_CYCLE", "review_cycle.js"),
         ("REVIEW_CHOICES", "review_choices.js"),

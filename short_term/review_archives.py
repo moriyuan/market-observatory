@@ -12,10 +12,12 @@ from .terminal import now
 def directory(db, owner):
     records = db.execute(
         """
-        SELECT a.start,a.active,substr(d.body,1,120) AS excerpt,coalesce(d.rev,0) AS revision
+        SELECT a.start,a.active,substr(d.body,1,120) AS excerpt,coalesce(d.rev,0) AS revision,
+          substr(json_extract(o.fields,'$.mainline'),1,120) AS headline
         FROM cycle_archives a LEFT JOIN cycle_descriptions d
           ON a.owner=d.owner AND a.start=d.start AND d.rev=(SELECT MAX(v.rev) FROM cycle_descriptions v
               WHERE v.owner=a.owner AND v.start=a.start)
+        LEFT JOIN cycle_overviews o ON o.owner=a.owner AND o.start=a.start AND o.rev=d.rev
         WHERE a.owner=? ORDER BY a.start DESC""",
         (owner,),
     ).fetchall()
@@ -50,6 +52,7 @@ def directory(db, owner):
                 end=end,
                 status=status,
                 name=start.replace("-", ".") + "周期",
+                headline=row["headline"] or "",
                 excerpt=row["excerpt"] or "",
                 revision=row["revision"],
             )

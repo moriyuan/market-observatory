@@ -43,8 +43,7 @@ main {
     margin-bottom: 12px
 }
 
-.review-toolbar, .review-links, .chart-range { display:flex; align-items:center; flex-wrap:wrap; }
-.review-toolbar { justify-content:space-between; gap:6px 16px; border-block:1px solid var(--line); margin:0 0 12px; }
+.review-links, .chart-range { display:flex; align-items:center; flex-wrap:wrap; }
 .review-links { gap:2px 20px; }
 .review-links a { display:inline-flex; align-items:center; min-height:44px; color:var(--mint); font-weight:600; text-decoration:none; }
 .review-links a:hover, .review-links a:focus-visible { text-decoration:underline; text-underline-offset:4px; }
@@ -192,17 +191,10 @@ section header>span,
 .archive-tools label, .archive-tools select { margin:0; }
 .archive-tools select { width:auto; max-width:100%; min-height:40px; }
 .archive-tools button { min-height:40px; }
-.archive-summary:not([hidden]) {
-    display:flex; align-items:center; justify-content:space-between; gap:10px 20px;
-    border-top:1px solid var(--line); padding-top:14px; flex-wrap:wrap;
-}
-.archive-summary > div:first-child { min-width:0; flex:1 1 240px; }
-.archive-identity h3 { font-size:18px; font-variant-numeric:tabular-nums; }
 #archiveStatus { font-size:12px; color:var(--soft); }
 #archiveStatus[data-current=true] { color:var(--mint); }
 #archiveRange, #descriptionStamp { color:var(--soft); font-size:12px; font-variant-numeric:tabular-nums; }
 #archiveExcerpt { margin-top:4px; overflow-wrap:anywhere; }
-#archiveSummary:has([aria-expanded="true"]) #archiveExcerpt { display:none; }
 #archiveToggle { color:var(--mint); border-color:var(--ui-edge); }
 #archiveDetail { padding: 15px 10px; }
 .archive-section-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
@@ -450,8 +442,11 @@ section header>span,
     #nodePool { contain:size; min-height:0; flex:1; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); }
     #nodePool .tablebox { max-height:none; }
 }
-.day-reading { min-width:0; border-top:2px solid var(--mint); }
-.day-reading > header { align-items:baseline; margin-bottom:18px; }
+.daily-review > section > header { min-height:32px; }
+#dailyContent { overflow-wrap:anywhere; }
+@media (min-width:701px) {
+    #dailyContent { max-height:clamp(320px,50vh,560px); overflow-y:auto; scrollbar-gutter:stable; }
+}
 .day-reading > header > div { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 14px; }
 #journalDate { color:var(--soft); font-size:13px; font-variant-numeric:tabular-nums; }
 .calendar-key { display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; }
@@ -632,39 +627,7 @@ html:has(#curveDialog[open]) { overflow:hidden; scrollbar-gutter:stable; }
     .curve-tip .dim-pair { gap: 5px; }
 }
 
-.themes {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px
-}
 
-.theme {
-    background: var(--ui-raised,#151d20);
-    border: 1px solid var(--line);
-    border-top: 3px solid var(--ui-accent,#83beab);
-    border-radius: 5px;
-    padding: 13px
-}
-
-.theme h3 {
-    font-size: 19px;
-    display: inline
-}
-
-.theme strong {
-    font-size: 25px;
-    font-variant-numeric: tabular-nums
-}
-
-.theme p,
-.theme small {
-    display: block;
-    margin: 6px 0
-}
-
-.theme .actions {
-    margin-top: 10px
-}
 
 .foot {
     margin-top: 8px
@@ -1215,9 +1178,7 @@ button.link {
 }
 
 @media(max-width:900px) {
-    .themes {
-        gap: 6px
-    }
+
 
     .charts,
     .twocol {
@@ -1228,16 +1189,13 @@ button.link {
         padding: 12px
     }
 
-    .theme {
-        padding: 8px
-    }
+
 }
 
 @media(max-width:700px) {
 
     .charts,
-    .twocol,
-    .themes {
+    .twocol {
         grid-template-columns: 1fr
     }
 
@@ -1257,9 +1215,7 @@ button.link {
         flex-shrink: 0
     }
 
-    .theme {
-        padding: 12px
-    }
+
 
     .chart {
         height: 245px
@@ -1286,7 +1242,7 @@ button.link {
     }
 }
 @media (max-width:520px) {
-    .review-toolbar { align-items:start; }
+
     .review-links { gap:14px; }
     .chart-range { min-height:44px; }
     .chart-range select, .dates :is(button,input), .judgment-submit button, .judgment-themes button { min-height:44px; }

@@ -14,16 +14,24 @@ const cyclePhases = (() => {
             ...p, end:rows[i+1] ? previousDate(rows[i+1].start) : end
         }));
     }
-    function legend(archive) {
+    function legend(archive, interactive = false) {
         const rows = ranges(archive);
         if (!rows.length) return '<span class="awaiting-note">' +
             (archive.phases?.length ? '周期起点已撤销' : '未划分') + '</span>';
         const sameYear = rows[0].start.slice(0,4) === rows.at(-1).end.slice(0,4);
         const date = d => (sameYear ? d.slice(5) : d).replaceAll('-','/');
-        return '<span class="phase-legend">' + rows.map((p,i) =>
-            '<span class="phase-line" data-phase-tone="' + tone(i) + '"><span class="phase-name">' +
-            safe(label(p,i)) + '</span><span class="phase-dates">' +
-            date(p.start) + (p.start === p.end ? '' : ' – ' + date(p.end)) + '</span></span>').join('') + '</span>';
+        return '<span class="phase-legend">' + rows.map((p,i) => {
+            const attrs = ' class="phase-line" data-phase-tone="' + tone(i) + '"';
+            const name = safe(label(p,i));
+            const dates = date(p.start) + (p.start === p.end ? '' : ' – ' + date(p.end));
+            const text = '<span class="phase-name">' + name + '</span><span class="phase-dates">' + dates + '</span>';
+            if (!interactive) return '<span' + attrs + '>' + text + '</span>';
+            const days = archive.days.filter(d => d.day >= p.start && d.day <= p.end);
+            const weight = archive.days.length ? days.length / archive.days.length : 1 / rows.length;
+            const action = days.length ? ' data-target-day="' + safe(days[0].day) + '" title="' +
+                days.length + ' 个交易日，定位到 ' + safe(days[0].day) + '"' : ' disabled="" title="该阶段暂无交易日卡片"';
+            return '<button type="button"' + attrs + action + ' style="--weight:' + weight + '">' + text + '</button>';
+        }).join('') + '</span>';
     }
     function paint(lane, archive) {
         const rows = ranges(archive);

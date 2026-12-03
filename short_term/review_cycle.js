@@ -98,13 +98,14 @@ const cycleTimeline = (() => {
             '</span></header><div class="reading-title"><div class="day-mood' + (d.tags.length ? '' : ' unmarked') + '">' +
             safe(d.tags.join(' · ') || '情绪待标注') + '</div>' +
             (readOnly ? '' : '<button class="edit-link" aria-label="编辑 ' + d.day + ' 的盘面记录" data-edit-journal="' + d.day + '">编辑</button>') +
-            '</div>' + reviewJournal.summary(d.journal, 'cycle-' + start + '-' + d.day) +
+            '</div><div class="day-body" tabindex="0" role="group" aria-label="' + d.day + ' 日评与题材">' +
+            reviewJournal.summary(d.journal, 'cycle-' + start + '-' + d.day) +
             (!d.legacy_draft && d.assessment ? '<div class="journal-entry"><h4>当日判断</h4><p>' + safe(d.assessment) + '</p></div>' : '') +
             (!d.legacy_draft && d.forms?.length ? '<small>已记录形式　' + safe(d.forms.join('、')) + '</small>' : '') +
             '<ul class="day-themes">' +
             (d.themes.map(themeRow).join('') || '<li class="empty">当日题材待补</li>') + '</ul>' +
             (!d.legacy_draft && d.leaders ? '<p class="manual-leader">人工龙头　' + safe(d.leaders) + '</p>' : '') +
-            marketRows(d) + '</article></li>';
+            '</div>' + marketRows(d) + '</article></li>';
     }
 
     function controls() {
@@ -113,19 +114,33 @@ const cycleTimeline = (() => {
     }
     function move(direction) {
         const step = lane.children.length > 1 ? lane.children[1].offsetLeft - lane.children[0].offsetLeft : lane.clientWidth;
-        lane.scrollBy({left: direction * step, behavior: 'smooth'});
+        lane.scrollBy({left: direction * step, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth'});
     }
     lane.addEventListener('scroll', controls, {passive: true});
     new ResizeObserver(controls).observe(lane);
     $('cycleBack').onclick = () => move(-1);
     $('cycleForward').onclick = () => move(1);
+    $('phaseRail').onclick = e => {
+        const day = e.target.closest('[data-target-day]')?.dataset.targetDay;
+        if (!day) return;
+        const link = lane.querySelector('[data-cycle-day="' + CSS.escape(day) + '"]');
+        if (!link) return;
+        link.focus({preventScroll:true});
+        link.closest('li').scrollIntoView({block:'nearest',inline:'start',behavior:'instant'});
+        history.replaceState({...history.state,cycleLeft:lane.scrollLeft}, '', location.href);
+    };
+    const modes = $('archiveTrack').querySelectorAll('button[data-reading]');
+    for (const mode of modes) mode.onclick = () => {
+        $('archiveTrack').dataset.reading = mode.dataset.reading;
+        for (const option of modes) option.setAttribute('aria-pressed', String(option === mode));
+    };
     $('markCycle').onclick = e => run(() => judgmentView.open(data.day, true))(e);
     lane.onclick = async event => {
         const score = event.target.closest('[data-score-day]');
         if (score) return showScore(score.dataset.scoreDay);
         const edit = event.target.closest('[data-edit-journal]');
         if (edit) return run(() => reviewJournal.editDay(edit.dataset.editJournal))(event);
-        if (event.target.closest('details,button') || getSelection()?.toString()) return;
+        if (event.target.closest('details,button,.day-body') || getSelection()?.toString()) return;
         const anchor = event.target.closest('[data-cycle-day]');
         const link = anchor || event.target.closest('.cycle-stop')?.querySelector('[data-cycle-day]');
         if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -161,13 +176,15 @@ const cycleTimeline = (() => {
         selected = archive || null;
         picker.value = selected?.start || '';
         $('archiveSummary').hidden = !selected;
+        toggle.hidden = !selected;
         $('archiveReturn').hidden = !selected || selected.start === current?.start;
         if (!selected) {
+            $('archiveRange').textContent = $('archiveStatus').textContent = '';
             status.textContent = picker.disabled ? '尚无周期档案，确认周期起点后即可建档。' : '当日尚无已确认周期，可从上方选择其他档案。';
             return;
         }
         status.textContent = '';
-        $('archiveName').textContent = selected.name;
+        $('archiveName').textContent = selected.headline || selected.name;
         $('archiveRange').textContent = selected.end ? selected.start + ' — ' + selected.end : '起点 ' + selected.start;
         $('archiveStatus').textContent = selected.status;
         $('archiveStatus').dataset.current = String(selected.start === current?.start);
@@ -175,11 +192,19 @@ const cycleTimeline = (() => {
     }
     function updateOverview(result) {
         opened = result;
-        $('archiveDescription').innerHTML = reviewJournal.overview(result);
+        $('archiveName').textContent = result.headline || result.name;
+        $('archiveDescription').innerHTML = reviewJournal.overview(result, false);
         $('descriptionStamp').textContent = result.stamp ? '上次修改　' + result.stamp.slice(0,16).replace('T',' ') : '';
         $('archiveRange').textContent = result.end ? result.start + ' — ' + result.end : '起点 ' + result.start;
         $('archiveStatus').textContent = result.status;
         $('archiveExcerpt').textContent = result.excerpt || '周期描述待填写';
+    }
+    function paintPhases(result) {
+        $('cycleCount').textContent = result.days.length + ' 个交易日';
+        const rail = $('phaseRail');
+        const markup = cyclePhases.legend(result, true);
+        if (rail.innerHTML !== markup) rail.innerHTML = markup;
+        cyclePhases.paint(lane, result);
     }
     async function open(signal) {
         if (!selected) return;
@@ -215,7 +240,8 @@ const cycleTimeline = (() => {
         $('archiveTrack').hidden = !result.days.length;
         $('archiveEmpty').hidden = !!result.days.length;
         lane.innerHTML = result.days.map(d => card(d,start,data.day)).join('');
-        cyclePhases.paint(lane, result);
+        paintPhases(result);
+        $('phaseRail').scrollLeft = 0;
         lane.scrollLeft = history.state?.cycleLeft || 0;
         controls();
     }
@@ -301,7 +327,7 @@ const cycleTimeline = (() => {
             } else {
                 opened.days = result.days;
             }
-            cyclePhases.paint(lane, result);
+            paintPhases(result);
             controls();
         },
         draw(model) {
@@ -310,7 +336,8 @@ const cycleTimeline = (() => {
             const pinned = new URL(location.href).searchParams.get('cycle');
             const requested = pinned && rows.find(a => a.start === pinned);
             picker.disabled = !rows.length;
-            picker.replaceChildren(...rows.map(a => new Option(a.name + ' · ' + a.status,a.start)));
+            picker.replaceChildren(...rows.map(a => new Option(a.start + (a.headline ? ' · ' +
+                Array.from(a.headline).slice(0,24).join('') : '') + ' · ' + a.status,a.start)));
             if (!current) picker.prepend(new Option(rows.length ? '请选择周期' : '暂无周期',''));
             selectArchive(requested || current);
             if (pinned && !requested) status.textContent = '当前空间未找到链接指定的周期。' + status.textContent;

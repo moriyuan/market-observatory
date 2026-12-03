@@ -1,15 +1,34 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><link rel="icon" href="data:,"><title>收盘复盘 · 短线观察台</title><style>/* OBSERVATORY_NAV_CSS */
-/* REVIEW_STYLE */</style></head><body>
+/* REVIEW_STYLE */
+/* REVIEW_DESK */</style></head><body>
 <script>/* STOCK_POOL_SORT */</script>
 <header class="site"><!-- OBSERVATORY_NAV --><button id="workspace">私人复盘空间</button></header>
 <main>
-<header class="pagehead"><div><h1>收盘复盘</h1><p id="asof">正在读取归档…</p><small id="reviewSyncStatus" role="status"></small></div><div class="dates"><button id="followReview" aria-pressed="false">跟随最新</button><button id="prev" aria-label="上个交易日">‹</button><input id="day" type="date" aria-label="复盘交易日"><button id="next" aria-label="下个交易日">›</button></div></header>
+<header class="pagehead" id="reviewBar">
+  <h1>收盘复盘</h1>
+  <nav class="review-links" aria-label="复盘页内导航">
+    <a href="#marketEvidence"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>市场</a>
+    <a href="#mainThemes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h11M4 18h6"/></svg>主线</a>
+    <a href="#dailyReview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM10 4v16m3-11h5m-5 4h4"/></svg>梯队与日评</a>
+    <a href="#cycleTrail"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>周期</a>
+    <a href="#judgment"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4M8 15h3"/></svg>节点</a>
+    <a href="#nextPlan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM8 8h8m-8 6 2 2 5-5"/></svg>计划</a>
+    <a href="#opportunities"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h17M9 16v-5m5 5V5m5 11V9"/></svg>机会统计</a>
+  </nav>
+  <div class="dates"><button id="followReview" aria-pressed="false">跟随最新</button><button id="prev" aria-label="上个交易日">‹</button><input id="day" type="date" aria-label="复盘交易日"><button id="next" aria-label="下个交易日">›</button></div>
+</header>
 <div id="message" role="status" aria-live="polite"></div>
 <p id="storageStatus" role="status"></p>
+<div class="market-caption" id="marketEvidence">
+  <h2>市场概览</h2><p id="asof">正在读取归档…</p><small id="reviewSyncStatus" role="status"></small>
+  <div class="chart-range">
+    <label title="在两张小图上显示数值与股票名称"><input id="chartLabels" type="checkbox">图上标注</label>
+    <select id="chartRange" aria-label="两图显示区间"><option value="20">近 20 日</option><option value="60" selected>近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select>
+  </div>
+</div>
 <div id="content" hidden>
-<div class="review-toolbar" id="marketEvidence">
-  <nav class="review-links" aria-label="复盘页内导航"><a href="#marketEvidence">行情证据</a><a href="#cycleTrail">周期判断</a><a href="#nextPlan">次日计划</a></nav>
-  <label class="chart-range">双图区间 <select id="chartRange" aria-label="两图显示区间"><option value="20">近 20 日</option><option value="60" selected>近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select></label>
+<div class="market-strip" aria-label="收盘市场宽度" role="region"><div id="breadth"></div>
+  <button id="scope" type="button" title="打开当日涨停名单"></button>
 </div>
 <div class="charts">
   <section class="curve-card"><header><h2>冰点分 × 高潮分</h2><a class="curve-link" data-enlarge="scorechart" target="_blank" rel="noopener" href="./review/chart?kind=emotion__DAY_QUERY__">新标签打开 ↗</a></header>
@@ -18,21 +37,42 @@
   <section class="curve-card"><header><h2>市场高度</h2><a class="curve-link" data-enlarge="heightchart" target="_blank" rel="noopener" href="./review/chart?kind=height__DAY_QUERY__">新标签打开 ↗</a></header>
     <div id="heights" class="numbers"></div><a class="curve-plot" aria-label="打开市场高度大图" href="./review/chart?kind=height__DAY_QUERY__"><div id="heightchart" class="chart"></div></a><p id="leaders" class="foot"></p></section>
 </div>
-<section><header><div><h2>今日主线</h2><p id="breadth"></p></div><button id="scope" title="打开当日涨停名单"></button></header><div id="themes" class="themes"></div><p id="dropped" class="foot"></p></section>
-<div class="twocol"><section><header><h2>昨日梯队去向</h2><span>按昨日连板数</span></header><div id="tiers"></div></section>
-<section><header><h2>赚钱效应载体</h2><span>收盘证据</span></header><div id="styles"></div></section></div>
+<section id="mainThemes"><header><h2>今日主线</h2><span id="themeBasis"></span></header>
+  <div id="themes"></div><p id="dropped" class="foot"></p></section>
+<div class="twocol daily-review" id="dailyReview">
+  <section><header><h2>昨日梯队去向</h2><span>晋级 / 已核验</span></header><div id="tiers"></div></section>
+  <section id="dailyJournal" class="day-reading">
+    <header><div><h2 id="dailyTitle">当日盘面与赚钱效应</h2><time id="journalDate"></time></div>
+      <button class="edit-link" id="editDaily" aria-label="编辑当日盘面与赚钱效应">编辑</button></header>
+    <div id="dailyContent" role="region" aria-labelledby="dailyTitle" tabindex="0"></div>
+  </section>
+</div>
 <section id="cycleTrail" aria-labelledby="cycleTitle">
-  <header><h2 id="cycleTitle">周期档案</h2><div class="archive-tools"><label for="archivePicker">选择周期</label><select id="archivePicker" disabled></select><button id="markCycle" type="button">标记周期起点</button></div></header>
-  <div id="archiveSummary" class="archive-summary" hidden>
-    <div><div class="archive-identity"><h3 id="archiveName"></h3><span id="archiveStatus"></span></div><p id="archiveRange"></p><p id="archiveExcerpt"></p></div>
-    <div class="archive-tools"><button id="archiveReturn" type="button" hidden>返回当日周期</button><button id="archiveToggle" type="button" aria-controls="archiveDetail" aria-expanded="false">查看逐日演绎</button></div>
-  </div>
+  <header class="archive-bar">
+    <div class="archive-identity">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+      <h2 id="cycleTitle">周期档案</h2><span id="archiveRange"></span><span id="archiveStatus"></span>
+    </div>
+    <div class="archive-tools">
+      <button id="archiveReturn" type="button" hidden>返回当日周期</button>
+      <button id="markCycle" type="button">标记起点</button>
+      <label class="archive-select">切换周期<select id="archivePicker" aria-label="选择周期" disabled></select></label>
+      <button id="archiveToggle" type="button" aria-controls="archiveDetail" aria-expanded="false" hidden>查看逐日演绎</button>
+    </div>
+  </header>
+  <div id="archiveSummary" hidden><h3 id="archiveName"></h3><p id="archiveExcerpt"></p></div>
   <p id="cycleMeta" role="status"></p>
   <div id="archiveDetail" hidden>
-    <div class="archive-section-title"><h3>周期总览</h3><small id="descriptionStamp"></small><div><button id="editDescription" class="edit-link" aria-label="编辑周期">编辑</button> <button id="descriptionHistory">修改记录</button></div></div>
-    <div id="archiveDescription"></div>
+    <div id="archiveDescription" role="region" aria-label="周期总览"></div>
+    <div class="phase-toolbar"><h3>周期阶段</h3><small id="descriptionStamp"></small><button id="editDescription" class="edit-link" aria-label="编辑周期">编辑周期</button><button id="descriptionHistory">修改记录</button></div>
+    <div id="phaseRail" aria-label="周期阶段划分" role="group"></div>
     <p id="archiveEmpty" hidden>暂无已归档的交易日卡片。</p>
-    <div id="archiveTrack"><div class="archive-section-title"><h3>逐日演绎</h3><div class="cycle-controls"><button id="cycleBack" type="button" aria-label="向前浏览交易日">‹</button><button id="cycleForward" type="button" aria-label="向后浏览交易日">›</button></div></div>
+    <div id="archiveTrack" data-reading="compare"><div class="archive-section-title"><h3>逐日演绎</h3><small id="cycleCount"></small><div class="cycle-controls">
+      <div class="reading-modes" role="group" aria-label="日卡阅读方式">
+        <button type="button" data-reading="compare" aria-pressed="true">对照</button>
+        <button type="button" data-reading="full" aria-pressed="false">全文</button>
+      </div>
+      <button id="cycleBack" type="button" aria-label="向前浏览交易日">‹</button><button id="cycleForward" type="button" aria-label="向后浏览交易日">›</button></div></div>
     <ol id="cycleDays" aria-label="逐日周期轨迹" tabindex="0"></ol></div>
   </div>
 </section>
@@ -50,11 +90,6 @@
   <div id="poolMeta"></div><p id="poolStatus" role="status" aria-live="polite"></p>
   <div id="nodePool"></div>
 </section></div>
-<section id="dailyJournal" class="day-reading">
-  <header><div><h2>当日盘面与赚钱效应</h2><time id="journalDate"></time></div>
-    <button class="edit-link" id="editDaily" aria-label="编辑当日盘面与赚钱效应">编辑</button></header>
-  <div id="dailyContent"></div>
-</section>
 <dialog id="judgmentDialog" aria-label="当日判断">
 <div id="judgmentPanel">
 <header><h2 id="judgmentTitle"></h2><button id="beginJudgment" class="edit-link">编辑</button><button type="button" id="popoutJudgment" hidden>画中画</button><button type="button" id="closeJudgment" aria-label="关闭当日判断">×</button></header>
@@ -97,7 +132,7 @@
   </div>
   <div class="plan-comparison"><div class="reading-title"><h3>原计划与实际表现</h3><button type="button" class="edit-link" id="editComparison" aria-label="编辑计划对照">编辑</button></div><p id="comparisonRead"></p></div>
 </section>
-<section><header><div><h2>模式内机会</h2><p>按信号交易日登记，分别记录规则模拟与实际执行。</p></div><div class="trade-register-actions"><button type="button" id="newTrade">为当日登记</button><button type="button" id="planOpportunity">为目标日登记</button></div></header><div id="trades"></div><div id="statistics"></div></section>
+<section id="opportunities"><header><div><h2>模式内机会</h2><p>按信号交易日登记，分别记录规则模拟与实际执行。</p></div><div class="trade-register-actions"><button type="button" id="newTrade">为当日登记</button><button type="button" id="planOpportunity">为目标日登记</button></div></header><div id="trades"></div><div id="statistics"></div></section>
 </div></main>
 <dialog id="curveDialog" aria-label="放大复盘曲线"></dialog>
 <template id="curveViewer">
@@ -130,6 +165,7 @@
 </dialog>
 <script id="chartLibrary" src="./review/assets/echarts-5.6.0.min.js"></script>
 <script>const writeToken='__TOKEN__';/* REVIEW_CHARTS */
+/* REVIEW_WORKBENCH */
 /* REVIEW_CYCLE */
 /* REVIEW_CHOICES */
 /* REVIEW_TEXT */

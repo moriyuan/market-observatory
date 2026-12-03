@@ -6,8 +6,9 @@ const reviewJournal = (() => {
     const cycleFields = {mainline:'周期主线', leaders:'周期龙头', height:'周期高度', description:'周期描述'};
     const dayFields = {market:'盘面演绎', profit:'赚钱效应体现'};
 
-    function overview(archive) {
-        const cells = Object.entries({...cycleFields, phases:'周期阶段划分'}).map(([key,title]) => {
+    function overview(archive, includePhases = true) {
+        const fields = includePhases ? {...cycleFields, phases:'周期阶段划分'} : cycleFields;
+        const cells = Object.entries(fields).map(([key,title]) => {
             const text = key === 'phases' ? cyclePhases.legend(archive)
                 : reviewText.render(archive,key) || '<span class="awaiting-note">待填写</span>';
             const content = '<span class="overview-label">' + title + '</span><span class="overview-value">' + text + '</span>';

@@ -962,6 +962,14 @@ def test_full_chart_links_keep_review_day_and_load_without_private_workspace(cli
         assert model["day"] == model["series"][-1]["day"] == day
 
 
+def test_daily_journal_replaces_style_table_above_cycle(client):
+    page = client.get("/api/short-term/review").text
+    for name in ("dailyJournal", "journalDate", "editDaily", "dailyContent"):
+        assert page.count(f'id="{name}"') == 1
+    assert page.index('id="tiers"') < page.index('id="dailyJournal"') < page.index('id="cycleTrail"')
+    assert 'id="styles"' not in page and "$('styles')" not in page
+
+
 def test_cycle_cards_follow_confirmed_starts_and_owner(client):
     default = view(client, DAYS[5])["cycle"]
     assert default["start"] is None
@@ -1154,6 +1162,7 @@ def test_cycle_overview_preserves_old_body_and_versions_only_real_edits(client):
     with client.app.state.short_term.review.connect() as db:
         db.execute("DELETE FROM cycle_overviews")
     assert client.get(url, params=params).json()["description"] == "旧描述"
+    assert client.get(url, params=params).json()["headline"] == ""
     mark = {"start": 1, "end": 3, "bold": True, "color": "red"}
     body = dict(revision=1, description="旧描述", mainline="🔎算力", leaders="甲、乙",
                 height="6板", formats={"mainline": [mark]})
@@ -1163,6 +1172,7 @@ def test_cycle_overview_preserves_old_body_and_versions_only_real_edits(client):
     client.post(url, params=params, json={"description": "旧端修改", "revision": 2}).raise_for_status()
     result = client.get(url, params=params).json()
     assert result["mainline"] == body["mainline"] and result["formats"] == body["formats"]
+    assert result["headline"] == body["mainline"]
     rows = client.get(url + "/history", params=params).json()
     assert [r["body"] for r in rows] == ["旧端修改", "旧描述", "旧描述"]
     assert rows[1]["leaders"] == "甲、乙" and rows[1]["height"] == "6板"

@@ -86,7 +86,13 @@ function table(columns, rows, empty = '暂无已核验数据', sort) {
     return '<div class="tablebox"><table><thead><tr>' + columns.map(c => typeof sort === 'string' && c === '今日涨幅'
         ? '<th aria-sort="' + sort + '"><button class="column-sort" type="button">今日涨幅 ' + ({ascending:'↑', descending:'↓', none:'↕'})[sort] + '</button></th>'
         : (sort?.[c] || '<th>' + safe(c) + '</th>')).join('') + '</tr></thead><tbody>' +
-        rows.map(row => '<tr>' + row.map(v => '<td>' + safe(v ?? '—') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+        rows.map(row => '<tr>' + row.map((v,i) => {
+            const value = String(v ?? '—');
+            const isMove = /涨幅|净收益/.test(columns[i]) && /^[+-]?[\d,.]+%$/.test(value);
+            const cls = isMove ? cycleDirectionClass(Number(value.slice(0,-1).replaceAll(',',''))) : '';
+            return '<td' + (cls ? ' class="'+cls+'"' : '') + '>' +
+                (cls==='cycle-gain' && !value.startsWith('+') ? '+' : '') + safe(value) + '</td>';
+        }).join('') + '</tr>').join('') + '</tbody></table></div>';
 }
 
 function modal(title, html) {
@@ -341,28 +347,28 @@ function paintMarket(keepTiers=false) {
         const covered = s.subs?.[k]?.length || 0;
         const values = data.series.slice(-60).filter(r => r[k] != null && r.version === s.version && r[k + '_n'] === covered).map(r => r[k]);
         const rank = values.length >= 2 ? '高于 ' + num(100 * values.filter(v => v < s[k]).length / values.length, '%') + ' · ' + values.length + ' 个可比日' : '可比样本不足';
-        return number((k === 'ice' ? '冰点' : '高潮') + ' / ' + max, num(s[k]), k === 'ice' ? 'blue' : 'warm') + '<small>' + covered + '/' + (k === 'ice' ? 8 : 10) + ' 维<br>' + safe(rank) + '</small>';
+        return '<div class="score-reading">'+number((k === 'ice' ? '冰点' : '高潮') + ' / ' + max, num(s[k]), k === 'ice' ? 'blue' : 'warm') + '<small>' + covered + '/' + (k === 'ice' ? 8 : 10) + ' 维<br>' + safe(rank) + '</small></div>';
     }
     $('scores').innerHTML = scoreValue('ice', 24) + scoreValue('climax', 29);
     $('dims').innerHTML = reviewCharts.scoreDetail(data.day, s);
-    $('heights').innerHTML = number('最高连板', num(last.boards, '板'), 'mint') + number('10 日区间第一', pct(last.ten?.return_10d), 'warm') + number('20 日区间第一', pct(last.twenty?.return_20d), 'blue');
+    const gainReading = (days, stock) => {
+        const value = stock?.['return_' + days + 'd'];
+        return number(days+' 日榜首 · '+(stock?.name || '待补'), reviewDesk.move(value), cycleDirectionClass(value));
+    };
+    $('heights').innerHTML = number('最高连板', num(last.boards, '板'), 'mint') +
+        gainReading(10,last.ten) + gainReading(20,last.twenty);
     reviewCharts.draw(data);
-    $('leaders').textContent = '最高板 ' + (last.leaders?.join('、') || '—') + '　10 日 ' + (last.ten?.name || '—') + '　20 日 ' + (last.twenty?.name || '—') + '　' + [...new Set([last.ten,last.twenty].filter(Boolean).map(r=>r.source || '开盘啦区间榜'))].join(' / ');
+    const sources = [...new Set([last.ten,last.twenty].filter(Boolean).map(r=>r.source || '开盘啦区间榜'))];
+    $('leaders').textContent = '最高板　' + (last.leaders?.join('、') || '—') +
+        (sources.length ? '　·　区间榜来源　' + sources.join(' / ') : '　·　区间榜待补');
     $('scope').textContent = f.complete ? '涨停池核验 ' + data.count + ' 只'
         : Number.isInteger(f.limit_up) && data.count < f.limit_up
             ? '收盘名单已取得 ' + data.count + ' / ' + f.limit_up + ' 只' : '收盘名单待核验';
-    const sealed = f.limit_up != null && f.broken != null && f.limit_up + f.broken > 0 ? 100 * f.limit_up / (f.limit_up + f.broken) : null;
-    $('breadth').textContent = '上涨 ' + num(f.up) + '　下跌 ' + num(f.down) + '　涨停 ' + num(f.limit_up) + '　跌停 ' + num(f.limit_down) + '　炸板 ' + num(f.broken) + '　封板率 ' + pct(sealed);
-    $('themes').innerHTML = data.themes.map((t, i) => {
-        const p = t.feedback,
-            src = t.origin;
-        const delta = t.share != null && t.previousShare != null ? t.share - t.previousShare : null;
-        const changeText = delta != null ? '　' + (delta > 0 ? '+' : '') + num(delta) + ' 个百分点' : '';
-        const leaders = t.leaders.slice(0, 3).join('、') + (t.leaders.length > 3 ? ' 等 ' + t.leaders.length + ' 只' : '');
-        return '<article class="theme"><small>' + (f.complete ? '主线 ' : '暂列 ') + (i + 1) + '</small><h3>' + safe(t.name) + '</h3><p><strong>' + t.count + '</strong> 只涨停　占 ' + pct(t.share) + '</p><small>昨日 ' + num(t.previous) + ' 只　份额 ' + pct(t.previousShare) + changeText + '</small><p>首板 ' + t.first + '　连板 ' + t.multi + '　最高 ' + num(t.high, '板') + '</p><small>高度股　' + safe(leaders || '—') + '</small><p>昨池今日中位 ' + pct(p?.median) + '　有效 ' + num(p?.quoted) + ' / ' + num(p?.total) + '</p><small>来源节点　' + safe(src?.day || '—') + ' ' + safe(src?.kind || '') + '</small><div class="actions"><button data-detail="' + safe(t.name) + '">个股明细</button><button data-source="' + safe(t.name) + '">选来源</button><button data-to-plan="' + safe(t.name) + '">带入计划</button></div></article>';
-    }).join('') || '<p class="empty">当日题材归档待补。</p>';
+    $('breadth').innerHTML = reviewDesk.breadth(f);
+    $('themeBasis').textContent = f.complete ? '收盘涨停池' : '名单未全 · 暂列';
+    $('themes').innerHTML = reviewDesk.ranking(data.themes);
     $('dropped').textContent = data.dropped.length ? '昨日前三今日退出　' + data.dropped.map(t => t.name + '（昨日 ' + t.count + ' 只）').join('、') : '';
-    $('tiers').innerHTML = data.tiers.length ? data.tiers.map((t,i) => '<details data-tier="' + i + '" data-level="' + safe(t.level) + '"><summary>' + safe(t.level) + ' 板　晋级 ' + t.promoted + ' / ' + t.eligible + '　中位 ' + pct(t.median) + '</summary><div class="tier-rows">' + tierTable(t.rows,openTiers.get(String(t.level))?.sort || 'none') + '</div></details>').join('') : '<p class="empty">上一交易日完整梯队待补。</p>';
+    $('tiers').innerHTML = data.tiers.length ? data.tiers.map((t,i) => '<details data-tier="' + i + '" data-level="' + safe(t.level) + '">' + reviewDesk.tier(t) + '<div class="tier-rows">' + tierTable(t.rows,openTiers.get(String(t.level))?.sort || 'none') + '</div></details>').join('') : '<p class="empty">上一交易日完整梯队待补。</p>';
     for (const group of $('tiers').querySelectorAll('[data-level]')) {
         const saved=openTiers.get(group.dataset.level);
         if (!saved) continue;
@@ -370,16 +376,17 @@ function paintMarket(keepTiers=false) {
         group.querySelector('.tablebox')?.scrollTo(saved.x,saved.y);
         if (saved.focus) group.querySelector('.column-sort')?.focus({preventScroll:true});
     }
-    $('styles').innerHTML = table(['载体', '当日证据', '昨池今中位', '收红／有效'], data.styles.map(r => [r.name, r.evidence, pct(r.median), r.quoted ? num(r.positive) + ' / ' + r.quoted : '—']));
     if (readOnly) for (const el of $('themes').querySelectorAll('[data-source],[data-to-plan]')) el.disabled=true;
 }
 
 function paint() {
     paintMarket();
     cycleTimeline.draw(data);
+    const changedDay = $('journalDate').dateTime !== data.day;
     $('journalDate').textContent = $('journalDate').dateTime = data.day;
     $('calendarAction').textContent = readOnly ? '点日期查看当日判断' : '点日期查看或填写当日判断';
     $('dailyContent').innerHTML = reviewJournal.summary(data.note.journal || {}, 'daily-' + data.day);
+    if (changedDay) $('dailyContent').scrollTop = 0;
     drawCalendar();
     findCalendar();
     drawEditor();
@@ -428,6 +435,9 @@ function moveMonth(delta) {
 }
 $('chartRange').onchange = () => {
     if (data) paintMarket(true);
+};
+$('chartLabels').onchange = () => {
+    if (data) reviewCharts.draw(data);
 };
 
 function findCalendar() {
@@ -527,6 +537,7 @@ function updatePlanControls() {
     const target = planEditing ? data.next : publishedPlan?.target || data.next;
     $('planMeta').textContent = '复盘日 ' + data.day + '　→　目标交易日 ' +
         (target || '待核验，可先保存草稿');
+    $('planState').dataset.status = planEditing || publishedPlan && !note.plan.confirmed ? 'draft' : publishedPlan ? 'confirmed' : 'empty';
     $('planState').textContent = readOnly ? '只读 · 请允许浏览器使用本地存储' : planEditing ? '编辑中' : !publishedPlan ? '未提交'
         : (note.plan.confirmed ? '已确认' : '已确认 · 有修改草稿');
     $('history').textContent = planVersion ? '计划历史 · V' + planVersion : '计划历史';
@@ -902,8 +913,8 @@ $('themes').onclick = run(async e => {
 });
 
 function drawTrades() {
-    $('trades').innerHTML = note.opportunities.map((t, i) => '<div class="reading-title"><span>' + safe(t.code) + '　' +
-        safe(t.mode) + ' / ' + safe(t.version) + '　' + safe(t.state) + '</span>' +
+    $('trades').innerHTML = note.opportunities.map((t, i) => '<div class="reading-title"><b>' + safe(t.code) + '</b><span>' +
+        safe(t.mode) + ' / ' + safe(t.version) + '</span><span class="trade-state">' + safe(t.state) + '</span>' +
         (readOnly ? '' : '<button class="edit-link" aria-label="编辑 ' + safe(t.code) + '" data-trade="' + i + '">编辑</button>') +
         '</div>').join('') || '<p class="empty">本交易日尚无已登记机会。</p>';
 }
@@ -1001,10 +1012,10 @@ async function statistics(signal, ticket=loadSeq) {
             ['env', '周期', environmentFilter],
             ['form', '载体', carrierFilter],
             ['topic', '题材', themeFilter]
-        ].map(([id, p, val]) => '<input id="filter_' + id + '" aria-label="' + p + '" placeholder="' + p + '" ' + (['from', 'to'].includes(id) ? 'type="date"' : '') + ' value="' + safe(val) + '">').join('') + '<button id="applyFilter">筛选</button></div>' +
+        ].map(([id, p, val]) => '<label>' + p + '<input id="filter_' + id + '" aria-label="' + p + '" placeholder="全部" ' + (['from', 'to'].includes(id) ? 'type="date"' : '') + ' value="' + safe(val) + '"></label>').join('') + '<button id="applyFilter">筛选</button></div>' +
         table(['统计', '胜率（胜／结算）', '负', '平', '平均净收益'], [
-            ['模式机会', metric(v.sim), v.sim.loss, v.sim.flat, pct(v.sim.mean)],
-            ['本人实际', metric(v.real), v.real.loss, v.real.flat, pct(v.real.mean)]
+            ['规则模拟', metric(v.sim), v.sim.loss, v.sim.flat, pct(v.sim.mean)],
+            ['实际执行', metric(v.real), v.real.loss, v.real.flat, pct(v.real.mean)]
         ]) +
         '<p class="foot">执行率 ' + (v.eligible ? pct(100 * v.executed / v.eligible) : '—') + '（' + v.executed + ' / ' + v.eligible + '） · 事后补录单列，不计入事前机会胜率</p><details><summary>逐笔明细 · ' + v.rows.length + ' 笔</summary>' + table(['日期', '代码', '模式 / 版本', '状态', '事前登记', '模拟净收益', '实际净收益'], v.rows.map(r => [r.day, r.code, r.mode + ' / ' + r.version, r.state, r.prospective ? '是' : '否', pct(r.sim), pct(r.real)])) + '</details>';
     $('applyFilter').onclick = run(async () => {
@@ -1087,7 +1098,7 @@ watchReviewPublication(() => loading ? null : {
         finally {signal.removeEventListener('abort',release);release();}
     } else {
         // Leave the note, revision, journal form, and open private dialogs intact.
-        for(const field of ['fact','score','series','themes','allThemes','dropped','tiers','styles','count','previous','next','days','sessions','members','nodeDays','nodeComplete']){
+        for(const field of ['fact','score','series','themes','allThemes','dropped','tiers','count','previous','next','days','sessions','members','nodeDays','nodeComplete']){
             data[field]=result[field];
         }
         paintMarket(true);
@@ -1107,7 +1118,7 @@ watchReviewPublication(() => loading ? null : {
 },syncStatus);
 function scrollToReviewSection() {
     const hash = location.hash;
-    if (!['#marketEvidence','#cycleTrail','#judgment','#tags','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
+    if (!['#marketEvidence','#mainThemes','#dailyReview','#opportunities','#cycleTrail','#judgment','#tags','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
     updatePlanHeaderHeight();
     let section = $(hash.slice(1));
     if (hash === '#tags') section = $('judgment');
@@ -1116,5 +1127,6 @@ function scrollToReviewSection() {
     }
     section.scrollIntoView({block:'start'});
 }
+reviewDesk.navigation();
 window.addEventListener('hashchange', scrollToReviewSection);
 load(new URL(location.href).searchParams.get('day')).then(scrollToReviewSection).catch(e => message(e.message));

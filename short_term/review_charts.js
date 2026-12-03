@@ -96,7 +96,14 @@ const reviewCharts = (() => {
     const dark = {ice:'#8bc8ed',climax:'#f0b96e',boards:'#96dcc0',ten:'#f4a695',twenty:'#c9b9fa',
         background:'#182124',ink:'#e8eeeb',muted:'#abbbb4',grid:'#354440',tip:'#222e30',
         handle:'#86b49d',selection:'rgba(126,177,151,.19)'};
-    const colors = () => document.documentElement.dataset.appearance === 'light' ? light : dark;
+    function colors() {
+        const base = document.documentElement.dataset.appearance === 'light' ? light : dark;
+        if (!document.getElementById('cycleTrail')) return base;
+        const theme = getComputedStyle(document.documentElement);
+        const color = name => theme.getPropertyValue('--ui-' + name).trim();
+        return {...base, background:color('panel'), ink:color('ink'), muted:color('muted'),
+            grid:color('line'), tip:color('raised'), handle:color('accent')};
+    }
     const dimensions = {
         ice: [
             ['breadth', '下跌广度'],
@@ -288,6 +295,12 @@ const reviewCharts = (() => {
             }
         };
         const series = scores ? [scoreLine(rows, 'ice', palette.ice), scoreLine(rows, 'climax', palette.climax)] : heightLines(rows);
+        if (!large && !$('chartLabels')?.checked) {
+            for (const line of series) {
+                line.label.show = false;
+                line.symbolSize = 4;
+            }
+        }
         return {
             animation: false,
             backgroundColor: palette.background,

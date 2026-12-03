@@ -181,27 +181,15 @@ const reviewCharts = (() => {
             section('ice','冰点维度') + section('climax','高潮维度') + '</div>';
     }
 
-    function scoreLines(rows, key, color) {
-        // Alternate paths when the formula or observed dimension count changes.
-        let group = 0,
-            previous;
-        const first = [],
-            second = [];
-        for (const r of rows) {
-            const signature = r.version + '/' + r[key + '_n'];
-            if (r[key] != null && previous && signature !== previous) group = 1 - group;
-            first.push(group === 0 ? r[key] : null);
-            second.push(group === 1 ? r[key] : null);
-            previous = r[key] == null ? null : signature;
-        }
+    function scoreLine(rows, key, color) {
         const top = key === 'ice';
-        return [first, second].filter((values, i) => !i || values.some(v => v != null)).map(values => ({
+        return {
             name: top ? '冰点分' : '高潮分',
             type: 'line',
             smooth: true,
             symbol: 'circle',
             symbolSize: 5,
-            data: values,
+            data: rows.map(row => row[key] ?? null),
             connectNulls: false,
             lineStyle: {
                 width: 2,
@@ -229,7 +217,7 @@ const reviewCharts = (() => {
                     color: 'rgba(255,255,255,0)'
                 }])
             }
-        }));
+        };
     }
 
     function heightLines(rows) {
@@ -299,7 +287,7 @@ const reviewCharts = (() => {
                 }
             }
         };
-        const series = scores ? [...scoreLines(rows, 'ice', palette.ice), ...scoreLines(rows, 'climax', palette.climax)] : heightLines(rows);
+        const series = scores ? [scoreLine(rows, 'ice', palette.ice), scoreLine(rows, 'climax', palette.climax)] : heightLines(rows);
         return {
             animation: false,
             backgroundColor: palette.background,

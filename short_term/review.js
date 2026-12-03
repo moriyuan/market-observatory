@@ -39,7 +39,7 @@ let data, note, rev = 0,
     changeSeq = 0,
     loadSeq = 0,
     loading = false;
-let publishedPlan = null, planVersion = 0, planEditing = true, planSubmission = null;
+let publishedPlan = null, planVersion = 0, planEditing = false, planSubmission = null;
 let failedSave = null, saveConflict = false;
 let followLatest = !new URL(location.href).searchParams.has('day');
 let modeFilter = '',
@@ -103,7 +103,7 @@ function buttons(id, items, selected, group) {
 }
 
 function selected(group) {
-    return [...document.querySelectorAll('input[data-group="' + group + '"]:checked')].map(x => x.value);
+    return [...$(group).querySelectorAll('input[data-group="' + group + '"]:checked')].map(x => x.value);
 }
 
 function defaults(record) {
@@ -118,7 +118,7 @@ function defaults(record) {
         assessment: '',
         links: {},
         theme_states: {},
-        ...record.node
+        ...(record.node || record.published_node)
     };
     const plan = {
         target: data.next || null,
@@ -169,7 +169,7 @@ async function displayDay(result, updateUrl, ticket, signal) {
     const changedDay = data?.day && data.day !== result.day;
     data = result;
     pendingPlanModes.clear();
-    judgmentChoices.reset();
+    judgmentView.switchDay(data.day);
     pendingLatest=false;
     $('content').hidden = !data.day;
     $('followReview').setAttribute('aria-pressed',String(followLatest));
@@ -182,7 +182,7 @@ async function displayDay(result, updateUrl, ticket, signal) {
     note = defaults(data.note);
     publishedPlan = data.note.published_plan || (note.plan.confirmed ? structuredClone(note.plan) : null);
     planVersion = data.note.plan_version || 0;
-    planEditing = !publishedPlan;
+    planEditing = false;
     failedSave = null;
     saveConflict = false;
     dirty = false;
@@ -202,7 +202,11 @@ async function displayDay(result, updateUrl, ticket, signal) {
     }
     message('');
     paint();
-    await restoreDayDetails(ticket,signal);
+    const details = restoreDayDetails(ticket,signal);
+    if (judgmentView.visible()) {
+        // The editor only needs the overview. Charts and statistics can arrive later.
+        details.catch(error => { if (ticket === loadSeq) message(error.message); });
+    } else await details;
 }
 
 async function load(day, updateUrl = true, follow = !day, discardChanges = false) {
@@ -238,19 +242,20 @@ function changed() {
         timer = setTimeout(run(() => save()), 900);
     }
 }
-async function save(action = 'draft') {
+async function save(action = 'draft', edit) {
     clearTimeout(timer);
     while (inFlight) await inFlight;
     if (saveConflict) throw new Error('其他页面已保存新版本，请先核对版本。');
     const confirm = action === 'confirm';
-    if ((!dirty && !confirm) || !data?.day) return;
+    if (edit && (loading || edit.day !== data.day)) throw new Error('复盘日正在切换，请核对日期再提交。');
+    if ((!dirty && !confirm && !edit) || !data?.day) return;
     const sequence = changeSeq;
     const body = {
         revision: rev,
         trade_idea_fields_version: 3,
         plan_outlook_version: 2,
         plan_mode_additions: [...pendingPlanModes],
-        judgment_additions: judgmentChoices.additions(),
+        judgment_additions: edit?.additions || {},
         plan_action: action,
         note: structuredClone(note)
     };
@@ -258,6 +263,8 @@ async function save(action = 'draft') {
         body.note.plan.target = data.next;
         body.note.plan.confirmed = true;
     }
+    if (edit?.node) body.note.node = edit.node;
+    if (edit?.comparison != null) body.note.plan.comparison = edit.comparison;
     for (const list of planLists) {
         body.note.plan[list.key] = body.note.plan[list.key].filter(hasPlanText);
     }
@@ -266,7 +273,11 @@ async function save(action = 'draft') {
     inFlight = api('note?day=' + data.day, body).then(r => {
         rev = r.revision;
         for (const name of body.plan_mode_additions) pendingPlanModes.delete(name);
-        judgmentChoices.saved(body.judgment_additions);
+        if (edit?.node) {
+            note.node = data.note.published_node = edit.node;
+            for (const kind of ['states','forms']) data.judgment_choices[kind].push(...edit.additions[kind]);
+        }
+        if (edit?.comparison != null) note.plan.comparison = edit.comparison;
         dirty = sequence !== changeSeq;
         failedSave = null;
         $('retryPlanSave').hidden = true;
@@ -281,10 +292,13 @@ async function save(action = 'draft') {
         $('saveStatus').textContent = dirty ? '待保存' : '已保存';
         updatePlanControls();
     }).catch(e => {
+        if (edit && !dirty) {
+            $('saveStatus').textContent = '';
+            throw e;
+        }
         dirty = true;
         failedSave = action;
         saveConflict = e.status === 409;
-        if (judgmentChoices.pending()) $('choiceStatus').textContent = '选项尚未保存，请核对保存提示。';
         $('saveStatus').textContent = saveConflict ? '版本冲突，本页输入已保留'
             : (confirm ? '提交失败，输入仍在本页' : '保存失败，输入仍在本页');
         $('retryPlanSave').textContent = saveConflict ? '载入最新版本' : '重试';
@@ -297,9 +311,11 @@ async function save(action = 'draft') {
     else resumeFollowing();
 }
 
+function neighborDay(n) {
+    return n < 0 ? data.days.findLast(day => day < data.day) : data.days.find(day => day > data.day);
+}
 function shift(n) {
-    const i = data.days.indexOf(data.day);
-    const day = data.days[i + n];
+    const day = neighborDay(n);
     if (day) return load(day);
 }
 
@@ -318,8 +334,8 @@ function paintMarket(keepTiers=false) {
         s = data.score,
         last = data.series.find(x => x.day === data.day) || {};
     $('asof').textContent = data.day + '　' + (f.source || s.source || '行情待补') + '　' + (f.at ? '观察时间 ' + f.at.slice(11, 19) : '历史归档');
-    $('prev').disabled = data.days.indexOf(data.day) <= 0;
-    $('next').disabled = data.days.indexOf(data.day) >= data.days.length - 1;
+    $('prev').disabled = !neighborDay(-1);
+    $('next').disabled = !neighborDay(1);
 
     function scoreValue(k, max) {
         const covered = s.subs?.[k]?.length || 0;
@@ -361,32 +377,48 @@ function paintMarket(keepTiers=false) {
 function paint() {
     paintMarket();
     cycleTimeline.draw(data);
-    $('journalDate').textContent = data.day;
+    $('journalDate').textContent = $('journalDate').dateTime = data.day;
+    $('calendarAction').textContent = readOnly ? '点日期查看当日判断' : '点日期查看或填写当日判断';
     $('dailyContent').innerHTML = reviewJournal.summary(data.note.journal || {}, 'daily-' + data.day);
     drawCalendar();
     findCalendar();
     drawEditor();
     drawTrades();
     if (readOnly) for (const el of document.querySelectorAll(
-        '#markCycle,#editDaily,#start,#custom,#addCarrier,#lead,#assessment,#comparison,#confirmNode,#newTrade,' +
+        '#markCycle,#editDaily,#start,#custom,#addCarrier,#lead,#assessment,#editComparison,#confirmNode,#newTrade,' +
         '#editPlan,#confirmPlan,#planOpportunity,#tags input,#forms input,#carriers input,#themeStates select,#plan textarea'
     )) el.disabled=true;
 }
 
 function drawCalendar() {
     $('month').textContent = month;
+    const today = new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+    const cycleFor = calendarCycleLookup(data.archives, data.sessions, today);
+    const visibleCycles = new Set();
     const [y, m] = month.split('-').map(Number), n = new Date(y, m, 0).getDate(), offset = (new Date(y, m - 1, 1).getDay() + 6) % 7;
     const cells = ['一', '二', '三', '四', '五', '六', '日'].map(v => '<span>' + v + '</span>');
     for (let i = 0; i < offset; i++) cells.push('<span></span>');
     for (let i = 1; i <= n; i++) {
         const d = month + '-' + String(i).padStart(2, '0'),
-            entry = data.calendar[d];
-        const available = data.days.includes(d) || data.sessions.includes(d) && d <= data.days.at(-1);
+            entry = data.calendar[d]?.confirmed ? data.calendar[d] : null;
+        const available = data.days.includes(d) || data.sessions.includes(d) && d <= today;
+        const cycle = cycleFor(d), start = cycle?.start === d;
+        if (cycle) visibleCycles.add(cycle);
         const words = [...(entry?.tags || []), ...(entry?.carriers || [])];
-        cells.push('<button data-day="' + d + '" class="' + (entry?.start ? 'node ' : '') + (d === data.day ? 'today' : '') + '" ' + (available ? '' : 'disabled') + ' title="' + safe(words.join(' · ')) + '">' + i + (entry?.start ? ' 起点' : entry?.confirmed ? ' ●' : '') +
+        if (cycle) words.unshift('所属周期 ' + cycle.start + (cycle.end ? ' 至 ' + cycle.end : ' 起'));
+        words.unshift(d, available ? (entry || readOnly ? '查看当日判断' : '填写当日判断') : (d > today ? '日期未到' : '无可核验交易日记录'));
+        cells.push('<button data-day="' + d + '" class="' + (start ? 'node ' : '') + (d === data.day ? 'today' : '') + '"' +
+            (cycle ? ' style="--cycle-bg:' + cycle.tone + '" data-cycle-start="' + safe(cycle.start) + '"' : '') +
+            (d === data.day ? ' aria-current="date"' : '') + (available ? '' : ' disabled') +
+            ' title="' + safe(words.join(' · ')) + '"><span>' + i +
+            (start ? ' <b class="calendar-start-label">起点</b>' : entry?.confirmed ? ' ●' : '') + '</span>' +
             '<small>' + safe((entry?.carriers || []).slice(0, 2).join('、') || entry?.tags?.[0] || '') + ((entry?.carriers?.length || 0) > 2 ? ' +' + (entry.carriers.length - 2) : '') + '</small></button>');
     }
     $('calendar').innerHTML = '<div class="cal">' + cells.join('') + '</div>';
+    $('calendarCycles').innerHTML = [...visibleCycles].map(cycle => {
+        const label = cycle.start.slice(0,4) === month.slice(0,4) ? cycle.start.slice(5) : cycle.start;
+        return '<span style="--cycle-bg:' + cycle.tone + '">' + safe(label.replaceAll('-','/')) + ' 周期</span>';
+    }).join('');
 }
 
 function moveMonth(delta) {
@@ -402,24 +434,50 @@ function findCalendar() {
     const words = $('searchCalendar').value.trim().split(/\s+/u).filter(Boolean);
     $('calendarResults').innerHTML = words.length ? Object.entries(data.calendar).filter(([d, n]) => {
         const text = [d, n.start ? '周期起点' : '', ...(n.tags || []), ...(n.carriers || []), ...(n.forms || []), n.leaders, ...Object.values(n.links || {})].join(' ');
-        return words.every(w => text.includes(w));
+        return n.confirmed && words.every(w => text.includes(w));
     }).map(([d]) => '<button data-day="' + safe(d) + '">' + safe(d) + '</button>').join('') || '没有匹配的日评' : '';
 }
 $('searchCalendar').oninput = findCalendar;
 $('calendarResults').onclick = run(e => {
-    if (e.target.dataset.day) return load(e.target.dataset.day);
+    if (e.target.dataset.day) return judgmentView.open(e.target.dataset.day);
 });
 
 function drawTagLinks() {
-    $('tagLinks').innerHTML = note.node.tags.map(t => '<label>' + safe(t) + ' · 关联题材／形式／龙头<input data-tag-link="' + safe(t) + '" value="' + safe(note.node.links[t] || '') + '"></label>').join('');
+    const n = judgmentView.node;
+    $('tagLinks').innerHTML = n.tags.map(t => '<label>' + safe(t) + ' · 关联题材／形式／龙头<input data-tag-link="' + safe(t) + '" value="' + safe(n.links[t] || '') + '"></label>').join('');
 }
 
 const refillRequests = new Set();
 function drawPool(status = '') {
     const start = data.nodeDays[0], pending = refillRequests.has(data.day + '/' + start);
-    $('poolMeta').textContent = (start || '尚无周期起点') + '　观察日 ' + data.day + '　' + data.members.filter(r => r.change != null).length + '/' + data.members.length + ' 有报价' + (start && !data.nodeComplete ? ' · 名单待补' : '');
+    const meta = [start ? '节点日 ' + start : '尚无周期起点', '观察日 ' + data.day];
+    const fields = ['change','return_10d','return_20d'], labels = ['观察日涨幅','10日涨幅','20日涨幅'];
+    if (data.members.length) {
+        const count = fields.map(f => data.members.filter(r => Number.isFinite(r[f])).length);
+        meta.push('全池 ' + data.members.length + ' 只', '有报价　当日 ' + count[0] + ' · 10日 ' + count[1] + ' · 20日 ' + count[2]);
+    }
+    if (start && !data.nodeComplete) meta.push('名单待补');
+    $('poolMeta').innerHTML = meta.map(value => '<span>' + safe(value) + '</span>').join('');
     const pool = StockPoolSort.pool('node-pool', 'change');
-    $('nodePool').innerHTML = table(['股票', '代码', '节点日题材', '观察日涨幅'], pool.rows(data.members).map(r => [r.name, r.code, r.theme, pct(r.change)]), '确认周期起点后展示该日涨停股。', {'观察日涨幅': pool.header('change','观察日涨幅')});
+    const rows = pool.rows(data.members);
+    const empty = !start ? '确认周期起点后展示该日涨停股。' :
+        data.nodeComplete ? '节点日无涨停股。' : '节点日涨停股名单待补。';
+    const panel = $('nodePool'), left = panel.querySelector('.tablebox')?.scrollLeft || 0;
+    panel.innerHTML = table(['股票', '代码', '节点日题材', ...labels],
+        rows.map(r => [r.name, r.code, r.theme, ...fields.map(f =>
+            Number.isFinite(r[f]) ? (r[f] > 0 ? '+' : '') + pct(r[f]) : '—')]),
+        empty, Object.fromEntries(fields.map((f,i) => [labels[i],pool.header(f,labels[i])])));
+    panel.querySelectorAll('tbody tr').forEach((tr, i) => {
+        const row = rows[i];
+        fields.forEach((field, j) => {
+            const cell = tr.cells[j+3];
+            if (!Number.isFinite(row[field])) { cell.title = '该观察日暂无已核验数据'; return; }
+            cell.className = cycleDirectionClass(row[field]);
+            if (j) cell.title = '截至 ' + data.day + '，近' + (10*j) + '个交易日 · ' +
+                (row.tdx_fields?.includes(field) ? '通达信日线' : '开盘啦区间榜，复权口径未披露');
+        });
+    });
+    if (left && rows.length) panel.querySelector('.tablebox').scrollLeft = left;
     $('fillQuotes').disabled = !data.members.length || pending;
     $('poolStatus').textContent = pending ? '正在核对全池观察日行情…' : status;
 }
@@ -434,7 +492,7 @@ $('fillQuotes').onclick = async () => {
         const r = await api('node-quotes?day=' + day + '&start=' + start, {});
         if (data.day === day && data.nodeDays[0] === start && seq === loadSeq) {
             data.members = r.members;
-            status = '全池 ' + r.total + ' 只 · 有报价 ' + r.known + ' 只 · 本次新增 ' + r.added + ' 只 · 缺报价 ' + r.missing + ' 只。' + r.warnings.join('。');
+            status = '已核对三个区间，缺失项显示「—」。' + r.warnings.join('。');
         }
     } catch (err) { status = err.message; }
     finally {
@@ -443,8 +501,9 @@ $('fillQuotes').onclick = async () => {
     }
 };
 
-function drawEditor() {
-    const n = note.node;
+function drawJudgmentEditor() {
+    const n = judgmentView.node;
+    $('custom').value = '';
     $('start').checked = n.start;
     buttons('tags', tags, n.tags, 'tags');
     judgmentChoices.drawForms();
@@ -452,26 +511,30 @@ function drawEditor() {
     drawTagLinks();
     $('assessment').value = n.assessment;
     $('lead').value = n.leaders;
-    $('comparison').value = note.plan.comparison;
-    $('confirmNode').textContent = n.confirmed ? '已确认 · 更新当日判断' : '确认当日节点与载体';
-    $('currentNode').textContent = '当前周期起点　' + (data.nodeDays[0] || '—');
+}
+
+function drawEditor() {
+    judgmentView.render();
+    $('comparisonRead').textContent = note.plan.comparison || '未记录';
     drawPool();
     drawPriorPlan(data.prevPlan);
     drawPlan();
     $('saveStatus').textContent = rev ? '已保存' : '';
     $('retryPlanSave').hidden = true;
-    fitPlanTextarea($('comparison'));
 }
 
 function updatePlanControls() {
-    const target = planEditing ? data.next : publishedPlan?.target;
+    const target = planEditing ? data.next : publishedPlan?.target || data.next;
     $('planMeta').textContent = '复盘日 ' + data.day + '　→　目标交易日 ' +
         (target || '待核验，可先保存草稿');
-    $('planState').textContent = readOnly ? '只读 · 请允许浏览器使用本地存储' : !publishedPlan ? '草稿' : planEditing ? '编辑中'
+    $('planState').textContent = readOnly ? '只读 · 请允许浏览器使用本地存储' : planEditing ? '编辑中' : !publishedPlan ? '未提交'
         : (note.plan.confirmed ? '已确认' : '已确认 · 有修改草稿');
     $('history').textContent = planVersion ? '计划历史 · V' + planVersion : '计划历史';
     $('history').setAttribute('aria-label', '查看已提交计划，共 ' + planVersion + ' 个版本');
     $('editPlan').disabled = readOnly || !!planSubmission;
+    $('editPlan').hidden = planEditing;
+    $('leavePlan').hidden = !planEditing;
+    $('leavePlan').disabled = !!planSubmission;
     $('planEditor').hidden = !planEditing;
     $('planEditor').inert = readOnly || !!planSubmission;
     $('publishedPlan').hidden = planEditing;
@@ -491,7 +554,8 @@ function drawPlan() {
     const holdingEditor = $('holdingTitle').parentElement;
     if (!planEditing) {
         holdingEditor.removeAttribute('id');
-        $('publishedPlan').innerHTML = planReading(publishedPlan, true);
+        $('publishedPlan').innerHTML = publishedPlan ? planReading(publishedPlan, true)
+            : '<p id="holdingPlans" class="empty">尚未提交计划</p>';
         return;
     }
     $('publishedPlan').replaceChildren();
@@ -589,6 +653,12 @@ function updatePlanHeaderHeight() {
 }
 new ResizeObserver(updatePlanHeaderHeight).observe(planHeader);
 
+$('leavePlan').onclick = run(async () => {
+    await save();
+    planEditing = false;
+    drawPlan();
+    $('editPlan').focus({preventScroll:true});
+});
 $('editPlan').onclick = () => {
     const holdingBounds = $('holdingPlans').getBoundingClientRect();
     const headerBottom = planHeader.getBoundingClientRect().bottom;
@@ -645,32 +715,29 @@ for (const list of planLists) {
 }
 
 function refreshNode() {
-    note.node.confirmed = false;
-    $('confirmNode').textContent = '确认当日节点与载体';
-    changed();
+    judgmentView.changed();
 }
 $('tags').onchange = () => {
-    note.node.tags = selected('tags');
+    judgmentView.node.tags = selected('tags');
     drawTagLinks();
     refreshNode();
 };
 $('forms').onchange = event => {
-    if (event.target.checked && note.node.forms.length >= 100) {
+    if (event.target.checked && judgmentView.node.forms.length >= 100) {
         event.target.checked = false;
         $('choiceStatus').textContent = '每天最多勾选 100 种形式';
         return;
     }
-    if (!judgmentChoices.pending()) $('choiceStatus').textContent = '';
-    note.node.forms = selected('forms');
+    judgmentView.node.forms = selected('forms');
     refreshNode();
 };
 
 function changeCarriers(event) {
     if (readOnly || !event.target.matches('[data-group="carriers"]')) return;
     const name = event.target.value;
-    note.node.carriers = [...new Set(selected('carriers'))];
-    note.node.carriers_ready = false;
-    cycleTimeline.editor(data, note.node);
+    judgmentView.node.carriers = [...new Set(selected('carriers'))];
+    judgmentView.node.carriers_ready = false;
+    cycleTimeline.editor(data, judgmentView.node);
     const field = $('carriers').querySelector('input[value="' + CSS.escape(name) + '"]');
     (field || $('custom')).focus({preventScroll: true});
     refreshNode();
@@ -679,52 +746,40 @@ $('carriers').onchange = changeCarriers;
 $('addCarrier').onclick = () => {
     const value = $('custom').value.trim();
     if (!value) return;
-    note.node.carriers = [...new Set([...note.node.carriers, value])];
-    note.node.carriers_ready = false;
+    judgmentView.node.carriers = [...new Set([...judgmentView.node.carriers, value])];
+    judgmentView.node.carriers_ready = false;
     $('custom').value = '';
-    cycleTimeline.editor(data, note.node);
+    cycleTimeline.editor(data, judgmentView.node);
     refreshNode();
 };
 $('custom').onkeydown = e => {
     if (e.key === 'Enter') $('addCarrier').click();
 };
 $('start').onchange = () => {
-    note.node.start = $('start').checked;
+    judgmentView.node.start = $('start').checked;
     refreshNode();
 };
 $('lead').oninput = () => {
-    note.node.leaders = $('lead').value;
+    judgmentView.node.leaders = $('lead').value;
     refreshNode();
 };
 $('tagLinks').oninput = e => {
     if (e.target.dataset.tagLink) {
-        note.node.links[e.target.dataset.tagLink] = e.target.value;
+        judgmentView.node.links[e.target.dataset.tagLink] = e.target.value;
         refreshNode();
     }
 };
 $('assessment').oninput = () => {
-    note.node.assessment = $('assessment').value;
+    judgmentView.node.assessment = $('assessment').value;
     refreshNode();
 };
 bindPlanOutlook($('plan'));
-$('comparison').oninput = () => {
-    note.plan.comparison = $('comparison').value;
-    fitPlanTextarea($('comparison'));
-    changed();
-};
 $('planOpportunity').onclick = run(async () => {
     const target = data.next;
     if (!target) throw new Error('目标交易日待核验');
     await load(target);
     if (data.day !== target) return;
     await editTrade(null);
-});
-$('confirmNode').onclick = run(async () => {
-    note.node.confirmed = true;
-    note.node.carriers_ready = true;
-    changed();
-    await save();
-    await load(data.day,true,followLatest);
 });
 async function submitPlan() {
     if (planSubmission || readOnly || !planEditing) return;
@@ -764,7 +819,7 @@ $('history').onclick = run(async () => {
 });
 $('calendar').onclick = run(e => {
     const b = e.target.closest('[data-day]');
-    if (b) return load(b.dataset.day);
+    if (b) return judgmentView.open(b.dataset.day);
 });
 $('monthPrev').onclick = () => moveMonth(-1);
 $('monthNext').onclick = () => moveMonth(1);
@@ -847,7 +902,10 @@ $('themes').onclick = run(async e => {
 });
 
 function drawTrades() {
-    $('trades').innerHTML = note.opportunities.map((t, i) => '<button data-trade="' + i + '">' + safe(t.code) + '　' + safe(t.mode) + ' / ' + safe(t.version) + '　' + safe(t.state) + '</button>').join(' ') || '<p class="empty">本交易日尚无已登记机会。</p>';
+    $('trades').innerHTML = note.opportunities.map((t, i) => '<div class="reading-title"><span>' + safe(t.code) + '　' +
+        safe(t.mode) + ' / ' + safe(t.version) + '　' + safe(t.state) + '</span>' +
+        (readOnly ? '' : '<button class="edit-link" aria-label="编辑 ' + safe(t.code) + '" data-trade="' + i + '">编辑</button>') +
+        '</div>').join('') || '<p class="empty">本交易日尚无已登记机会。</p>';
 }
 const tradeFields = {
     mode: '模式名称',
@@ -974,7 +1032,7 @@ $('workspace').onclick = () => {
     });
 };
 window.addEventListener('beforeunload', e => {
-    if (dirty || inFlight || planSubmission) {
+    if (dirty || inFlight || planSubmission || judgmentView.hasDraft()) {
         e.preventDefault();
         e.returnValue = '';
     }
@@ -992,7 +1050,7 @@ $('followReview').onclick = run(async () => {
     $('reviewSyncStatus').textContent='';
 });
 function editingDay() {
-    return dirty || inFlight || planSubmission || (publishedPlan && planEditing) || $('journalDialog').open || $('drawer').open || $('choiceDialog').open ||
+    return dirty || inFlight || planSubmission || planEditing || judgmentView.visible() || $('journalDialog').open || $('drawer').open || $('choiceDialog').open ||
         document.activeElement?.matches('textarea,input:not(#day),#themeStates select');
 }
 let pendingLatest=false;
@@ -1033,7 +1091,7 @@ watchReviewPublication(() => loading ? null : {
             data[field]=result[field];
         }
         paintMarket(true);
-        cycleTimeline.editor(data, note.node, true);
+        judgmentView.render();
         updatePlanControls();
         const box=$('nodePool').querySelector('.tablebox');
         const poolScroll=[box?.scrollLeft || 0,box?.scrollTop || 0];
@@ -1052,6 +1110,7 @@ function scrollToReviewSection() {
     if (!['#marketEvidence','#cycleTrail','#judgment','#tags','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
     updatePlanHeaderHeight();
     let section = $(hash.slice(1));
+    if (hash === '#tags') section = $('judgment');
     if (!planEditing && hash === '#tradeIdeas') {
         section = $('publishedPlan').querySelector('.idea-heading') || $('nextPlan');
     }

@@ -1,6 +1,7 @@
 """Fetch only dated quotes for members of a confirmed node-day limit pool."""
 
 import os
+import math
 import sqlite3
 from concurrent.futures import Future
 from contextlib import closing
@@ -11,6 +12,29 @@ from .review_data import node_lookup, pool_members, quotes
 from .review_store import Conflict
 from .sources.base import SourceError
 from .ten_day_source import PreviewSource
+
+
+def refill_intervals(members, day, sessions, updates, errors):
+    for window in (10, 20):
+        field = f"return_{window}d"
+        needed = {row["code"] for row in members if row[field] is None}
+        if not needed:
+            continue
+        if len(sessions) < window or sessions[0] != day:
+            errors.append(f"{window}日区间交易日不足")
+            continue
+        try:
+            with closing(PreviewSource()) as source:
+                source._ranking_calendar = (day, sessions)
+                packet = source.fetch_interval_leaders(day, window, directory=True)
+            if packet["end"] != day or packet["start"] != sessions[window-1]:
+                raise SourceError("区间日期不符")
+            for r in packet["directory"]:
+                code, value = r["code"], r.get(field)
+                if code in needed and value is not None and math.isfinite(value) and value > -100:
+                    updates.setdefault(code, dict(code=code,name=r["name"]))[field] = value
+        except (SourceError, ValueError, TypeError, KeyError, IndexError, OSError):
+            errors.append(f"开盘啦{window}日区间未能核验")
 
 
 class NodeQuotes:
@@ -52,6 +76,9 @@ class NodeQuotes:
         store = self.store
         with store.connect() as db:
             original = store.get(db, "facts", start, {})
+            sessions = [r[0] for r in db.execute(
+                "SELECT day FROM sessions WHERE day<=? ORDER BY day DESC LIMIT 20", (day,)
+            )]
             base = quotes(
                 store.get(db, "facts", day, {}), store.get(db, "universe", day, {})
             )
@@ -96,7 +123,7 @@ class NodeQuotes:
                             price=r["price"],
                             quote_source="开盘啦当日目录",
                         )
-            except SourceError:
+            except (SourceError, ValueError, TypeError, KeyError, IndexError, OSError):
                 errors.append("开盘啦该日没有可核验的完整报价目录")
             finally:
                 source.close()
@@ -122,6 +149,7 @@ class NodeQuotes:
                         )
             except (requests.RequestException, ValueError, KeyError):
                 errors.append("原系统当日收盘快照未能核验")
+        refill_intervals(members, day, sessions, updates, errors)
         with store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             universe = store.get(db, "universe", day, {})
@@ -129,14 +157,11 @@ class NodeQuotes:
                 rows = universe.setdefault("rows", {})
                 for c, fields in updates.items():
                     item = rows.setdefault(c, {})
-                    if item.get("change") is None:
-                        item.update(
-                            {
-                                k: v
-                                for k, v in fields.items()
-                                if v is not None and item.get(k) is None
-                            }
-                        )
+                    for k, value in fields.items():
+                        if value is not None and item.get(k) is None:
+                            item[k] = value
+                            if k.startswith("return_") and k in item.get("tdx_fields", []):
+                                item["tdx_fields"].remove(k)
                 store.put(db, "universe", day, universe)
             members = pool_members(
                 store.get(db, "facts", start, {}),

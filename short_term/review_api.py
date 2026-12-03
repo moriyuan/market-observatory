@@ -257,6 +257,7 @@ def page(request: Request, day: date | None = None):
         ("REVIEW_CHARTS", "review_charts.js"),
         ("REVIEW_CYCLE", "review_cycle.js"),
         ("REVIEW_CHOICES", "review_choices.js"),
+        ("REVIEW_READING", "review_reading.js"),
         ("REVIEW_TEXT", "review_text.js"),
         ("REVIEW_PHASES", "review_phases.js"),
         ("REVIEW_JOURNAL", "review_journal.js"),

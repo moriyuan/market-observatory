@@ -111,8 +111,14 @@ def node_lookup(notes, day):
 
 
 def pool_members(original, prices):
-    members = [dict(code=s["code"], name=s["name"], theme=s["theme"],
-                    change=prices.get(s["code"], {}).get("change")) for s in original.get("stocks", [])]
+    members = []
+    for s in original.get("stocks", []):
+        q = prices.get(s["code"], {})
+        row = dict(code=s["code"], name=s["name"], theme=s["theme"], change=q.get("change"),
+                   return_10d=q.get("return_10d"), return_20d=q.get("return_20d"))
+        if q.get("tdx_fields"):
+            row["tdx_fields"] = q["tdx_fields"]
+        members.append(row)
     return sorted(members,key=lambda s:(s["change"] is None,-(s["change"] or 0),s["code"]))
 
 

@@ -39,6 +39,33 @@ const cycleTimeline = (() => {
             '</span></div><small>' + metrics.join(' · ') + '</small>' + leaders + '</li>';
     }
 
+    function scoreCell(d, key, label, dims) {
+        const s = d.score || {}, value = s[key], covered = s[key + '_n'];
+        const valid = Number.isFinite(value);
+        const approx = valid && (s.source === 'kline' || s.source?.includes('近似'));
+        const partial = valid && !(covered >= dims);
+        const text = valid ? (approx ? '≈' : '') + num(value) : '待补';
+        const hint = (approx ? '日 K 近似回补 · ' : '') + (partial ? '分项不全 · ' : '') + '查看当日评分明细';
+        return '<div class="cycle-score ' + key + (partial ? ' partial' : '') + '"><dt>' +
+            '<button type="button" data-score-day="' + d.day + '" title="' + hint + '" aria-label="' +
+            d.day + ' ' + label + ' ' + text + '，' + hint + '">' + label + '</button></dt>' +
+            '<dd' + (valid ? '' : ' class="score-missing"') + '>' + text + '</dd></div>';
+    }
+
+    async function showScore(day) {
+        modal('冰点分与高潮分', '<p role="status">正在读取 ' + safe(day) + ' 的评分…</p>');
+        const body = $('drawerBody'), pending = body.firstElementChild;
+        body.parentElement.scrollTop = 0;
+        try {
+            const score = await api('score?day=' + encodeURIComponent(day));
+            if (!pending.isConnected || !$('drawer').open) return;
+            body.innerHTML = '<small>≈ 表示日 K 近似回补，分数下的点线表示分项不全。</small>' +
+                reviewCharts.scoreDetail(day, score);
+        } catch (error) {
+            pending.textContent = '评分明细读取失败，请关闭后重试。' + error.message;
+        }
+    }
+
     function marketRows(d) {
         function cell(name, text, direction) {
             const color = cycleDirectionClass(direction);
@@ -50,12 +77,14 @@ const cycleTimeline = (() => {
         }).join('');
         const countRow = breadth.map(([key, name]) => {
             const value = d.breadth?.[key];
-            if (!Number.isInteger(value) || value < 0) return cell(name, '待补', 0);
-            return cell(name, num(value), key.endsWith('down') ? -value : value);
+            const label = name.slice(0,2) + '<span class="count-unit">家数</span>';
+            if (!Number.isInteger(value) || value < 0) return cell(label, '待补', 0);
+            return cell(label, num(value), key.endsWith('down') ? -value : value);
         }).join('');
         return '<div class="cycle-market">' +
             '<dl class="cycle-indices" aria-label="指数收盘涨跌幅" title="上证指数、深证成指、创业板指、科创50 · 收盘相对昨收">' + indexRow + '</dl>' +
-            '<dl class="cycle-breadth" aria-label="全市场收盘家数" title="全市场 · 当日收盘归档">' + countRow + '</dl></div>';
+            '<dl class="cycle-breadth" aria-label="全市场收盘家数与情绪评分" title="全市场 · 当日收盘归档">' +
+            countRow + scoreCell(d, 'ice', '冰点分', 8) + scoreCell(d, 'climax', '高潮分', 10) + '</dl></div>';
     }
 
     function card(d, start, selected) {
@@ -66,13 +95,15 @@ const cycleTimeline = (() => {
             '"><article><header><a data-cycle-day="' + d.day + '" href="' + url + '" aria-label="复盘 ' + d.day + '">' +
             '<time datetime="' + d.day + '">' + date + '</time> <small>周' + weekday + '</small></a><span>' +
             [d.day === start && '周期起点', d.day === selected && '观察日'].filter(Boolean).join(' · ') +
-            '</span></header><div class="day-mood' + (d.tags.length ? '' : ' unmarked') + '">' +
-            safe(d.tags.join(' · ') || '情绪待标注') + '</div>' + reviewJournal.summary(d.journal, 'cycle-' + start + '-' + d.day) +
-            (d.assessment ? '<div class="journal-entry"><h4>当日判断' + (d.legacy_draft ? ' · 草稿' : '') + '</h4><p>' + safe(d.assessment) + '</p></div>' : '') +
-            (d.forms?.length ? '<small>已记录形式' + (d.legacy_draft ? '（草稿）' : '') + '　' + safe(d.forms.join('、')) + '</small>' : '') +
-            '<button class="edit-card-day" data-edit-journal="' + d.day + '">编辑这一天</button><ul class="day-themes">' +
+            '</span></header><div class="reading-title"><div class="day-mood' + (d.tags.length ? '' : ' unmarked') + '">' +
+            safe(d.tags.join(' · ') || '情绪待标注') + '</div>' +
+            (readOnly ? '' : '<button class="edit-link" aria-label="编辑 ' + d.day + ' 的盘面记录" data-edit-journal="' + d.day + '">编辑</button>') +
+            '</div>' + reviewJournal.summary(d.journal, 'cycle-' + start + '-' + d.day) +
+            (!d.legacy_draft && d.assessment ? '<div class="journal-entry"><h4>当日判断</h4><p>' + safe(d.assessment) + '</p></div>' : '') +
+            (!d.legacy_draft && d.forms?.length ? '<small>已记录形式　' + safe(d.forms.join('、')) + '</small>' : '') +
+            '<ul class="day-themes">' +
             (d.themes.map(themeRow).join('') || '<li class="empty">当日题材待补</li>') + '</ul>' +
-            (d.leaders ? '<p class="manual-leader">人工龙头' + (d.legacy_draft ? '（草稿）' : '') + '　' + safe(d.leaders) + '</p>' : '') +
+            (!d.legacy_draft && d.leaders ? '<p class="manual-leader">人工龙头　' + safe(d.leaders) + '</p>' : '') +
             marketRows(d) + '</article></li>';
     }
 
@@ -88,8 +119,10 @@ const cycleTimeline = (() => {
     new ResizeObserver(controls).observe(lane);
     $('cycleBack').onclick = () => move(-1);
     $('cycleForward').onclick = () => move(1);
-    $('markCycle').onclick = () => $('start').focus();
+    $('markCycle').onclick = e => run(() => judgmentView.open(data.day, true))(e);
     lane.onclick = async event => {
+        const score = event.target.closest('[data-score-day]');
+        if (score) return showScore(score.dataset.scoreDay);
         const edit = event.target.closest('[data-edit-journal]');
         if (edit) return run(() => reviewJournal.editDay(edit.dataset.editJournal))(event);
         if (event.target.closest('details,button') || getSelection()?.toString()) return;
@@ -142,7 +175,7 @@ const cycleTimeline = (() => {
     }
     function updateOverview(result) {
         opened = result;
-        $('archiveDescription').innerHTML = reviewJournal.overview(result, !readOnly);
+        $('archiveDescription').innerHTML = reviewJournal.overview(result);
         $('descriptionStamp').textContent = result.stamp ? '上次修改　' + result.stamp.slice(0,16).replace('T',' ') : '';
         $('archiveRange').textContent = result.end ? result.start + ' — ' + result.end : '起点 ' + result.start;
         $('archiveStatus').textContent = result.status;
@@ -202,36 +235,32 @@ const cycleTimeline = (() => {
         return open();
     };
     $('editDescription').onclick = e => run(() => reviewJournal.editDescription(opened))(e);
-    $('archiveDescription').onclick = e => {
-        const field = e.target.closest('[data-cycle-field]');
-        if (field && !getSelection()?.toString()) return run(() => reviewJournal.editDescription(opened, field.dataset.cycleField))(e);
-    };
     $('descriptionHistory').onclick = e => run(async () => {
         const cycle = opened;
         const versions = await api('archive/history?start=' + cycle.start);
         if (opened !== cycle) return;
         modal(cycle.name + ' · 修改记录', versions.map(v => '<details><summary>第 ' + v.rev + ' 版　' +
             safe(v.stamp.slice(0,16).replace('T',' ')) + '</summary>' +
-            reviewJournal.overview({...v, description:v.body}, false) + '</details>').join('') || '尚无修改记录');
+            reviewJournal.overview({...v, description:v.body}) + '</details>').join('') || '尚无修改记录');
     })(e);
     $('themeStates').onchange = event => {
         const select = event.target.closest('select[data-state-for]');
         if (!select || readOnly) return;
         if (select.selectedOptions[0]?.hasAttribute('data-new-state')) {
             const name = select.dataset.stateFor;
-            select.value = note.node.theme_states[name] || '';
+            select.value = judgmentView.node.theme_states[name] || '';
             judgmentChoices.open('states', name);
             return;
         }
-        if (select.value) note.node.theme_states[select.dataset.stateFor] = select.value;
-        else delete note.node.theme_states[select.dataset.stateFor];
+        if (select.value) judgmentView.node.theme_states[select.dataset.stateFor] = select.value;
+        else delete judgmentView.node.theme_states[select.dataset.stateFor];
         select.title = select.value;
         refreshNode();
     };
     $('carriers').addEventListener('focusout', () => {
         if (!pendingCarrierRefresh) return;
         queueMicrotask(() => {
-            if (!$('carriers').contains(document.activeElement)) cycleTimeline.editor(data, note.node);
+            if (!$('carriers').contains($('carriers').ownerDocument.activeElement)) cycleTimeline.editor(data, judgmentView.node);
         });
     });
     return {
@@ -291,7 +320,7 @@ const cycleTimeline = (() => {
             if (selected && selected.start === query.get('cycle') && query.get('cycleView') !== 'summary') await open(signal);
         },
         editor(model, node, marketRefresh = false) {
-            if (marketRefresh && $('carriers').contains(document.activeElement)) {
+            if (marketRefresh && $('carriers').contains($('carriers').ownerDocument.activeElement)) {
                 pendingCarrierRefresh = true;
                 return;
             }

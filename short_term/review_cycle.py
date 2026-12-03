@@ -128,12 +128,15 @@ def cycle_track(db, day, notes, nodes):
         indices[d][symbol] = change
     start_carriers = nodes[0][1]["node"].get("carriers", []) if nodes else []
     days = []
-    for d, previous, up, down, limit_up, limit_down in db.execute(
+    for d, previous, up, down, limit_up, limit_down, ice, climax, source, ice_n, climax_n in db.execute(
         """
         SELECT s.day,e.day,json_extract(f.body,'$.up'),json_extract(f.body,'$.down'),
-               json_extract(f.body,'$.limit_up'),json_extract(f.body,'$.limit_down')
+               json_extract(f.body,'$.limit_up'),json_extract(f.body,'$.limit_down'),
+               json_extract(c.body,'$.ice'),json_extract(c.body,'$.climax'),json_extract(c.body,'$.source'),
+               json_array_length(c.body,'$.subs.ice'),json_array_length(c.body,'$.subs.climax')
         FROM sessions s LEFT JOIN session_edges e ON e.following=s.day
         LEFT JOIN facts f ON f.day=s.day
+        LEFT JOIN scores c ON c.day=s.day
         WHERE s.day BETWEEN ? AND ? ORDER BY s.day""",
         (first, day),
     ):
@@ -179,6 +182,7 @@ def cycle_track(db, day, notes, nodes):
                 leaders=n.get("leaders", ""),
                 themes=themes,
                 indices=indices[d],
+                score=dict(ice=ice, climax=climax, source=source, ice_n=ice_n, climax_n=climax_n),
                 breadth=dict(up=up, down=down, limit_up=limit_up, limit_down=limit_down),
             )
         )

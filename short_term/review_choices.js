@@ -1,13 +1,12 @@
 const judgmentChoices = (() => {
     const dialog = $('choiceDialog'), input = $('choiceName');
-    const unsaved = {states:new Set(), forms:new Set()};
-    const pending = () => unsaved.states.size || unsaved.forms.size;
     function values(kind) {
-        const current = kind === 'states' ? Object.values(note.node.theme_states) : note.node.forms;
-        return [...new Set([...data.judgment_choices[kind], ...current])];
+        const n = judgmentView.node;
+        const current = kind === 'states' ? Object.values(n.theme_states) : n.forms;
+        return [...new Set([...data.judgment_choices[kind], ...judgmentView.additions[kind], ...current])];
     }
     function drawForms() {
-        buttons('forms', values('forms'), note.node.forms, 'forms');
+        buttons('forms', values('forms'), judgmentView.node.forms, 'forms');
         if (!readOnly) {
             const add = document.createElement('button');
             add.type = 'button';
@@ -21,7 +20,7 @@ const judgmentChoices = (() => {
         if (readOnly) return;
         const state = kind === 'states';
         const day = data.day;
-        const library = data.judgment_choices[kind];
+        const library = values(kind);
         $('choiceTitle').textContent = state ? '新增状态 · ' + theme : '新增赚钱形式';
         $('choiceLabel').textContent = state ? '状态名称' : '形式名称';
         input.placeholder = state ? '如 分歧转强' : '如 趋势加速';
@@ -35,7 +34,7 @@ const judgmentChoices = (() => {
         $('choiceEditor').onsubmit = event => {
             event.preventDefault();
             if (readOnly || data.day !== day) return;
-            const name = input.value.trim(), n = note.node;
+            const name = input.value.trim(), n = judgmentView.node;
             const existing = library.includes(name);
             const selected = state ? n.theme_states[theme] === name : n.forms.includes(name);
             let error = '';
@@ -50,9 +49,7 @@ const judgmentChoices = (() => {
                 return;
             }
             if (!existing) {
-                library.push(name);
-                unsaved[kind].add(name);
-                $('choiceStatus').textContent = '新选项待保存';
+                judgmentView.additions[kind].push(name);
             }
             if (!selected || !existing) {
                 if (state) {
@@ -62,8 +59,7 @@ const judgmentChoices = (() => {
                     if (!selected) n.forms.push(name);
                     drawForms();
                 }
-                if (selected) changed();
-                else refreshNode();
+                refreshNode();
             }
             dialog.close();
             const target = state ? $('themeStates').querySelector('[data-state-for="' + CSS.escape(theme) + '"]')
@@ -73,21 +69,5 @@ const judgmentChoices = (() => {
         dialog.showModal();
     }
     $('choiceCancel').onclick = () => dialog.close();
-    return {
-        values, drawForms, open, pending,
-        reset() {
-            if (dialog.open) dialog.close();
-            unsaved.states.clear();
-            unsaved.forms.clear();
-            $('choiceStatus').textContent = '';
-        },
-        additions: () => ({states:[...unsaved.states], forms:[...unsaved.forms]}),
-        saved(batch) {
-            if (!pending()) return;
-            for (const [kind,names] of Object.entries(batch)) {
-                for (const name of names) unsaved[kind].delete(name);
-            }
-            if (!pending()) $('choiceStatus').textContent = '新选项已保存。确认当日判断后更新周期日卡。';
-        }
-    };
+    return {values, drawForms, open};
 })();

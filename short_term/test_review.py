@@ -260,6 +260,41 @@ def test_refill_uses_observation_date_preserves_pool_and_is_private(
     assert len(view(client, day)["members"]) == 2
 
 
+def test_node_ranges_refill_independently_without_overwriting_existing_returns(client, monkeypatch):
+    from .review_node_quotes import PreviewSource
+    import datetime
+    store = client.app.state.short_term.review
+    day, start = DAYS[4], DAYS[0]
+    assert write(client,start,{"node":{"start":True,"confirmed":True}}).status_code == 200
+    history = [datetime.date.fromisoformat(day)-datetime.timedelta(days=i) for i in range(36)]
+    history = [d.isoformat() for d in history if d.weekday()<5]
+    with store.connect() as db:
+        store.calendar(db,sorted(history))
+        store.put(db,"universe",day,{"rows":{"600111":{"return_10d":0,"change":1}}})
+    seen=[]
+
+    def fetch(self, requested, window, directory):
+        assert requested==day and directory
+        seen.append(window)
+        return dict(start=history[window-1],end=start if seen==[10,20] else day,
+                    directory=[{"name":"样本","code":code,f"return_{window}d":-window}
+                               for code in ("600111","600112","600113")])
+
+    monkeypatch.setattr(PreviewSource,"fetch_interval_leaders",fetch)
+    def refill():
+        r=client.post("/api/short-term/review/node-quotes",params=dict(day=day,start=start))
+        assert r.status_code==200
+        return {s["code"]:s for s in r.json()["members"]}
+    first=refill()
+    assert first["600111"]["return_10d"]==0 and first["600112"]["return_10d"]==-10
+    assert all(s["return_20d"] is None for s in first.values())
+    assert refill()["600111"]["return_20d"]==-20
+    assert refill()["600111"]["change"]==1
+    assert seen==[10,20,20]
+    assert len(view(client,day)["members"])==2
+    assert all(s["return_20d"] is None for s in view(client,start)["members"])
+
+
 def test_one_missing_interval_keeps_other_ranks_and_quotes(tmp_path):
     from .review_sync import fetch_market
     from .sources.base import SourceError
@@ -993,6 +1028,31 @@ def test_cycle_index_pair_requires_matching_symbol_and_verified_prior():
     bars.append(bars[0])
     with pytest.raises(ValueError):
         closing_rows(packet, symbol, [])
+
+
+def test_cycle_scores_share_dated_archive_and_preserve_missing_and_zero(client):
+    start, later, missing = DAYS[2:5]
+    store = client.app.state.short_term.review
+    assert write(client, start, {"node": {"start": True, "confirmed": True}}).is_success
+    with store.connect() as db:
+        store.put(db, "scores", start, dict(ice=0, climax=20.5, source="kline",
+                                            subs={"ice": [{"key": "x"}], "climax": []}))
+        store.put(db, "scores", later, dict(ice=4, source="pool"))
+
+    def cards():
+        response = client.get("/api/short-term/review/archive", params={"start": start})
+        return {row["day"]: row["score"] for row in response.json()["days"]}
+
+    rows = cards()
+    assert rows[start] == dict(ice=0, climax=20.5, source="kline", ice_n=1, climax_n=0)
+    assert rows[later]["ice"] == 4 and rows[later]["climax"] is None
+    assert rows[missing]["ice"] is None and rows[missing]["climax"] is None
+    for point in view(client, missing)["series"]:
+        if point["day"] in rows:
+            assert all(rows[point["day"]][k] == point[k] for k in ("ice", "climax", "source"))
+    with store.connect() as db:
+        store.put(db, "scores", later, dict(ice=5, climax=0, source="pool"))
+    assert cards()[later]["climax"] == 0 and cards()[start] == rows[start]
 
 
 def test_daily_index_sync_fills_star50_gaps_without_replacing_older_closes(client, monkeypatch):

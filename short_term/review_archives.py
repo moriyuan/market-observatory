@@ -103,7 +103,7 @@ def archive_detail(db, owner, start):
         notes = ReviewStore.notes(db, owner, meta["end"], since=start)
         first = notes.get(start, {})
         node = first.get("published_node") or first.get("node", {})
-        days = cycle_track(db, meta["end"], notes, [(start, {"node": node})])["days"]
+        days = cycle_track(db, meta["end"], notes, [(start, {"node": node})], include_strengths=True)["days"]
         for d in days:
             record = notes.get(d["day"], {})
             legacy = record.get("published_node") or record.get("node", {})

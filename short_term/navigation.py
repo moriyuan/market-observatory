@@ -13,7 +13,8 @@ def appearance_head():
     appearance = (ROOT / "appearance.js").read_text(encoding="utf-8")
     style = (ROOT / "appearance.css").read_text(encoding="utf-8")
     wake = (ROOT / "wake-sync.js").read_text(encoding="utf-8")
-    return f"<script>{appearance}</script><style>{style}</style><script>{wake}</script>"
+    labels = (ROOT / "market-label.js").read_text(encoding="utf-8")
+    return f"<script>{appearance}</script><style>{style}</style><script>{wake}\n{labels}</script>"
 
 
 def with_appearance(template):

@@ -146,4 +146,5 @@ def test_page_contains_no_analysis_or_model_entry():
     page=m.build_page(seed).decode()
     for forbidden in ('data-analysis-body','/api/analysis','后台模型研判','ModelReasoner','TapeIntelligence'):
         assert forbidden not in page
-    assert '开盘啦 · 盘中直播' in page and './broadcast/events' in page
+    assert '<strong>盘中直播</strong>' in page and './broadcast/events' in page
+    assert '开盘啦 · 盘中直播' not in page

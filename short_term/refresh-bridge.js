@@ -49,7 +49,7 @@
     if(existing)existing.remove();
     if(job.errors?.length){
       const note=document.createElement('p');note.dataset.refreshErrors='';
-      note.textContent='本轮未更新模块：'+job.errors.join('；');
+      note.textContent='本轮未更新模块：'+job.errors.map(marketLabel).join('；');
       root.querySelector('.kt-notes').append(note);
     }
   }

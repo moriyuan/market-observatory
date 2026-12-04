@@ -15,6 +15,11 @@ const judgmentChoices = (() => {
         return (names || []).filter(name => typeof name === 'string' && name.trim())
             .map(name => emotionWord(name)).join(' · ') || safe(empty);
     }
+    function emotionHeaderTone(names) {
+        const recorded = (names || []).filter(name => typeof name === 'string' && name.trim());
+        const tone = recorded.map(name => emotionColor(name)).find(color => color && color !== 'neutral');
+        return tone || (recorded.length ? 'neutral' : '');
+    }
     function drawEmotions() {
         const selected = judgmentView.node.tags;
         buttons('tags', [...new Set([...values('emotions'),...selected])], selected, 'tags');
@@ -133,11 +138,11 @@ const judgmentChoices = (() => {
                 refreshNode();
             }
             dialog.close();
-            const target = state ? $('themeStates').querySelector('[data-state-for="' + CSS.escape(theme) + '"]')
+            const target = state ? $('themeDetail').querySelector('[data-state-for="' + CSS.escape(theme) + '"]')
                 : $('forms').querySelector('input[value="' + CSS.escape(name) + '"]');
             target?.focus({preventScroll:true});
         };
         dialog.showModal();
     }
-    return {values, stateOptions, drawForms, drawEmotions, emotionWord, emotions, open};
+    return {values, stateOptions, drawForms, drawEmotions, emotionWord, emotions, emotionHeaderTone, open};
 })();

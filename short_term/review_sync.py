@@ -115,7 +115,7 @@ def close_facts(view):
         complete=view.get("ladderComplete") is True,
         strength=[
             {k: b.get(k) for k in ("name", "rank", "strength", "code")}
-            for b in view.get("boards", [])[:5]
+            for b in view.get("boards", [])
         ],
         up=market.get("SZJS"),
         down=market.get("XDJS"),
@@ -317,7 +317,7 @@ def history_close(store, source, day):
         at=day + "T15:00:00+08:00",
         complete=packet["complete"],
         stocks=list(grouped.values()),
-        strength=strengths[:5],
+        strength=strengths,
         up=stats["up"],
         down=stats["down"],
         highest=mood["highest"],

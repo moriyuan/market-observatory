@@ -15,6 +15,7 @@ async function setup(){
   window:{addEventListener:(k,fn)=>handlers.set(k,fn),observatoryWake:{subscribe:fn=>handlers.set('wake',fn)},isSecureContext:true},navigator:{locks:{request:async(k,fn)=>fn()}},AbortSignal,AbortController,
   fetch:()=>new Promise(()=>{}),setInterval(){return 1;},clearInterval(){}};
  vm.createContext(context);
+ vm.runInContext(fs.readFileSync(require.resolve('./market-label.js'),'utf8'),context);
  const script=fs.readFileSync(require.resolve('./broadcast-card.js'),'utf8').replace(/\}\)\(\);\s*$/, 'globalThis.testAPI={receive,changeDay,toast,day:()=>day,queue:()=>queue};})();');
  vm.runInContext(script,context);
  const api=context.testAPI,day=api.day();let revision=0;

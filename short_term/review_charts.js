@@ -149,32 +149,32 @@ const reviewCharts = (() => {
         const source = ({
             kline: '日 K 近似回补',
             pool: '涨跌停池'
-        })[score.source] || score.source;
+        })[score.source] || marketLabel(score.source);
         const head = '<strong>' + safe(day) + '</strong><p>冰点 ' + num(score.ice) + ' / 24　高潮 ' + num(score.climax) + ' / 29</p>';
         return '<div class="curve-readout">' + head + '<small>' + safe([source, score.version].filter(Boolean).join(' · ') || '当日无日分记录') + '</small><div class="dim-pair">' + ['ice', 'climax'].map(k => {
             const subs = new Map((score.subs?.[k] || []).map(s => [s.key, s]));
             return '<div><h4>' + (k === 'ice' ? '冰点维度' : '高潮维度') + '　' + subs.size + '/' + dimensions[k].length + '</h4><dl>' + dimensions[k].map(([id, label]) => {
                 const item = subs.get(id);
                 return '<div><dt>' + label + '</dt><dd>' + (item ? num(item.score) + ' 分' : '待补') + '</dd>' +
-                    '<small>' + safe(item ? observations(item) : score.missing_reasons?.[id] || '') + '</small></div>';
+                    '<small>' + safe(item ? observations(item) : marketLabel(score.missing_reasons?.[id])) + '</small></div>';
             }).join('') + '</dl></div>';
         }).join('') + '</div></div>';
     }
 
     function heightDetail(r) {
         return '<div class="curve-readout"><strong>' + safe(r.day) + '</strong><dl>' + [
-            ['最高连板', num(r.boards, ' 板'), [r.leaders?.join('、') || '名单待补',r.board_source].filter(Boolean).join(' · ')],
+            ['最高连板', num(r.boards, ' 板'), [r.leaders?.join('、') || '名单待补',marketLabel(r.board_source)].filter(Boolean).join(' · ')],
             ['10 日区间榜首', pct(r.ten?.return_10d), rankCaption(r.ten)],
             ['20 日区间榜首', pct(r.twenty?.return_20d), rankCaption(r.twenty)]
         ].map(([title, value, name]) => '<div><dt>' + title + '</dt><dd>' + value + '</dd><small>' + safe(name || '名单待补') + '</small></div>').join('') + '</dl></div>';
     }
 
     function rankCaption(rank) {
-        return rank ? [rank.name,rank.source || '开盘啦区间榜',rank.count ? num(rank.count) + ' 只' : ''].filter(Boolean).join(' · ') : '';
+        return rank ? [rank.name,marketLabel(rank.source || '区间榜'),rank.count ? num(rank.count) + ' 只' : ''].filter(Boolean).join(' · ') : '';
     }
 
     function scoreTip(row) {
-        const source = {kline:'日K近似回补', pool:'涨跌停池'}[row.source] || row.source;
+        const source = {kline:'日K近似回补', pool:'涨跌停池'}[row.source] || marketLabel(row.source);
         const section = (key, title) => {
             const items = row.subs?.[key] || [];
             const have = new Set(items.map(item => item.key));

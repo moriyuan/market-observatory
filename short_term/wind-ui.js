@@ -45,8 +45,8 @@ function render(fromSort=false){if(!data)return;const scroll=$('.rc-scroll'),old
  const check=$('[data-w-all]');check.checked=!!values.length&&values.every(r=>selected.has(r.code));check.indeterminate=values.some(r=>selected.has(r.code))&&!check.checked;
  const sourceTime=value=>esc(value?.replace('T',' ').slice(0,19)||'未提供');
  $('[data-w-status]').innerHTML=Object.entries(data.sources).map(([k,v])=>
-   `<p><b>${labels[k]}</b> · ${v.status?.state==='ready'?'获取成功':'本轮未更新'} · 名单交易日 ${esc(v.packet?.day||'尚未取得')} · ${v.packet?.total??'—'}只<br>检查 ${sourceTime(v.status?.checked_at)} · 最近成功 ${sourceTime(v.packet?.received_at)} · 行情时刻 ${sourceTime(v.packet?.source_time)} ${esc(v.status?.message||'')}</p>`
- ).join('')+`<p>${esc(data.basis)}</p><p>市场交易日 ${esc(data.market_day)}。来源日期不同于市场交易日或本轮失败时，按旧快照阅读；收盘数据不会标成今日实时。风向标使用已核验801225名单，四分类未单独核验。</p><p>名称目录 ${data.directory?.count||data.directory?.identities||'—'} 只；未命中可输入六位代码核验。人工排除跨日、重启保留。</p>`;
+   `<p><b>${labels[k]}</b> · ${v.status?.state==='ready'?'获取成功':'本轮未更新'} · 名单交易日 ${esc(v.packet?.day||'尚未取得')} · ${v.packet?.total??'—'}只<br>检查 ${sourceTime(v.status?.checked_at)} · 最近成功 ${sourceTime(v.packet?.received_at)} · 行情时刻 ${sourceTime(v.packet?.source_time)} ${esc(marketLabel(v.status?.message))}</p>`
+ ).join('')+`<p>${esc(marketLabel(data.basis))}</p><p>市场交易日 ${esc(data.market_day)}。来源日期不同于市场交易日或本轮失败时，按旧快照阅读；收盘数据不会标成今日实时。风向标使用已核验801225名单，四分类未单独核验。</p><p>名称目录 ${data.directory?.count||data.directory?.identities||'—'} 只；未命中可输入六位代码核验。人工排除跨日、重启保留。</p>`;
  const failures=Object.values(data.sources).filter(v=>v.status?.state!=='ready'||v.packet?.day!==data.market_day).length;
  if(failures)$('[data-w-count]').textContent+=` · ${failures}路待更新/旧快照`;
  const progress=data.quote_refresh;$('[data-w-quotes]').textContent=`报价 ${progress.completed||0}/${progress.total||0} · 更新 ${progress.updated||0} · 失败 ${progress.failed||0}。名单和报价独立后台刷新，详情点击名称查看。`;

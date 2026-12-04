@@ -112,7 +112,7 @@ function drawSectorChart() {
  if(legend.dataset.names!==key){
   legend.dataset.names=key;
   legend.innerHTML=series.map(s=>'<button '+(s.dash?'data-benchmark':'data-trend')+'="'+esc(s.id)+
-   '" style="--series:'+s.ink+'" title="'+(s.dash?'腾讯财经 · 点击显示或隐藏':'开盘啦 · 单看')+
+   '" style="--series:'+s.ink+'" title="'+(s.dash?'腾讯财经 · 点击显示或隐藏':'板块分时 · 单看')+
    esc(s.name)+'"><span>'+esc(s.name)+'</span><b></b><small></small></button>').join('');
  }
  const buttons=Array.from(legend.children);

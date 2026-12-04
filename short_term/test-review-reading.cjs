@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const source = ['review_choices.js','review_boundaries.js','review_reading.js'].map(file =>
+const source = ['market-label.js','review_choices.js','review_boundaries.js','review_reading.js'].map(file =>
     require('node:fs').readFileSync(require('node:path').join(__dirname,file),'utf8')).join('\n');
 
 function workspace(submitted=true) {

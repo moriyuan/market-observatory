@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
-const code = fs.readFileSync(path.join(__dirname,'auction_sync.js'),'utf8');
+const code = ['market-label.js','auction_sync.js'].map(file =>
+  fs.readFileSync(path.join(__dirname,file),'utf8')).join('\n');
 
 const day='2026-12-01';
 const initial={day,server_now:day+'T09:24:57+08:00',frames_version:'a',final_version:'',

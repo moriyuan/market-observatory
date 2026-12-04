@@ -3,6 +3,7 @@
 import json
 import re
 from collections import Counter, defaultdict
+from math import isfinite
 
 
 def theme_names(value):
@@ -100,7 +101,7 @@ def summarize(fact, universe):
     )
 
 
-def cycle_track(db, day, notes, nodes):
+def cycle_track(db, day, notes, nodes, *, include_strengths=False):
     start = nodes[0][0] if nodes else None
     if start:
         first = start
@@ -186,4 +187,10 @@ def cycle_track(db, day, notes, nodes):
                 breadth=dict(up=up, down=down, limit_up=limit_up, limit_down=limit_down),
             )
         )
+        if include_strengths:
+            days[-1]["theme_strengths"] = {
+                name: value
+                for name, item in summary.get("themes", {}).items()
+                if type(value := item.get("strength")) in (int, float) and isfinite(value)
+            }
     return dict(start=start, days=days)

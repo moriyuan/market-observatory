@@ -50,7 +50,8 @@ const judgmentView = (() => {
             judgmentChoices.emotions(n.tags,'未填写') + marker + '</span></div>';
         const reference = (data.themes || []).map(t =>
             '<span><b>'+safe(t.name)+'</b>　'+num(t.count)+' / '+num(t.previous)+' 只</span>').join('');
-        return status + reviewJournal.summary(data.note.journal || {},scope+'-'+data.day,n,{cycleName:data.focus_context?.mainline}) +
+        return status + reviewJournal.summary(data.note.journal || {},scope+'-'+data.day,n,
+            {cycleName:data.focus_context?.mainline,cycleStart:data.focus_context?.start,day:data.day}) +
             (reference ? '<details class="daily-more"><summary>行情参考</summary><div class="daily-watch"><small>主线涨停 / 昨日</small>'+
                 reference+'</div></details>' : '');
     }
@@ -114,7 +115,6 @@ const judgmentView = (() => {
         cycleBoundary.edit(draft);
         if (draft.ui?.original?.version !== data.focus_context?.version)
             $('judgmentNotice').textContent = '周期或名单已更新。请先复制要保留的草稿，再点取消并重新编辑，以载入新名单。';
-        $('custom').value = draft.custom || '';
     }
     function home() {
         ++session;
@@ -230,7 +230,7 @@ const judgmentView = (() => {
             opening = true;
             $('beginJudgment').hidden = $('judgmentEditor').hidden = true;
             $('judgmentDetail').hidden = false;
-            $('judgmentDetail').textContent = '读取失败，请关闭后重选日期。' + error.message;
+            $('judgmentDetail').textContent = '读取失败，请关闭后重选日期。' + marketLabel(error.message);
         }
     }
     // Reuse the visible date without reloading or changing follow-latest mode.
@@ -243,22 +243,15 @@ const judgmentView = (() => {
     };
     function changed() {
         if (!draft) return;
-        draft.custom = $('custom').value;
         drafts.set(day,draft);
         renderEntry();
         $('judgmentDraftHint').hidden = false;
         $('choiceStatus').textContent = '未提交';
     }
-    $('custom').oninput = changed;
     $('confirmNode').onclick = async () => {
         if (!draft || submitting || readOnly || loading || day !== data.day) return;
         if (draft.ui?.original?.version !== data.focus_context?.version) {
             $('choiceStatus').textContent = $('judgmentNotice').textContent;
-            return;
-        }
-        if ($('custom').value.trim()) {
-            $('choiceStatus').textContent = '请先添加或清空输入的题材';
-            $('custom').focus();
             return;
         }
         if (draft.base !== base()) {
@@ -285,7 +278,7 @@ const judgmentView = (() => {
             if (draft === edit) {
                 $('choiceStatus').textContent = error.status === 409
                     ? '其他窗口已修改。请关闭并重选日期核对最新记录，本页输入仍保留。'
-                    : error.message;
+                    : marketLabel(error.message);
             } else message(error.message);
         } finally { submitting = editor.inert = false; }
     };

@@ -23,6 +23,38 @@ function dailyThemes(node, groups, focus = {}) {
     return result;
 }
 
+function reviewThemeChoices(model, themes, focus, query) {
+    const results = new Map();
+    const keyword = query.trim().toLowerCase();
+    function add(raw, market, strength) {
+        if (!raw) return;
+        const name = reviewFocus.canonical(focus,raw);
+        if (keyword && ![raw,name].some(value=>value.toLowerCase().includes(keyword))) return;
+        const row = results.get(name) || {name,existing:themes.has(name)};
+        if (market && !row.market) row.market = market;
+        if (strength != null && row.strength == null) row.strength = strength;
+        results.set(name,row);
+    }
+    for (const market of model.themes) add(market.name,market);
+    for (const row of model.fact.strength || []) add(row.name,null,row.strength);
+    if (keyword) {
+        for (const name of themes.keys()) add(name);
+        add(focus.alias);
+    }
+    return [...results.values()];
+}
+
+function reviewFormMatch(groups, name) {
+    return groups.find(group=>group.form === name.trim());
+}
+
+function reviewCarrierChange(carriers, focus, name, checked) {
+    const remaining = carriers.filter(key=>reviewFocus.canonical(focus,key)!==name);
+    if (!checked) return remaining;
+    const linked = name===focus.mainline && focus.alias;
+    return [...remaining, linked && !carriers.includes(name) ? linked : name];
+}
+
 const dailyReview = (() => {
     const editor = $('judgmentEditor'), history = $('dailyHistory');
     let ui, ticket = 0, timer;
@@ -42,18 +74,34 @@ const dailyReview = (() => {
         $('judgmentPanel').scrollTop = 0;
     }
     function formatVisibility() {
-        $('dailyFormat').hidden = ui.tab === 'dailyNode' || ui.tab === 'dailyThemesPane' &&
-            !ui.rows.some(r => !r.dataset.theme || ui.open.has(canonical(r.dataset.theme)));
+        const tools = $('dailyFormat');
+        editor.insertBefore(tools,$('dailyNode'));
+        tools.hidden = ui.tab !== 'dailyWords';
     }
     const manual = () => new Set((judgmentView.node.leaders || '').split(/[、,，;；\n]+/).map(x=>x.trim()).filter(Boolean));
     const stock = s => reviewFocus.stock(s,manual());
-    const canonical = name => reviewFocus.canonical(ui.focus,name);
-    const names = () => ui ? [ui.focus.mainline, ui.focus.strongest, ...entries().map(g=>canonical(g.theme))].filter(Boolean) : [];
+    function displayFocus() {
+        const f = ui.focus;
+        const alias = !ui.aliasCleared && reviewFocus.archiveAlias(f.start,f.mainline,data.day);
+        return alias && !f.alias ? {...f,alias} : f;
+    }
+    const canonical = name => reviewFocus.canonical(displayFocus(),name);
+    function topics(node = judgmentView.node) {
+        const themes = dailyThemes(node,entries(),displayFocus());
+        for (const name of ui.added) {
+            const key = canonical(name);
+            if (!themes.has(key)) themes.set(key,{name:key,carrier:false,groups:[],state:'',conflict:''});
+        }
+        return themes;
+    }
     function setupFocus(ctx,saved) {
         ui.context=ctx;
         ui.focus=reviewFocus.create(data,saved,ctx);
         ui.front=reviewFocus.rosterPanel(ui.focus,ctx,data.day);
-        ui.open.add(ui.focus.mainline || canonical(entries()[0]?.theme) || ui.focus.strongest);
+        ui.active = ui.focus.mainline || canonical(entries()[0]?.theme) || ui.focus.strongest || null;
+        ui.activeRow = null;
+        ui.formOpen = false;
+        ui.aliasCleared = false;
     }
     function updateBoundary(draft) {
         const ctx=ui.original;
@@ -96,13 +144,12 @@ const dailyReview = (() => {
         row.className = 'daily-direction';
         row.dataset.theme = g.theme || '';
         row.dataset.state = g.state || '';
-        row.innerHTML = '<div class="direction-layout"><label>关联题材<input data-theme list="dailyNames" maxlength="150" value="'+
-            safe(g.theme)+'"></label><label>赚钱形式<input data-form list="journalForms" maxlength="150" placeholder="选择或输入" value="'+
-            safe(g.form)+'"></label><button data-new-form>＋ 新增形式</button></div>'+
+        row.innerHTML = '<label>赚钱形式<input data-form list="journalForms" maxlength="150" placeholder="选择或输入" value="'+
+            safe(g.form)+'"></label>'+
             '<label data-free-state>今日状态<select></select></label>'+
             dailyText.editor(g,'evidence','表现依据')+'<div class="daily-stock-title">代表股 <small>身份选填</small></div>'+
             '<div class="stock-rows">'+(g.stocks || []).map(stock).join('')+'</div>'+
-            '<div class="direction-actions"><button data-add-stock>＋ 添加个股</button><button data-remove-group>移除方向</button></div>';
+            '<div class="direction-actions"><button type="button" data-add-stock>＋ 添加代表股</button><button type="button" data-remove-group>移除这条记录</button></div>';
         return row;
     }
     function begin(draft) {
@@ -113,13 +160,15 @@ const dailyReview = (() => {
             const words = document.createElement('div');
             words.innerHTML = dailyText.editor(j,'market','盘面演绎')+dailyText.editor(j,'profit','赚钱效应体现');
             const rows = (j.groups || []).map(group);
-            ui = draft.ui = {words,rows,open:new Set(),tab:'dailyNode',original:data.focus_context,fresh:false};
+            ui = draft.ui = {words,rows,added:new Set(),tab:'dailyNode',original:data.focus_context,fresh:false};
             setupFocus(data.focus_context,j.focus);
         }
         ui = draft.ui;
         $('dailyWords').replaceChildren(ui.words);
         $('dailyExtra').open = $('independent').open = false;
         $('journalStockHints').replaceChildren();
+        $('themePicker').hidden = true;
+        $('addReviewTheme').setAttribute('aria-expanded','false');
         tab(ui.tab);
         formHints();
     }
@@ -135,184 +184,306 @@ const dailyReview = (() => {
         if (value) Object.defineProperty(states,name,{value,configurable:true,writable:true,enumerable:true});
         else delete states[name];
         for (const {row,theme} of entries()) if (canonical(theme) === name) row.dataset.state = value;
-        if (ui.focus.alias && name===ui.focus.mainline && Object.hasOwn(states,ui.focus.alias)) {
-            if (value) states[ui.focus.alias]=value;
-            else delete states[ui.focus.alias];
+        const alias = displayFocus().alias;
+        if (alias && name===ui.focus.mainline && Object.hasOwn(states,alias)) {
+            if (value) states[alias]=value;
+            else delete states[alias];
         }
         redraw();
     }
-    const redraw = () => cycleTimeline.editor(data, judgmentView.node);
-    function mount(node) {
+    function paintPicker() {
+        const query = $('themeQuery').value.trim();
+        const choices = reviewThemeChoices(data,topics(),displayFocus(),query);
+        const rows = choices.slice(0,12).map(({name,market,strength,existing}) => {
+            const value = market ? num(market.count) + ' 只涨停 · 昨日 ' + num(market.previous) +
+                (data.fact.complete ? '' : ' · 暂列') : strength != null ? '收盘强度 ' + num(strength) : '';
+            return '<button type="button" data-choose-theme="'+safe(name)+'"><strong>'+safe(name)+'</strong>' +
+                '<small>'+safe(value)+'</small><span>'+(existing?'打开记录':'添加')+'</span></button>';
+        });
+        if (query && !choices.some(row=>row.name===canonical(query)))
+            rows.push('<button type="button" data-choose-theme="'+safe(query)+'"><strong>新建「'+safe(query)+'」</strong><span>添加</span></button>');
+        $('themeOptions').innerHTML = rows.join('') || '<p class="focus-help">暂无行情推荐，可输入名称添加题材。</p>';
+    }
+    function setPicker(open) {
+        $('themePicker').hidden = !open;
+        $('addReviewTheme').setAttribute('aria-expanded',String(open));
+        if (open) {
+            $('themeQuery').value = '';
+            paintPicker();
+            $('themeQuery').focus();
+        }
+    }
+    function selectTheme(name) {
+        ui.active = canonical(name);
+        ui.activeRow = null;
+        ui.formOpen = false;
+        redraw();
+        const field = $('themeDetail').querySelector('[data-state-for],h4');
+        field?.focus();
+    }
+    function mount(node = judgmentView.node) {
         if (!ui) return;
-        const themes = dailyThemes(node,entries(),ui.focus), names = [];
-        const states = judgmentChoices.values('states');
-        for (const select of $('themeStates').querySelectorAll('[data-state-for]')) {
-            const name = select.dataset.stateFor, tr = select.closest('tr');
-            names.push(name);
-            const t = themes.get(name), rows = t?.groups || [];
-            const b = document.createElement('button');
-            b.className = 'direction-add';
-            const main = name===ui.focus.mainline;
-            tr.cells[0].insertAdjacentHTML('beforeend',reviewFocus.badges(ui.focus,name));
-            if (rows.length || main || name===ui.focus.strongest) {
-                const expanded = ui.open.has(name);
-                b.setAttribute('aria-expanded',String(expanded));
-                b.textContent = (expanded?'收起':'编辑')+(rows.length>1?' · '+rows.length+' 项':'');
-                b.setAttribute('aria-label',b.textContent+' '+name+'方向');
-                b.dataset.toggleDirection = name;
-                const below = document.createElement('tr');
-                below.hidden = !expanded;
-                const cell = below.insertCell();
-                cell.colSpan = 4;
-                cell.className = 'direction-cell';
-                if (main) {
-                    ui.front.inert=!!ui.lock;
-                    cell.append(ui.front);
-                }
-                for (const g of rows) {
-                    g.row.querySelector('[data-free-state]').hidden = true;
-                    cell.append(g.row);
-                }
-                cell.insertAdjacentHTML('beforeend','<button class="direction-add" data-direction="'+safe(name)+'">'+(rows.length?'＋ 再添一种形式':'＋ 填写形式与依据')+'</button>');
-                tr.after(below);
-            } else {
-                b.dataset.direction = name;
-                b.textContent = '＋ 新增方向';
-                b.setAttribute('aria-label','新增方向 '+name);
-            }
-            tr.cells[0].append(b);
-            select.innerHTML = judgmentChoices.stateOptions(states,t?.state);
-            if (t?.conflict) {
-                const keep = document.createElement('option');
-                keep.textContent = '保留待核对';
-                keep.disabled = true;
-                select.prepend(keep);
-                select.selectedIndex = 0;
-                tr.insertAdjacentHTML('afterend','<tr><td colspan="4"><div class="daily-conflict">'+
-                    safe(t.conflict)+' · 选择状态可统一</div></td></tr>');
-            }
+        const themes = topics(node), f = ui.focus;
+        if (!themes.has(ui.active)) ui.active = themes.keys().next().value ?? null;
+        const active = themes.get(ui.active);
+        const tool = $('dailyFormat');
+        if ($('themeDetail').contains(tool)) formatVisibility();
+        $('themeList').innerHTML = [...themes.values()].map(t =>
+            '<button type="button" data-select-theme="'+safe(t.name)+'" aria-pressed="'+String(t===active)+'"><span><b>'+
+            safe(t.name || '独立形式')+'</b> '+reviewFocus.badges(f,t.name)+'</span><small>'+
+            safe(t.conflict ? '状态待核对' : t.state || (t.groups.length ? '待标注' : '待填写'))+'</small></button>'
+        ).join('');
+        $('themeList').hidden = !themes.size;
+        const undo = $('themeUndo');
+        undo.hidden = !ui.undo;
+        undo.firstElementChild.textContent = ui.undo?.message || '';
+
+        const box = $('themeDetail');
+        const stale = f.start!==ui.context.start || ui.context.mainline && f.mainline!==ui.context.mainline;
+        const canRegister = !f.mainline && f.start===data.day && !ui.lock;
+        if (!active) {
+            box.innerHTML = '<p class="theme-empty">用「＋ 添加题材」开始记录。</p>' +
+                (canRegister ? '<div class="focus-setup"><input data-init-name aria-label="登记周期主线" placeholder="周期主线"><button type="button" data-init-main>设为主线</button></div>' : '') +
+                (stale && !ui.lock ? '<button type="button" data-use-cycle>改用当前周期</button>' : '');
+            return;
+        }
+        const {name,groups,carrier,state,conflict} = active;
+        const isMain = !!name && name===f.mainline;
+        const isBest = !!name && name===f.strongest;
+        const rank = reviewFocus.rank(data,f);
+        const stateOptions = judgmentChoices.stateOptions(judgmentChoices.values('states'),state);
+        ui.activeRow = groups.some(g=>g.row===ui.activeRow) ? ui.activeRow : groups[0]?.row;
+        const choices = groups.map(g=>'<button type="button" data-edit-form="'+ui.rows.indexOf(g.row)+'" aria-pressed="'+
+            (g.row===ui.activeRow)+'">'+safe(g.form || '记录')+'</button>').join('');
+        const formLabel = groups.length ? '＋ 再记一种形式' : '＋ 记录赚钱形式';
+        const formPicker = ui.formOpen ?
+            '<div class="theme-form-picker"><label>选择或输入赚钱形式<input id="reviewFormName" list="journalForms" maxlength="150"></label>'+
+            '<button type="button" data-choose-form>打开或添加</button><button type="button" data-cancel-form>取消</button></div>' : '';
+        const settings = isMain && !ui.lock ?
+            '<label>关联行情名称<input data-link-name list="focusMarketNames" maxlength="150" value="'+safe(displayFocus().alias)+'"></label>'+
+            '<button type="button" data-link>应用关联</button>' : '';
+        const extra = (name ? '<label class="theme-check"><input type="checkbox" data-theme-carrier'+(carrier?' checked':'')+'>标为节点载体</label>' : '')+
+            settings+(stale && !ui.lock ? '<button type="button" data-use-cycle>改用当前周期</button>' : '')+
+            (canRegister && name ? '<button type="button" data-init-main>将此题材设为周期主线</button>' : '')+
+            (name && !isMain ? '<button type="button" data-remove-theme>移除当日题材</button>' : '');
+        box.innerHTML = '<div class="theme-detail-head"><h4 tabindex="-1">'+safe(name || '独立形式')+'</h4>'+
+            (name ? '<button type="button" data-best aria-pressed="'+isBest+'">'+
+                (isBest?'取消最强标记':canonical(rank.first)===name?'设为最强 · 榜首推荐':'设为最强')+'</button>' : '')+'</div>'+
+            (name ? '<label class="theme-state-label">当日状态<select data-state-for="'+safe(name)+'">'+
+                (conflict?'<option selected disabled>保留待核对</option>':'')+stateOptions+'</select></label>' : '')+
+            (conflict?'<p class="daily-conflict">'+safe(conflict)+'</p>':'')+
+            '<div class="theme-section-head"><strong>赚钱记录</strong><button type="button" data-add-form aria-expanded="'+
+            ui.formOpen+'">'+formLabel+'</button></div>'+
+            (choices?'<div class="theme-form-list" aria-label="已记赚钱形式">'+choices+'</div>':'')+formPicker+
+            '<div id="activeThemeForm"></div>'+
+            (isMain ? '<details id="themeRoster"><summary>主线前排</summary></details>' : '')+
+            (extra ? '<details id="themeSettings"><summary>题材设置</summary>'+extra+'</details>' : '');
+        if (conflict) box.querySelector('[data-state-for]').selectedIndex = 0;
+        $('focusMarketNames').innerHTML = options(new Set([
+            ...data.themes.map(t=>t.name),...(data.fact.strength || []).map(t=>t.name)]));
+        if (isMain) {
+            ui.front.inert = !!ui.lock;
+            $('themeRoster').open = ui.rosterOpen;
+            $('themeRoster').append(ui.front);
+        }
+        const settingsPanel = $('themeSettings');
+        if (settingsPanel) settingsPanel.open = ui.settingsOpen === name;
+        if (ui.activeRow) {
+            const label = ui.activeRow.querySelector('[data-free-state]');
+            label.hidden = !!name;
+            if (!name) label.querySelector('select').innerHTML = judgmentChoices.stateOptions(
+                judgmentChoices.values('states'),ui.activeRow.dataset.state);
+            $('activeThemeForm').append(ui.activeRow);
         }
         syncRoles();
-        $('focusControls').innerHTML=reviewFocus.controls(ui.focus,ui.context,
-            entries().map(g=>canonical(g.theme)),data,ui.lock,node.carriers);
-        $('dailyNames').innerHTML = options(names);
-        const free = $('freeDirections');
-        free.replaceChildren();
-        for (const g of themes.get('')?.groups || []) {
-            const label = g.row.querySelector('[data-free-state]');
-            label.hidden = false;
-            label.querySelector('select').innerHTML = judgmentChoices.stateOptions(states,g.state);
-            free.append(g.row);
+    }
+    const redraw = () => mount();
+
+    function chooseTheme(raw) {
+        const name = canonical(raw.trim());
+        if (!name) return;
+        if (!topics().has(name)) ui.added.add(name);
+        setPicker(false);
+        selectTheme(name);
+        judgmentView.changed();
+    }
+    function chooseForm() {
+        const name = $('reviewFormName').value.trim();
+        if (!name) return;
+        const topic = topics().get(ui.active);
+        const existing = reviewFormMatch(topic.groups,name);
+        ui.formOpen = false;
+        if (existing) ui.activeRow = existing.row;
+        else {
+            const row = group({theme:topic.name,form:name,state:topic.conflict?'':topic.state});
+            row.dataset.newDirection = '';
+            ui.rows.push(row);
+            ui.activeRow = row;
         }
-        formatVisibility();
-        const conflicts = [...themes.values()].filter(t => t.name && t.conflict).length;
-        editor.querySelector('[data-pane="dailyThemesPane"]').title = conflicts ? conflicts+' 个题材的历史状态待核对' : '';
-        editor.querySelector('[data-pane="dailyThemesPane"]').textContent = '题材与方向'+(conflicts?' ('+conflicts+')':'');
+        redraw();
+        ui.activeRow.querySelector('[data-rich="evidence"]').focus();
+        judgmentView.changed();
+    }
+    function removeTopic(topic) {
+        const node = judgmentView.node, name = topic.name;
+        const rows = ui.rows.map((row,index)=>({row,index})).filter(({row})=>canonical(row.dataset.theme)===name);
+        const states = Object.entries(node.theme_states).filter(([key])=>canonical(key)===name);
+        const carriers = node.carriers.filter(key=>canonical(key)===name);
+        const previous = ui.focus.strongest===name ? ui.focus.source : '';
+        const additions = [...ui.added].filter(key=>canonical(key)===name);
+        ui.undo = {message:'已移除「'+name+'」', restore() {
+            for (const {row,index} of rows) ui.rows.splice(index,0,row);
+            for (const [key,value] of states) if (!Object.hasOwn(node.theme_states,key))
+                Object.defineProperty(node.theme_states,key,{value,configurable:true,writable:true,enumerable:true});
+            node.carriers = [...new Set([...node.carriers,...carriers])];
+            if (previous && !ui.focus.strongest) Object.assign(ui.focus,{strongest:name,source:previous});
+            for (const key of additions) ui.added.add(key);
+            ui.active = name;
+        }};
+        ui.rows = ui.rows.filter(row=>canonical(row.dataset.theme)!==name);
+        for (const [key] of states) delete node.theme_states[key];
+        node.carriers = node.carriers.filter(key=>canonical(key)!==name);
+        for (const key of additions) ui.added.delete(key);
+        if (previous) Object.assign(ui.focus,{strongest:'',source:'none'});
     }
     editor.addEventListener('click',e => {
         const b = e.target.closest('button');
         if (!b || !ui) return;
-        const d = b.dataset, row = b.closest('fieldset');
+        const d = b.dataset, row = b.closest('fieldset'), f = ui.focus;
         if (d.pane) { tab(d.pane); return; }
-        if ('toggleDirection' in d) {
-            if (!ui.open.delete(d.toggleDirection)) ui.open.add(d.toggleDirection);
+        if ('addTheme' in d) { setPicker($('themePicker').hidden); return; }
+        if ('chooseTheme' in d) { chooseTheme(d.chooseTheme); return; }
+        if ('selectTheme' in d) { selectTheme(d.selectTheme); return; }
+        if ('editForm' in d) {
+            ui.activeRow = ui.rows[Number(d.editForm)];
+            ui.formOpen = false;
             redraw();
+            ui.activeRow.querySelector('[data-form]').focus();
             return;
         }
-        const f=ui.focus;
-        if ('useCycle' in d) {
+        if ('addForm' in d || 'cancelForm' in d) {
+            ui.formOpen = 'addForm' in d && !ui.formOpen;
+            redraw();
+            ($('reviewFormName') || $('themeDetail').querySelector('[data-add-form]'))?.focus();
+            return;
+        }
+        if ('chooseForm' in d) { chooseForm(); return; }
+        if ('independent' in d) {
+            ui.added.add('');
+            selectTheme('');
+            $('themeDetail').querySelector('[data-add-form]').click();
+            return;
+        }
+        if ('undoTheme' in d) {
+            ui.undo?.restore();
+            ui.undo = null;
+        } else if ('useCycle' in d) {
             setupFocus(ui.context,null);
-            redraw();
-        } else if ('initMain' in d || 'link' in d) {
-            if ('initMain' in d) {
-                const name=$('focusControls').querySelector('[data-init-name]').value.trim();
-                if (!name) return;
-                f.mainline=name;
-            } else {
-                const name=$('focusControls').querySelector('[data-link-name]').value.trim();
-                f.alias=name===f.mainline?'':name;
-            }
-            f.strongest=f.source==='rank'?reviewFocus.rank(data,f).first:canonical(f.strongest);
+        } else if ('initMain' in d) {
+            const name = ($('themeDetail').querySelector('[data-init-name]')?.value ?? ui.active)?.trim();
+            if (!name) return;
+            f.mainline = name;
+            ui.active = name;
+        } else if ('link' in d) {
+            const name = $('themeDetail').querySelector('[data-link-name]').value.trim();
+            f.alias = name===f.mainline?'':name;
+            ui.aliasCleared = !f.alias;
+            f.strongest = f.source==='rank' ? reviewFocus.rank(data,f).first : canonical(f.strongest);
             if (!f.strongest) f.source='none';
-            ui.open.add(f.mainline);
-            redraw();
-        } else if ('rank' in d) {
-            f.strongest=reviewFocus.rank(data,f).first;
-            f.source=f.strongest?'rank':'none';
-            redraw();
+        } else if ('best' in d) {
+            const name = ui.active;
+            const winner = reviewFocus.rank(data,f).first;
+            f.strongest = f.strongest === name ? '' : name;
+            f.source = !f.strongest ? 'none' : winner===name ? 'rank' : 'manual';
         } else if ('frontAdd' in d || 'promote' in d) {
             const s='promote' in d?reviewFocus.readStock(b.closest('.stock-row'),true):{};
+            if ($('themeRoster')) $('themeRoster').open = true;
             const list=ui.front.querySelector('.stock-rows');
             list.insertAdjacentHTML('beforeend',reviewFocus.stock(s,manual(),true));
             list.lastElementChild.querySelector(s.code?'[data-identity]':'[data-stock]').focus();
             syncRoles();
-        } else if ('direction' in d || 'pick' in d) {
-            const name=d.direction ?? d.pick;
-            const t = dailyThemes(judgmentView.node,entries(),f).get(name);
-            if ('pick' in d && t?.groups.length) {
-                ui.open.add(name);
-                redraw();
-                t.groups[0].row.querySelector('[data-form]').focus();
-                return;
-            }
-            const field = group({theme:name,state:t?.conflict ? '' : t?.state});
-            field.dataset.newDirection = '';
-            ui.rows.push(field);
-            ui.open.add(name);
-            redraw();
-            field.querySelector('[data-form]').focus();
-        } else if ('newForm' in d) {
-            judgmentChoices.open('forms',null,name => {
-                row.querySelector('[data-form]').value = name;
-                formHints();
-            });
+            judgmentView.changed();
             return;
         } else if ('removeGroup' in d) {
-            ui.rows.splice(ui.rows.indexOf(row),1);
-            redraw();
-        } else if ('addStock' in d) {
-            const list = row.querySelector('.stock-rows');
-            list.insertAdjacentHTML('beforeend',stock());
-            list.lastElementChild.querySelector('input').focus();
+            const index = ui.rows.indexOf(row), name = ui.active;
+            ui.undo = {message:'已移除记录',restore() {
+                ui.rows.splice(index,0,row);
+                ui.active = name;
+                ui.activeRow = row;
+            }};
+            ui.rows.splice(index,1);
+        } else if ('removeTheme' in d) {
+            removeTopic(topics().get(ui.active));
+        } else if ('addStock' in d || 'removeStock' in d) {
+            if ('addStock' in d) {
+                const list = row.querySelector('.stock-rows');
+                list.insertAdjacentHTML('beforeend',stock());
+                list.lastElementChild.querySelector('input').focus();
+            } else b.closest('.stock-row').remove();
             syncRoles();
-        } else if ('removeStock' in d) {
-            b.closest('.stock-row').remove();
-            syncRoles();
+            judgmentView.changed();
+            return;
         } else return;
+        redraw();
         judgmentView.changed();
+    });
+
+    editor.addEventListener('toggle', e => {
+        if (!ui || !e.target.isConnected) return;
+        if (e.target.id==='themeRoster') ui.rosterOpen = e.target.open;
+        if (e.target.id==='themeSettings') ui.settingsOpen = e.target.open ? ui.active : null;
+    },true);
+    editor.addEventListener('keydown',e => {
+        if (!ui || e.key!=='Enter' || e.isComposing) return;
+        if (e.target.id==='themeQuery' || e.target.id==='reviewFormName') {
+            e.preventDefault();
+            if (e.target.id==='reviewFormName') chooseForm();
+            else {
+                const raw = e.target.value.trim();
+                const choices = reviewThemeChoices(data,topics(),displayFocus(),raw);
+                const match = choices.find(item=>item.name===canonical(raw));
+                if (match || raw) chooseTheme(match?.name || raw);
+            }
+        }
+    });
+    editor.addEventListener('focusin',e => {
+        if (ui?.tab !== 'dailyThemesPane' || e.target.closest('#dailyFormat')) return;
+        if (e.target.matches('[data-rich="evidence"]')) {
+            e.target.before($('dailyFormat'));
+            $('dailyFormat').hidden = false;
+        } else $('dailyFormat').hidden = true;
     });
     editor.addEventListener('change',e => {
         const field = e.target, row = field.closest('.daily-direction');
         if (!ui) return;
-        if (field.matches('[data-best]')) {
-            ui.focus.strongest=field.value;
-            ui.focus.source=field.value?'manual':'none';
-            redraw();
-            judgmentView.changed();
-            return;
-        }
-        if (!row) return;
-        if (field.matches('[data-theme]')) {
-            const name = field.value.trim();
-            const old=canonical(row.dataset.theme);
-            row.dataset.theme = name;
-            if (old && old===ui.focus.strongest && old!==ui.focus.mainline &&
-                !entries().some(g=>canonical(g.theme)===old)) {
-                ui.focus.strongest=canonical(name);
-                ui.focus.source=name?'manual':'none';
+        if (field.matches('[data-state-for]')) {
+            const name = field.dataset.stateFor;
+            if (field.selectedOptions[0]?.hasAttribute('data-new-state')) {
+                redraw();
+                judgmentChoices.open('states',name);
+            } else {
+                setState(name,field.value);
+                $('themeDetail').querySelector('[data-state-for]')?.focus({preventScroll:true});
+                judgmentView.changed();
             }
-            ui.open.add(canonical(name));
-            redraw();
-        }
-        if (field.matches('[data-free-state] select')) {
+        } else if (field.matches('[data-theme-carrier]')) {
+            const node = judgmentView.node;
+            node.carriers = reviewCarrierChange(node.carriers,displayFocus(),ui.active,field.checked);
+            node.carriers_ready = false;
+            judgmentView.changed();
+        } else if (row && field.matches('[data-free-state] select')) {
             if (field.selectedOptions[0]?.hasAttribute('data-new-state')) {
                 field.value = row.dataset.state;
                 judgmentChoices.open('states','赚钱方向',v => { row.dataset.state=v; redraw(); });
             } else row.dataset.state = field.value;
+            judgmentView.changed();
+        } else if (row && field.matches('[data-form]')) {
+            const selected = $('themeDetail').querySelector('[data-edit-form][aria-pressed="true"]');
+            if (selected) selected.textContent = field.value.trim() || '记录';
         }
-        judgmentView.changed();
     });
     editor.addEventListener('input',e => {
+        if (ui && e.target.id==='themeQuery') { paintPicker(); return; }
         if (!ui || !e.target.closest('.daily-direction,.front-panel,#dailyWords')) return;
         judgmentView.changed();
         if (e.target.matches('[data-identity]')) {
@@ -333,10 +504,10 @@ const dailyReview = (() => {
         },200);
     });
     function collect(node) {
-        const f=ui.focus, rows = entries(), themes = dailyThemes(node,rows,f);
+        const f=ui.focus, rows = entries(), themes = topics(node);
         const stocksOf = (box,front) => [...box.querySelectorAll('.stock-row')]
             .map(row=>reviewFocus.readStock(row,front)).filter(Boolean);
-        const groups = [], bare = [];
+        const groups = [], bare = [...ui.added].map(canonical);
         for (let {row,theme,form,state} of rows) {
             const text = dailyText.collect(row,['evidence']);
             const stocks = stocksOf(row,false);
@@ -390,5 +561,6 @@ const dailyReview = (() => {
             ).join('') || '尚无已提交记录';
         } catch(e) { if (day === data.day) box.textContent=e.message; }
     };
-    return {begin,leave,collect,mount,setState,formHints,names,updateBoundary,get focus(){return ui?.focus;}};
+    return {begin,leave,collect,mount,setState,formHints,updateBoundary,
+        openThemes() { if (ui) tab('dailyThemesPane'); }};
 })();

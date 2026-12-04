@@ -14,7 +14,7 @@ function renderCore(){
  $('[data-core-note]').textContent=ranking?.start && ranking?.end
   ? `${state.theme} · 10日涨幅前5（含ST） ${ranking.start.slice(5)} 至 ${ranking.end.slice(5)} · 采集 ${ranking.observed_at?.slice(11,19)||'—'}${status&&!status.ok?' · 排名未更新':''}${quoteFailed?' · 部分盘口未更新':''}`
   : `${state.theme} · 日内前排已展示；10日涨幅前5${status&&!status.ok?'获取失败，可手动重试':'待后台补充'}。`;
- $('[data-core-note]').title='日内前排与10日榜合并去重。切回全市场查看全部，缺值显示「—」。区间榜未提供独立行情时间戳。'+(ranking?.basis||'');
+ $('[data-core-note]').title='日内前排与10日榜合并去重。切回全市场查看全部，缺值显示「—」。区间榜未提供独立行情时间戳。'+marketLabel(ranking?.basis);
 }
 
 function renderTenDayDetail(){
@@ -22,5 +22,5 @@ function renderTenDayDetail(){
  if(!s){$('[data-detail]').innerHTML='<p class="kt-empty">请选择个股查看数据</p>';return;}
  const q=s.quote;
  $('[data-detail-theme]').textContent=s.theme;
- $('[data-detail]').innerHTML=`<div class="kt-detail-body"><div class="kt-detail-top"><div><span class="kt-detail-name">${esc(s.name)}</span><span class="kt-detail-code">${s.code} · 10日榜第${s.rank}名</span></div><span class="kt-detail-price ${color(q?.change)}">${q?.price?.toFixed(2)||'—'}</span><span class="${color(q?.change)}">${pct(q?.change)}</span></div><div class="kt-detail-stats"><div><span>10日累计涨幅</span><b class="${color(s.return_10d)}">${pct(s.return_10d)}</b></div><div><span>今日成交额</span><b>${money(q?.amount)}</b></div><div><span>今日换手率</span><b>${q?.turnover==null?'—':Number(q.turnover).toFixed(2)+'%'}</b></div><div><span>今日最高 / 最低</span><b>${q?.high?.toFixed(2)||'—'} / ${q?.low?.toFixed(2)||'—'}</b></div></div><p class="kt-reason">${esc(s.theme)}<br>统计区间 ${ranking.start} 至 ${ranking.end}，含首尾10个交易日。全市场榜包含ST，不要求今日涨停。${q?.reason?'<br>'+esc(q.reason):''}</p><div class="kt-detail-source">盘口来源时间 ${esc(q?.source_time||'未取得')} · 区间榜采集 ${esc(ranking.observed_at||'—')}<br>${esc(ranking.basis)}。区间榜未返回独立行情时间戳。</div></div>`;
+ $('[data-detail]').innerHTML=`<div class="kt-detail-body"><div class="kt-detail-top"><div><span class="kt-detail-name">${esc(s.name)}</span><span class="kt-detail-code">${s.code} · 10日榜第${s.rank}名</span></div><span class="kt-detail-price ${color(q?.change)}">${q?.price?.toFixed(2)||'—'}</span><span class="${color(q?.change)}">${pct(q?.change)}</span></div><div class="kt-detail-stats"><div><span>10日累计涨幅</span><b class="${color(s.return_10d)}">${pct(s.return_10d)}</b></div><div><span>今日成交额</span><b>${money(q?.amount)}</b></div><div><span>今日换手率</span><b>${q?.turnover==null?'—':Number(q.turnover).toFixed(2)+'%'}</b></div><div><span>今日最高 / 最低</span><b>${q?.high?.toFixed(2)||'—'} / ${q?.low?.toFixed(2)||'—'}</b></div></div><p class="kt-reason">${esc(s.theme)}<br>统计区间 ${ranking.start} 至 ${ranking.end}，含首尾10个交易日。全市场榜包含ST，不要求今日涨停。${q?.reason?'<br>'+esc(q.reason):''}</p><div class="kt-detail-source">盘口来源时间 ${esc(q?.source_time||'未取得')} · 区间榜采集 ${esc(ranking.observed_at||'—')}<br>${esc(marketLabel(ranking.basis))}。区间榜未返回独立行情时间戳。</div></div>`;
 }

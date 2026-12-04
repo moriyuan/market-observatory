@@ -140,7 +140,7 @@ footer p+p {margin-top:4px}[hidden] {display:none!important}
  const blank=s=>'<p class="empty">'+esc(s)+'</p>',panel=(title,body)=>'<div class="pool"><h3>'+title+'</h3>'+body+'</div>';
  const table=(heads,body,scrollLabel,headers={})=>'<div class="tablebox"'+(scrollLabel?' tabindex="0" role="region" aria-label="'+esc(scrollLabel)+'"':'')+'><table><thead><tr>'+heads.map(h=>headers[h]||'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+body.map(r=>'<tr>'+r.map((x,i)=>'<td class="'+(i===r.length-1?'members':'')+'">'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
  const name=e=>e.level==='显著'?'显著加单':e.kind,color=e=>({'显著':'var(--amber)','普通':'var(--rose)','回落':'var(--blue)','首次':'var(--mint)'})[e.level];
- let pending=D.final_error||'尚无已核验的 09:25 最终截面';
+ let pending=marketLabel(D.final_error)||'尚无已核验的 09:25 最终截面';
  const sum=a=>a.reduce((s,v)=>s+v,0);
  const median=xs=>{const a=[...xs].sort((x,y)=>x-y),m=a.length>>1;return a.length?(a.length%2?a[m]:(a[m-1]+a[m])/2):null};
  const metric=(k,v,n)=>'<div><small>'+k+'</small><strong>'+v+'</strong><small>'+n+'</small></div>';
@@ -154,7 +154,7 @@ footer p+p {margin-top:4px}[hidden] {display:none!important}
    const quoted=list.filter(r=>Number.isFinite(r.latest_price));
    q('path-coverage').textContent=packet?.selected_count?('已取 '+quoted.length+' / '+packet.selected_count+' 只 · 上一交易日 '+packet.roster_day):'观察池待生成';
    const missing=list.filter(r=>!Number.isFinite(r.latest_price)).map(r=>r.name||r.code);
-   q('path-note').textContent=packet ? [packet.scope,packet.roster_source,packet.status,'行情分钟 '+(packet.latest_minute||'待到'),'最近接收 '+(packet.last_received_at?.slice(11,19)||'待到'),missing.length?'待取 '+missing.join('、'):''].filter(Boolean).join(' · ') : '等待服务器取得当日竞价参考价';
+   q('path-note').textContent=packet ? [marketLabel(packet.scope),marketLabel(packet.roster_source),marketLabel(packet.status),'行情分钟 '+(packet.latest_minute||'待到'),'最近接收 '+(packet.last_received_at?.slice(11,19)||'待到'),missing.length?'待取 '+missing.join('、'):''].filter(Boolean).join(' · ') : '等待服务器取得当日竞价参考价';
    const order=StockPoolSort.pool('auction-path','change_pct');
    q('path-sort').innerHTML=order.button('change_pct','参考价涨幅');
    const sorted=order.rows(quoted);
@@ -201,7 +201,7 @@ footer p+p {margin-top:4px}[hidden] {display:none!important}
  q('summary').innerHTML=metric('最终竞价成交额',F?money(total):'—',F?.previous_total>0?'较昨日 '+signed((total/F.previous_total-1)*100):'昨日基准待核验')+
  metric('高开 / 平开 / 低开',F?[1,0,-1].map(v=>rows.filter(r=>Math.sign(r.change)===v).length).join(' / '):'—','开幅中位 '+signed(median(rows.map(r=>r.change))))+
  metric('竞价涨停开盘',rows.some(r=>typeof r.opened_limit_up==='boolean')?rows.filter(r=>r.opened_limit_up===true).length+' 只':'—','开盘状态已知 '+rows.filter(r=>typeof r.opened_limit_up==='boolean').length+' 只')+
- metric('最终截面 / 有效轨迹',F?rows.length+' / '+F.paths:'—',esc(F?[F.scope,F.source].filter(Boolean).join(' · '):pending));
+ metric('最终截面 / 有效轨迹',F?rows.length+' / '+F.paths:'—',esc(F?[F.scope,F.source].map(marketLabel).filter(Boolean).join(' · '):pending));
  if(F?.median_total>0)q('summary').firstElementChild.lastElementChild.append(' · 近20日 '+(total/F.median_total).toFixed(2)+' 倍');
  }
  function renderProcess(data){
@@ -318,7 +318,7 @@ footer p+p {margin-top:4px}[hidden] {display:none!important}
    const scrollKey=el=>el.dataset.position||el.parentElement.id;
    const offsets=new Map(Array.from(document.querySelectorAll(listSelector),el=>[scrollKey(el),[el.scrollLeft,el.scrollTop]]));
    Object.assign(D,data); F=D.final;rows=F?.rows||[];stocks=D.stocks;byCode=new Map(rows.map(r=>[r.code,r]));
-   pending=D.final_error||'尚无已核验的 09:25 最终截面';
+   pending=marketLabel(D.final_error)||'尚无已核验的 09:25 最终截面';
    resultSummary();
    renderShapes();
    showRanking();
@@ -340,7 +340,7 @@ footer p+p {margin-top:4px}[hidden] {display:none!important}
    const comparison=e.before!=null?'基准 '+esc(e.base_time)+'　'+money(e.before)+' → '+money(e.after)+'　'+signed(e.pct):'当帧委买 '+money(e.after??e.amount);
    return '<p class="line"><time>'+esc(e.time)+'</time>　'+esc(e.level?name(e):e.kind)+(e.level==='显著'?' · '+esc(e.kind):'')+'<br>'+comparison+'<br><small>采集批次 '+esc(e.run)+' · 帧 '+e.cycle+'</small></p>';
  };
- q('evidence').innerHTML='<p class="line">末帧委买 '+money(s?.amount)+'　最后有效 '+money(s?.last_amount)+'　'+esc(s?.last_time)+'</p><p class="line">最终竞价成交 '+money(r?.amount)+'　开幅 '+signed(r?.change)+'　占昨全天 '+signed(r?.previous_amount>0?r.amount/r.previous_amount*100:null)+(r?.source?'<br><small>'+esc(r.source)+' · 来源行情时刻 '+esc(r.source_time||'未提供')+'</small>':'')+'</p><p>'+esc(r?.evidence||'')+'</p>'+history.map(eventLine).join('');q('details').showModal()});
+ q('evidence').innerHTML='<p class="line">末帧委买 '+money(s?.amount)+'　最后有效 '+money(s?.last_amount)+'　'+esc(s?.last_time)+'</p><p class="line">最终竞价成交 '+money(r?.amount)+'　开幅 '+signed(r?.change)+'　占昨全天 '+signed(r?.previous_amount>0?r.amount/r.previous_amount*100:null)+(r?.source?'<br><small>'+esc(marketLabel(r.source))+' · 来源行情时刻 '+esc(r.source_time||'未提供')+'</small>':'')+'</p><p>'+esc(marketLabel(r?.evidence))+'</p>'+history.map(eventLine).join('');q('details').showModal()});
  q('details').querySelector('.close').onclick=()=>q('details').close();
  if(view==='process'){
    renderProcess(D);

@@ -48,12 +48,16 @@ DEFAULT_CHOICES = {
 EmotionColor = Literal["neutral", "red", "deep-red", "bright-red", "light-green",
                        "green", "deep-green", "pink", "light-pink"]
 DEFAULT_EMOTIONS = {
-    "拐点": "red", "拐点确认": "red", "主升": "deep-red", "高潮": "bright-red",
+    "拐点": "bright-red", "拐点确认": "bright-red", "主升": "red", "高潮": "deep-red",
     "主升中分化弱分歧": "light-green", "高位震荡": "light-pink", "分歧": "green",
-    "周期中修复回流": "pink", "退潮": "deep-green", "冰点": "deep-green",
+    "周期中修复回流": "red", "退潮": "deep-green", "冰点": "deep-green",
     "连续冰点": "deep-green", "大盘放量节点": "deep-red",
 }
-EMOTION_ALIASES = {"弱分歧": "light-green", "回流": "pink"}
+EMOTION_ALIASES = {
+    "弱分歧": "light-green",
+    "回流": "pink",
+    "周期中回流修复": DEFAULT_EMOTIONS["周期中修复回流"],
+}
 Money = Annotated[float, Field(gt=0, lt=1e12, allow_inf_nan=False)]
 Cost = Annotated[float, Field(ge=0, lt=1e12, allow_inf_nan=False)]
 

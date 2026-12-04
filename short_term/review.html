@@ -135,16 +135,23 @@
 </div>
 <div id="dailyWords" hidden></div>
 <div id="dailyThemesPane" hidden>
-  <section id="focusControls" aria-label="周期主线与最强题材"></section>
-  <datalist id="journalStockHints"></datalist><datalist id="journalForms"></datalist><datalist id="dailyNames"></datalist>
-  <div id="freeDirections"></div>
-  <div class="judgment-themes"><div class="node-heading"><h3 id="judgmentThemes">题材与赚钱方向</h3><small id="carrierBasis"></small></div>
-    <table class="carrier-table" id="carriers" aria-labelledby="judgmentThemes"><tbody id="themeStates"></tbody></table>
-    <p id="strengthStatus" class="foot"></p>
-    <div class="inline"><input id="custom" aria-label="手动添加载体题材" placeholder="手动添加题材" maxlength="100"><button type="button" id="addCarrier">添加</button></div>
+  <datalist id="journalStockHints"></datalist><datalist id="journalForms"></datalist><datalist id="focusMarketNames"></datalist>
+  <div class="theme-workspace-head">
+    <h3>当日题材</h3>
+    <button type="button" class="accent" id="addReviewTheme" data-add-theme aria-controls="themePicker" aria-expanded="false">＋ 添加题材</button>
   </div>
-  <button type="button" class="direction-add" data-direction="">＋ 不指定题材</button>
-  <details id="independent"><summary>独立形式与龙头</summary>
+  <section id="themePicker" hidden aria-label="添加题材">
+    <label for="themeQuery">搜索或新建题材</label>
+    <input id="themeQuery" type="search" maxlength="100" placeholder="输入题材名称" autocomplete="off">
+    <div id="themeOptions"></div>
+  </section>
+  <div class="theme-undo" id="themeUndo" hidden><span role="status"></span><button type="button" data-undo-theme>撤销</button></div>
+  <div class="theme-workspace">
+    <nav id="themeList" aria-label="当日题材清单"></nav>
+    <section id="themeDetail" aria-label="当前题材的记录"></section>
+  </div>
+  <details id="independent"><summary>其他记录</summary>
+    <button type="button" data-independent>记录独立形式</button>
     <div id="formTitle" class="field-label">未关联题材的赚钱形式</div><div id="forms" class="pills" role="group" aria-labelledby="formTitle"></div>
     <label>其他龙头<input id="lead" maxlength="150" placeholder="多个名称用顿号分隔"></label>
   </details>

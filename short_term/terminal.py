@@ -611,7 +611,7 @@ root.addEventListener('kpl-refresh-data',event=>{
   $('[data-asof]').textContent=D.date+' '+D.capturedAt.slice(11,19);
   $('[data-session]').textContent=(D.capturedAt.slice(11,16)>='15:00'?'已收盘':'交易中')+' · 北京时间';
   $('[data-quality]').textContent=(D.ladderComplete?'涨停名单完整核验':'梯队本轮尚未完整核验')+' · '+D.boards.length+' 个板块';
-  $('[data-footer]').textContent=D.source+' · 本轮观察 '+D.capturedAt.slice(11,19)+' · 交易时段每1分钟更新';
+  $('[data-footer]').textContent=marketLabel(D.source)+' · 本轮观察 '+D.capturedAt.slice(11,19)+' · 交易时段每1分钟更新';
   const names={market:'市场概况',emotion:'情绪强度',riseFall:'涨跌停',boards:'板块',drawdowns:'大幅回撤',tenDay:'10日榜'};
   const clock=t=>t?t.slice(11,19):'未提供';
   const times=Object.entries(D.sectionStatus||{}).map(([n,s])=>

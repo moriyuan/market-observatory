@@ -7,7 +7,7 @@
   <section id="market-overview" class="kt-overview" aria-labelledby="market-title" tabindex="-1">
     <header class="kt-overview-head">
       <div><div class="kt-market-title"><h2 id="market-title">市场概况</h2><span class="kt-snapshot">行情快照</span></div>
-        <div class="kt-context"><span data-session></span><time data-asof></time><span>开盘啦</span><span data-quality></span></div>
+        <div class="kt-context"><span data-session></span><time data-asof></time><span data-quality></span></div>
       </div>
       <nav class="kt-jumps" aria-label="盘中定位"><a href="#sector-strength">板块</a><a href="#market-live">直播</a><a href="#ladder">梯队</a><a href="#limit-up-tape">涨停流</a><a href="#stock-tracking">个股追踪 ↓</a></nav>
     </header>
@@ -40,7 +40,7 @@
       <section class="kt-panel kt-trend-panel">
         <header class="kt-section-head"><h3>板块分时对照</h3><button data-pulse-open aria-haspopup="dialog" aria-controls="pulse-sheet">异动</button><span><time data-chart-time>—</time></span><button data-compare aria-pressed="true">强度前三</button><button data-open-sectors aria-haspopup="dialog" aria-controls="sector-picker">选板块</button></header>
         <div class="kt-trend-tabs" data-trend-tabs role="group" aria-label="点板块单看，点指数显示或隐藏参考线"></div>
-        <div class="kt-chart-caption" title="开盘啦板块 · 腾讯财经指数。仅比较已完成分钟，同一分钟内的先后无法判断。"><span>较昨收 / 1 分变化（百分点）</span><button data-common-time title="定位到所有显示曲线均有报价的最近一分钟"></button></div>
+        <div class="kt-chart-caption" title="板块与指数分时。仅比较已完成分钟，同一分钟内的先后无法判断。"><span>较昨收 / 1 分变化（百分点）</span><button data-common-time title="定位到所有显示曲线均有报价的最近一分钟"></button></div>
         <div class="kt-chart" data-chart tabindex="0" role="group" aria-label="指数与板块分时，左右键查看同一分钟的涨跌幅及一分钟变化"></div>
         <button data-pulse-bar hidden aria-haspopup="dialog"></button>
         <div class="kt-sector-pool" data-sector-pool></div>
@@ -170,9 +170,9 @@ function metrics(){
   ['上涨 / 下跌',`<b class="kt-big kt-up">${nf(m.SZJS)}</b><span class="kt-divider">/</span><b class="kt-big kt-down">${nf(m.XDJS)}</b>`,`上涨占比 ${Number.isFinite(breadth)?breadth.toFixed(1)+'%':'—'}`],
   ['涨停 / 跌停',`<b class="kt-big kt-up">${nf(r.limit_up)}</b><span class="kt-divider">/</span><b class="kt-big kt-down">${nf(r.limit_down)}</b>`,`当前炸板 ${nf(r.failed_limit)} 只`],
   ['炸板率',`<b class="kt-big kt-gold">${rate(r.break_rate)}</b>`,`封板率 ${rate(Number.isFinite(r.break_rate)?100-r.break_rate:null)}`],
-  ['情绪温度',`<b class="kt-big">${nf(e.temperature)}</b><span class="kt-divider">/100</span>`,`开盘啦情绪指标`],
+  ['情绪温度',`<b class="kt-big">${nf(e.temperature)}</b><span class="kt-divider">/100</span>`,`情绪指标`],
   ['连板高度',`<b class="kt-big">${nf(e.highest)}</b><span class="kt-divider">板</span>`,`连板股 ${D.ladderComplete?D.stocks.filter(s=>s.boards>=2).length:'—'} 只`],
-  ['大幅回撤',`<b class="kt-big kt-down">${sampled('drawdowns',D.drawdowns)?D.drawdowns.length:'—'}</b><span class="kt-divider">只</span>`,`开盘啦回撤名单`]
+  ['大幅回撤',`<b class="kt-big kt-down">${sampled('drawdowns',D.drawdowns)?D.drawdowns.length:'—'}</b><span class="kt-divider">只</span>`,`回撤名单`]
  ];
  const bars=[bar(breadth,'ratio'),bar(share(r.limit_up,r.limit_down),'ratio'),bar(r.break_rate,'risk'),bar(e.temperature,'heat')];
  $('[data-metrics]').innerHTML=all.map(([label,value,note],i)=>`<div class="kt-metric"><span class="kt-metric-label">${label}</span><div class="kt-metric-values">${value}</div><span class="kt-metric-note">${note}${bars[i]||''}</span></div>`).join('');
@@ -324,7 +324,7 @@ $('[data-board-search]').addEventListener('input',event=>{state.search=event.tar
 $('[data-asof]').textContent=`${D.date} ${D.capturedAt.slice(11,19)}`;
 $('[data-session]').textContent=`${D.capturedAt.slice(11,16)>='15:00'?'已收盘':'交易中'} · 北京时间`;
 $('[data-quality]').textContent=`${D.ladderComplete?'涨停名单完整核验':'涨停名单待核验'} · ${D.boards.length} 个板块`;
-$('[data-footer]').textContent=`${D.source} · 采集于 ${D.capturedAt.slice(11,19)} · 本次预览不自动刷新`;
+$('[data-footer]').textContent=`${marketLabel(D.source)} · 采集于 ${D.capturedAt.slice(11,19)} · 本次预览不自动刷新`;
 $('[data-source-note]').textContent=`${D.date} · ${poolCaption()}。涨停时间取自供应商，首次或最近封板的含义待核实。涨停股价格和涨幅对应名单采样时刻，缺失值显示为“—”。`;
 metrics();renderLoss();render();
 if(globalThis.ResizeObserver){new ResizeObserver(()=>{renderTrend();const small=root.clientWidth<=650;$('[data-ladder]').style.gridTemplateColumns=small?'repeat(2,minmax(0,1fr))':'repeat(4,minmax(0,1fr))';}).observe(root);}

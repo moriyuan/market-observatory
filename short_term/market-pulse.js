@@ -134,7 +134,7 @@ const marketPulse=(()=>{
   body.innerHTML=metrics(s)+(r?evidence(s,r):list(s))+
    '<div class="pulse-foot">'+(!r&&filter==='focus'?'优先选指数启动时仍在上涨的最早先动板块和最强跟涨板块，其余按同窗变化补齐。排名取三位小数。':
    '变化单位为百分点。同窗从 '+hm(s.start-1)+' 到 '+hm(s.through)+'，标有「仅至」的短窗口不参加强弱排名。峰值按各自启动前一分钟计算。')+
-   '相差 1 分钟以内归为同步附近。<br>取样 '+(detail.scan.minutes||0)+' 分钟，按额度分批核验。板块和题材取自开盘啦，指数和个股分时取自腾讯财经。'+
+   '相差 1 分钟以内归为同步附近。<br>取样 '+(detail.scan.minutes||0)+' 分钟，按额度分批核验。板块和题材按板块行情核验，指数和个股分时取自腾讯财经。'+
    (s.percentile==null?'历史样本不足，使用固定触发阈值。':'本波幅度位于近期相同时段第 '+s.percentile+' 百分位。')+
    '只判断样本内的时间顺序，不代表指数贡献。</div>';
   for(const el of body.querySelectorAll('details'))el.open=open.includes(el.dataset.stockInfo);

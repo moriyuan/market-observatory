@@ -1,5 +1,25 @@
 from .test_review import DAYS, client, write  # noqa: F401
 from .test_review_boundaries import ROOT, overview
+from .review_store import ReviewStore
+from .review_sync import close_facts
+
+
+def test_archive_strengths_match_each_day_and_keep_sectors_outside_top_five(client):
+    first_day, second_day = DAYS[4:6]
+    store = client.app.state.short_term.review
+    for day, strength in ((first_day, 0), (second_day, -12.5)):
+        board = [dict(name="题材" + str(i), strength=20-i) for i in range(6)]
+        board.append(dict(name="网安量子", strength=strength))
+        captured = close_facts(dict(date=day,capturedAt=day+"T15:10:00+08:00",boards=board))
+        with store.connect() as db:
+            fact = store.get(db,"facts",day)
+            store.put(db,"facts",day,dict(fact,strength=captured["strength"]))
+    write(client,first_day,dict(node=dict(confirmed=True,start=True)),confirm_boundary=True).raise_for_status()
+    archive = client.get(ROOT+"/archive?start="+first_day).json()
+    by_day = {row["day"]:row["theme_strengths"] for row in archive["days"]}
+    assert by_day[first_day]["网安量子"] == 0
+    assert by_day[second_day]["网安量子"] == -12.5
+    assert "网安量子" not in by_day.get(DAYS[-1], {})
 
 
 def edit(client, day, level=0, **fields):

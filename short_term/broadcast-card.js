@@ -4,7 +4,7 @@ const localGet=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f;}catch{
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 let day=today(),rows=[],selected=null,baseline=false,seen=new Set(),follow=true,unread=0,queue=[],stream=null,pollTimer=null,lastRevision=-1,instance='';
 let request=null,loadAgain=false,notifyAfter=0,wasHidden=false,streamGeneration=0,lastStatus='';
-const toast=document.createElement('aside');toast.className='bc-toast';toast.hidden=true;toast.setAttribute('aria-label','开盘啦新直播');toast.innerHTML='<header><strong data-toast-title></strong><button data-toast-close aria-label="关闭本条提醒">关闭</button></header><div data-toast-text tabindex="0"></div><footer><button data-toast-open>查看直播</button><span data-toast-count></span></footer>';root.append(toast);
+const toast=document.createElement('aside');toast.className='bc-toast';toast.hidden=true;toast.setAttribute('aria-label','新直播');toast.innerHTML='<header><strong data-toast-title></strong><button data-toast-close aria-label="关闭本条提醒">关闭</button></header><div data-toast-text tabindex="0"></div><footer><button data-toast-open>查看直播</button><span data-toast-count></span></footer>';root.append(toast);
 $('[data-bc-day]').value=day;$('[data-bc-popup]').checked=localGet('kpl-live-popup',true);
 const body=$('[data-bc-text]');let rendered='';
 function positionLabel(){
@@ -27,7 +27,7 @@ function draw(){
   for(const r of rows){
    let item=existing.get(r.id);
    if(!item){item=document.createElement('article');item.className='bc-item';item.dataset.message=r.id;item.append(document.createElement('header'),document.createElement('p'));}
-   item.firstChild.textContent=r.published_at.slice(11,19)+(r.version>1?' · 已更新':'')+' · 开盘啦';
+   item.firstChild.textContent=r.published_at.slice(11,19)+(r.version>1?' · 已更新':'');
    if(item.lastChild.textContent!==r.text)item.lastChild.textContent=r.text;
    item.classList.toggle('bc-focused',r.id===selected);fragment.append(item);
   }
@@ -70,7 +70,7 @@ function showToast(){
  if(!r){toast.dataset.message='';return;}
  const changed=toast.dataset.message!==r.id;
  toast.dataset.message=r.id;
- toast.querySelector('[data-toast-title]').textContent='开盘啦 '+r.published_at.slice(11,19)+(Date.parse(r.received_at)-Date.parse(r.published_at)>120000?' · 补到':'');
+ toast.querySelector('[data-toast-title]').textContent='直播 '+r.published_at.slice(11,19)+(Date.parse(r.received_at)-Date.parse(r.published_at)>120000?' · 补到':'');
  const text=toast.querySelector('[data-toast-text]');text.textContent=r.text;
  if(changed)text.scrollTop=0;
  toast.querySelector('[data-toast-count]').textContent=queue.length+' 条待查看 · 最新优先';
@@ -83,7 +83,7 @@ async function notify(row){
   localSet('kpl-live-notified',[...sent.filter(x=>x.startsWith(day+':')),key].slice(-1000));
   if($('[data-bc-popup]').checked){queue.push(row);showToast();}
   if(localGet('kpl-live-desktop',false)&&'Notification'in window&&Notification.permission==='granted'){
-   try{const n=new Notification('开盘啦 · '+row.published_at.slice(11,19),{body:row.text,tag:'kpl-'+key});n.onclick=()=>{window.focus();focusMessage(row);n.close();};}catch{$('[data-bc-permission]').textContent='系统通知不可用，仍可使用页面弹窗';}
+   try{const n=new Notification('盘中直播 · '+row.published_at.slice(11,19),{body:row.text,tag:'kpl-'+key});n.onclick=()=>{window.focus();focusMessage(row);n.close();};}catch{$('[data-bc-permission]').textContent='系统通知不可用，仍可使用页面弹窗';}
   }
  }
  if(navigator.locks)await navigator.locks.request('kpl-live-reminder',claim);else await claim();
@@ -100,9 +100,9 @@ function receive(data){
  // Cached rows while the first upstream query is pending are not a completed alert baseline.
  baseline=baseline||['ready','partial','failed'].includes(data.status?.state);draw();
  if(pendingFocus){const target=rows.find(r=>r.id===pendingFocus);if(target){pendingFocus=null;focusMessage(target);}}
- const s=data.status||{};lastStatus=s.message||'等待查询';$('[data-bc-status]').textContent=lastStatus;
+ const s=data.status||{};lastStatus=marketLabel(s.message)||'等待查询';$('[data-bc-status]').textContent=lastStatus;
  $('[data-bc-check]').textContent=[s.checked_at?'检查 '+s.checked_at.slice(11,19):'',s.last_success_at?'最近成功 '+s.last_success_at.slice(11,19):''].filter(Boolean).join(' · ');
- $('[data-bc-note]').textContent='已获取 '+rows.length+' 条 · '+(s.history_complete?'当日分页已取完':'历史覆盖待核实')+' · 每分钟查询'+(s.elapsed_ms!=null?' · 本次 '+s.elapsed_ms+'ms':'')+' · 开盘啦原文';
+ $('[data-bc-note]').textContent='已获取 '+rows.length+' 条 · '+(s.history_complete?'当日分页已取完':'历史覆盖待核实')+' · 每分钟查询'+(s.elapsed_ms!=null?' · 本次 '+s.elapsed_ms+'ms':'')+' · 直播原文';
  if(day===today())fresh.forEach(notify);
 }
 async function load(recheck=false){

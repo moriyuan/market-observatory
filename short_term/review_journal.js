@@ -30,30 +30,33 @@ const reviewJournal = (() => {
         group.querySelector('[data-journal-order]').innerHTML = stockControls(pool);
     });
     const openNotes = new Set();
+    const fullModeCollapsed = new Set();
     let previewObserver;
 
-    function marketExcerpt(journal) {
-        const original = journal.market, text = original.trim();
+    function firstSentence(journal, field) {
+        const original = journal[field], text = original.trim();
         const paragraph = text.split(/[\r\n\u2028\u2029]/,1)[0].trimEnd();
         const stop = /(?:[。！？!?…]|[.．](?![0-9０-９]))[。！？!?….．\p{Pe}\p{Pf}"']*/u.exec(paragraph);
-        const market = stop ? paragraph.slice(0,stop.index + stop[0].length) : paragraph;
+        const sentence = stop ? paragraph.slice(0,stop.index + stop[0].length) : paragraph;
         // Saved ranges count Unicode code points, not UTF-16 units.
         const from = Array.from(original.slice(0,original.length - original.trimStart().length)).length;
-        const to = from + Array.from(market).length;
-        const marks = (journal.formats?.market || []).filter(m => m.end > from && m.start < to)
+        const to = from + Array.from(sentence).length;
+        const marks = (journal.formats?.[field] || []).filter(m => m.end > from && m.start < to)
             .map(m => ({...m,start:Math.max(from,m.start)-from,end:Math.min(to,m.end)-from}));
-        return {html:reviewText.render({market,formats:{market:marks}},'market'), more:market.length < text.length};
+        return {html:reviewText.render({[field]:sentence,formats:{[field]:marks}},field), more:sentence.length < text.length};
     }
-    function marketNote(journal, scope) {
-        if (!journal.market.trim()) return '';
-        const first = marketExcerpt(journal), id = safe(scope) + '-market';
-        const button = (label,open) => '<button type="button" class="market-toggle" aria-controls="' + id +
-            '" aria-expanded="' + open + '" aria-label="' + label + ' ' + safe(scope.slice(-10)) + ' 盘面演绎">' + label + '</button>';
-        return '<div class="journal-entry cycle-market-note" data-market-key="' + safe(scope) + '"' +
-            (first.more ? ' data-more' : ' data-measure') + (first.more && openNotes.has(scope) ? ' data-open' : '') +
-            '><h4>' + dayFields.market + button('收起',true) + '</h4>' +
-            '<p class="market-preview"><span class="market-first">' + first.html + '</span>' + button('展开',false) + '</p>' +
-            '<p id="' + id + '" class="market-full">' + reviewText.render(journal,'market') + '</p></div>';
+    function cycleNote(journal, scope, field, title) {
+        if (!journal[field].trim()) return '';
+        const first = firstSentence(journal,field);
+        const key = scope + '-' + field, id = safe(key);
+        const button = (label,open,suffix = '') => '<button type="button" class="note-toggle" aria-controls="' + id +
+            '" aria-expanded="' + open + '" aria-label="' + label + ' ' + safe(scope.slice(-10)) + ' ' + title + suffix + '">' + label + '</button>';
+        return '<div class="journal-entry cycle-note" data-note-key="' + id + '"' +
+            (first.more ? ' data-more' : ' data-measure') + (first.more && openNotes.has(key) ? ' data-open' : '') +
+            (fullModeCollapsed.has(key) ? ' data-closed' : '') +
+            '><h4>' + title + button('收起',true,'（段首）') + '</h4>' +
+            '<p class="note-preview"><span class="note-first">' + first.html + '</span>' + button('展开',false) + '</p>' +
+            '<p id="' + id + '" class="note-full">' + reviewText.render(journal,field) + ' ' + button('收起',true) + '</p></div>';
     }
     function observeCards(lane) {
         previewObserver ??= new ResizeObserver(entries => {
@@ -65,31 +68,43 @@ const reviewJournal = (() => {
                 p.firstElementChild.style.flex = '';
                 const note = p.parentElement;
                 note.toggleAttribute('data-more',clipped[i]);
-                note.toggleAttribute('data-open',clipped[i] && openNotes.has(note.dataset.marketKey));
+                note.toggleAttribute('data-open',clipped[i] && openNotes.has(note.dataset.noteKey));
             });
         });
         previewObserver.disconnect();
-        for (const p of lane.querySelectorAll('[data-measure] .market-preview')) previewObserver.observe(p);
+        for (const p of lane.querySelectorAll('[data-measure] .note-preview')) previewObserver.observe(p);
     }
     document.addEventListener('click', event => {
-        const note = event.target.closest('.market-toggle')?.closest('.cycle-market-note');
+        const button = event.target.closest('.note-toggle');
+        const note = button?.closest('.cycle-note');
         if (!note) return;
-        const open = note.toggleAttribute('data-open');
-        if (open) openNotes.add(note.dataset.marketKey);
-        else openNotes.delete(note.dataset.marketKey);
-        note.closest('.day-body').scrollTop = 0;
-        note.querySelector('[aria-expanded="' + open + '"]').focus({preventScroll:true});
+        const open = button.getAttribute('aria-expanded') === 'false';
+        const full = note.closest('#archiveTrack').dataset.reading === 'full';
+        const states = full ? fullModeCollapsed : openNotes;
+        const retain = full ? !open : open;
+        note.toggleAttribute(full ? 'data-closed' : 'data-open',retain);
+        if (retain) states.add(note.dataset.noteKey);
+        else states.delete(note.dataset.noteKey);
+        note.querySelector(open ? 'h4 .note-toggle' : '.note-preview .note-toggle').focus({preventScroll:open});
     });
-    function summary(journal, scope, node, {showTracked = false, cycleName = ''} = {}) {
+    function summary(journal, scope, node, {showTracked = false, cycleName = '', cycleStart = '', day = '', strengths = {}} = {}) {
+        const cycle = scope.startsWith('cycle-');
         const paragraphs = Object.entries(dayFields).filter(([key]) => journal[key]).map(([key,title]) => {
-            if (scope.startsWith('cycle-') && key === 'market') return marketNote(journal,scope);
+            if (cycle) return cycleNote(journal,scope,key,title);
             return '<div class="journal-entry"><h4>' + title + '</h4><p>' +
                 (reviewText.render(journal,key) || '<span class="awaiting-note">待记录</span>') + '</p></div>';
         }).join('');
-        // Old journals retain their own stocks and roles. Only project an exact
-        // match for display, never a later roster or an inferred strongest theme.
+        const saved = journal.focus;
+        // Author-confirmed alias for this archive's original six sessions.
+        const alias = !showTracked && cycleStart && reviewFocus.archiveAlias(cycleStart,cycleName,day);
         const legacyMatch = !showTracked && cycleName && journal.groups?.some(g=>g.theme===cycleName);
-        const focus = journal.focus || (legacyMatch ? {mainline:cycleName} : {});
+        let focus = saved || (legacyMatch ? {mainline:cycleName} : {});
+        if (alias && (!saved?.start || saved.start === cycleStart) &&
+            (!saved?.mainline || saved.mainline === cycleName) && (!saved?.alias || saved.alias === alias) &&
+            (focus.mainline === cycleName || journal.groups?.some(g=>g.theme===alias))) {
+            focus = {...focus, mainline:cycleName, alias,
+                strongest:focus.strongest === alias ? cycleName : focus.strongest};
+        }
         const themes = dailyThemes(node,journal.groups || [],focus);
         const leaders = new Set((node.leaders || '').split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean));
         const extra = new Set(leaders);
@@ -100,35 +115,90 @@ const reviewJournal = (() => {
             return role ? ' <small class="stock-identity">'+safe(role)+'</small>' : '';
         }
         let index = 0;
-        function direction(g, hiddenCodes = new Set(), front = false) {
+        function stockGroup(stocks, compact) {
             const pool = StockPoolSort.pool(scope + '-group-' + index++);
-            const stocks = (g.stocks || []).filter(s=>!hiddenCodes.has(s.code)).map((s,i) => ({...s, index:i}));
-            if (!stocks.length && !g.evidence && !g.form) return '';
             const controls = stocks.length ? stockControls(pool) : '';
-            return '<div class="daily-form" data-journal-group><b>' + safe(g.form) + '</b> ' +
-                (!g.theme && g.state ? '<span class="profit-state">'+safe(g.state)+'</span> ' : '') +
-                '<span data-journal-order>' + controls + '</span><p>' + reviewText.render(g,'evidence') + '</p><div data-journal-stocks' + (front ? ' data-front-list' : '') + '>' +
-                pool.rows(stocks).map(s => '<span class="carrier-stock" data-index="' + s.index + '" data-code="' + safe(s.code || '') +
-                    '" data-change="' + (Number.isFinite(s.change) ? s.change : '') + '">' +
-                    (front ? '<span class="front-title">' : '') + safe(s.name || '名称待补') + identity(s) +
-                    (front ? '</span> <span class="front-quote">' : ' ') + '<small>' + safe(s.code || '代码待核') + '</small>' + (front ? ' ' : '　') +
+            const listLabel = cycle ? ' role="group" aria-label="核心个股"' : '';
+            const stockList = '<div data-journal-stocks' + (compact ? ' data-front-list' : '') + listLabel + '>' +
+                pool.rows(stocks.map((s,i)=>({...s,index:i}))).map(s => {
+                    const notes = [s.cycleFront && '周期前排',s.quoteConflict && '历史报价不一致'].filter(Boolean).join(' · ');
+                    return '<span class="carrier-stock" data-index="' + s.index + '" data-code="' + safe(s.code || '') +
+                    '" data-change="' + (Number.isFinite(s.change) ? s.change : '') + '"' +
+                    (notes ? ' title="' + notes + '"' : '') + '>' +
+                    (compact ? '<span class="front-title">' : '') + safe(s.name || '名称待补') + identity(s) +
+                    (compact ? '</span> <span class="front-quote">' : ' ') + '<small>' + safe(s.code || '代码待核') + '</small>' + (compact ? ' ' : '　') +
                     '<span class="' + cycleDirectionClass(s.change) + '">' +
-                    (s.change == null ? '—' : (s.change > 0 ? '+' : '') + pct(s.change)) + '</span>' + (front ? '</span>' : '') + '</span>').join('') +
-                '</div></div>';
+                    (s.change == null ? '—' : (s.change > 0 ? '+' : '') + pct(s.change)) + '</span>' + (compact ? '</span>' : '') + '</span>';
+                }).join('') + '</div>';
+            return {sort:'<span data-journal-order>' + controls + '</span>',stockList};
+        }
+        function direction(g, hiddenCodes = new Set(), front = false) {
+            const stocks = (g.stocks || []).filter(s=>!hiddenCodes.has(s.code));
+            if (!stocks.length && !g.evidence && !g.form) return '';
+            const state = !g.theme && g.state ? '<span class="profit-state">'+safe(g.state)+'</span>' : '';
+            const {sort,stockList} = stockGroup(stocks,front);
+            return '<div class="daily-form" data-journal-group><b>' + safe(g.form) + '</b> ' +
+                state + ' ' + sort + '<p>' + reviewText.render(g,'evidence') + '</p>' + stockList + '</div>';
+        }
+        function topicDetails(topic, roster) {
+            const rows = new Map();
+            function add(stock, cycleFront = false) {
+                // An unidentified stock has no reliable key for deduplication.
+                const key = stock.code || Symbol();
+                const prior = rows.get(key);
+                const change = Number.isFinite(stock.change) ? stock.change : null;
+                if (!prior) {
+                    rows.set(key,{...stock,change,cycleFront});
+                    return;
+                }
+                if (!prior.quoteConflict && change !== null) {
+                    prior.quoteConflict = prior.change !== null && prior.change !== change;
+                    prior.change = prior.quoteConflict ? null : change;
+                }
+                prior.name ||= stock.name;
+                prior.identity ??= stock.identity;
+                prior.leader ||= stock.leader;
+            }
+            for (const stock of roster) add(stock,true);
+            for (const group of topic.groups) for (const stock of group.stocks || []) add(stock);
+            const forms = [...new Set(topic.groups.map(g=>g.form).filter(Boolean))].join(' · ');
+            const states = topic.name ? '' : [...new Set(topic.groups.map(g=>g.state).filter(Boolean))].join(' · ');
+            const evidence = topic.groups.filter(g=>g.evidence?.trim()).map(g=>
+                '<p class="topic-evidence">' + reviewText.render(g,'evidence') + '</p>').join('');
+            if (!rows.size && !forms && !states && !evidence) return '<p class="topic-missing">暂无补充记录</p>';
+            const {sort,stockList} = stockGroup([...rows.values()],true);
+            const heading = forms || states || rows.size ? '<div class="topic-form-name">' +
+                (forms ? '<b>' + safe(forms) + '</b>' : '') +
+                (states ? '<span class="profit-state">' + safe(states) + '</span>' : '') +
+                (rows.size ? sort : '') + '</div>' : '';
+            return '<div class="daily-form topic-form" data-journal-group>' +
+                heading + evidence + (rows.size ? stockList : '') + '</div>';
         }
         const groups = [], watch = [];
         for (const t of themes.values()) {
-            const badge = reviewFocus.badges(focus,t.name);
+            const badge = reviewFocus.badges(focus,t.name,cycle);
             if (!showTracked && !badge && !t.groups.length) continue;
-            const title = '<b>' + safe(t.name || '未关联题材') + '</b>' +
+            const alias = t.name === focus.mainline ? focus.alias : '';
+            const matched = alias && Number.isFinite(strengths[alias]) ? alias : t.name;
+            const value = strengths[matched];
+            const strength = cycle && t.name ? '<small class="topic-strength" data-topic-strength="'+safe(t.name)+'" title="'+
+                safe(Number.isFinite(value) ? day+' · '+matched : '当日强度未归档')+'">强度 <b>'+
+                (Number.isFinite(value) ? num(value) : '—')+'</b></small>' : '';
+            const title = '<b>' + safe(t.name || (cycle ? '独立形式' : '未关联题材')) + '</b>' +
                 badge + (t.carrier && !badge ? '<small class="daily-carrier">载体</small>' : '') +
+                strength +
                 (!t.name ? '' : t.conflict ? '<span class="daily-conflict">待核对 · ' + safe(t.conflict) + '</span>' :
-                    t.state ? '<span class="profit-state">' + safe(t.state) + '</span>' : badge ? '<small>待判断</small>' : '');
+                    t.state ? '<span class="profit-state">' + safe(t.state) + '</span>' :
+                        badge || cycle ? '<small class="profit-state">待判断</small>' : '');
             const roster = t.name && t.name===focus.mainline ? (focus.roster || []) : [];
-            const codes = new Set(roster.map(s=>s.code));
-            if (badge || t.groups.length) groups.push('<li><div class="direction-title">' + title + '</div>' +
-                t.groups.map(g=>direction(g,codes,Boolean(t.name && t.name===focus.mainline && !roster.length))).join('') +
-                (roster.length ? direction({theme:t.name,form:'主线前排',stocks:roster}, undefined, true) : '') + '</li>');
+            if (badge || t.groups.length) {
+                const codes = new Set(roster.map(s=>s.code));
+                const details = cycle ? topicDetails(t,roster) :
+                    t.groups.map(g=>direction(g,codes,Boolean(t.name && t.name===focus.mainline && !roster.length))).join('') +
+                    (roster.length ? direction({theme:t.name,form:'主线前排',stocks:roster},undefined,true) : '');
+                groups.push('<li' + (cycle ? ' data-topic-card' : '') + '><div class="direction-title">' + title + '</div>' +
+                    details + '</li>');
+            }
             else watch.push('<span>' + title + '</span>');
         }
         const forms = (node.forms || []).filter(f => !(journal.groups || []).some(g => g.form === f));
@@ -201,7 +271,7 @@ const reviewJournal = (() => {
             await load(data.day,false,followLatest);
             message('已保存');
         } catch (error) {
-            if (dialog.open) $('journalError').textContent = error.message;
+            if (dialog.open) $('journalError').textContent = marketLabel(error.message);
             else message(error.message);
         } finally {
             saving = false;

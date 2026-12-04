@@ -70,7 +70,7 @@ async function api(route, body, signal) {
 }
 
 function message(value) {
-    $('message').textContent = value;
+    $('message').textContent = marketLabel(value);
 }
 const run = fn => async e => {
     try {
@@ -345,7 +345,7 @@ function paintMarket(keepTiers=false) {
     const f = data.fact,
         s = data.score,
         last = data.series.find(x => x.day === data.day) || {};
-    $('asof').textContent = data.day + '　' + (f.source || s.source || '行情待补') + '　' + (f.at ? '观察时间 ' + f.at.slice(11, 19) : '历史归档');
+    $('asof').textContent = data.day + '　' + marketLabel(f.source || s.source || '行情待补') + '　' + (f.at ? '观察时间 ' + f.at.slice(11, 19) : '历史归档');
     $('prev').disabled = !neighborDay(-1);
     $('next').disabled = !neighborDay(1);
 
@@ -364,7 +364,7 @@ function paintMarket(keepTiers=false) {
     $('heights').innerHTML = number('最高连板', num(last.boards, '板'), 'mint') +
         gainReading(10,last.ten) + gainReading(20,last.twenty);
     reviewCharts.draw(data);
-    const sources = [...new Set([last.ten,last.twenty].filter(Boolean).map(r=>r.source || '开盘啦区间榜'))];
+    const sources = [...new Set([last.ten,last.twenty].filter(Boolean).map(r=>marketLabel(r.source || '区间榜')))];
     $('leaders').textContent = '最高板　' + (last.leaders?.join('、') || '—') +
         (sources.length ? '　·　区间榜来源　' + sources.join(' / ') : '　·　区间榜待补');
     $('scope').textContent = f.complete ? '涨停池核验 ' + data.count + ' 只'
@@ -394,8 +394,8 @@ function paint() {
     drawEditor();
     drawTrades();
     if (readOnly) for (const el of document.querySelectorAll(
-        '#markCycle,#start,#custom,#addCarrier,#lead,#assessment,#confirmNode,#newTrade,' +
-        '#editPlan,#confirmPlan,#planOpportunity,#tags input,#forms input,#carriers input,#themeStates select,#plan textarea'
+        '#markCycle,#start,#lead,#assessment,#confirmNode,#newTrade,' +
+        '#editPlan,#confirmPlan,#planOpportunity,#tags input,#forms input,#themeDetail input,#themeDetail select,#plan textarea'
     )) el.disabled=true;
 }
 
@@ -503,7 +503,7 @@ function drawPool() {
     const meta = [start ? '节点日 ' + start : '尚无周期起点', '观察日 ' + data.day];
     const fields = ['change','return_node','return_10d','return_20d'];
     const labels = ['观察日涨幅',isNode ? '节点区间涨幅' : '区间涨幅','10日涨幅','20日涨幅'];
-    const rangeHint = range.begin + ' → ' + range.end + ' · 开盘啦区间榜原值，复权口径未披露';
+    const rangeHint = range.begin + ' → ' + range.end + ' · 区间榜原值，复权口径未披露';
     const closed = poolClosed();
     if (data.members.length) {
         const count = fields.map(f => members.filter(r => Number.isFinite(r[f])).length);
@@ -535,7 +535,7 @@ function drawPool() {
             if (!Number.isFinite(row[field])) { cell.title = '该观察日暂无已核验数据'; return; }
             cell.className = cycleDirectionClass(row[field]);
             if (j) cell.title = '截至 ' + data.day + '，近' + (field === 'return_10d' ? 10 : 20) + '个交易日 · ' +
-                (row.tdx_fields?.includes(field) ? '通达信日线' : '开盘啦区间榜，复权口径未披露');
+                (row.tdx_fields?.includes(field) ? '通达信日线' : '区间榜，复权口径未披露');
         });
     });
     if (left && rows.length) panel.querySelector('.tablebox').scrollLeft = left;
@@ -554,7 +554,7 @@ async function refillPool(rangeOnly) {
     else { params.set('begin', begin); params.set('end', end); }
     range.queued = false;
     refillActive = true;
-    range.status = rangeOnly ? '正在读取开盘啦区间涨幅…' : '正在核对全池报价…';
+    range.status = rangeOnly ? '正在读取区间涨幅…' : '正在核对全池报价…';
     const top = () => $('nodePool').querySelector('.tablebox')?.scrollTop || 0;
     const y = top();
     drawPool();
@@ -570,8 +570,8 @@ async function refillPool(rangeOnly) {
             for (const row of data.members) row.return_node = r.values[row.code] ?? null;
             data.nodeRangePending = false;
         } else range.values = r.values;
-        range.status = r.warnings.join('。') || (rangeOnly ? '' : '已核对四列涨幅，缺失项显示「—」。');
-    } catch (err) { range.status = err.message; }
+        range.status = r.warnings.map(marketLabel).join('。') || (rangeOnly ? '' : '已核对四列涨幅，缺失项显示「—」。');
+    } catch (err) { range.status = marketLabel(err.message); }
     finally {
         refillActive = false;
         if (data.day) {
@@ -586,11 +586,10 @@ async function refillPool(rangeOnly) {
 
 function drawJudgmentEditor() {
     const n = judgmentView.node;
-    $('custom').value = '';
     $('start').checked = n.start;
     judgmentChoices.drawEmotions();
     judgmentChoices.drawForms();
-    cycleTimeline.editor(data, n);
+    dailyReview.mount(n);
     drawTagLinks();
     $('assessment').value = n.assessment;
     $('lead').value = n.leaders;
@@ -818,29 +817,6 @@ $('forms').onchange = event => {
     refreshNode();
 };
 
-function changeCarriers(event) {
-    if (readOnly || !event.target.matches('[data-group="carriers"]')) return;
-    const name = event.target.value;
-    judgmentView.node.carriers = [...new Set(selected('carriers'))];
-    judgmentView.node.carriers_ready = false;
-    cycleTimeline.editor(data, judgmentView.node);
-    const field = $('carriers').querySelector('input[value="' + CSS.escape(name) + '"]');
-    (field || $('custom')).focus({preventScroll: true});
-    refreshNode();
-}
-$('carriers').onchange = changeCarriers;
-$('addCarrier').onclick = () => {
-    const value = $('custom').value.trim();
-    if (!value) return;
-    judgmentView.node.carriers = [...new Set([...judgmentView.node.carriers, value])];
-    judgmentView.node.carriers_ready = false;
-    $('custom').value = '';
-    cycleTimeline.editor(data, judgmentView.node);
-    refreshNode();
-};
-$('custom').onkeydown = e => {
-    if (e.key === 'Enter') $('addCarrier').click();
-};
 $('lead').oninput = () => {
     judgmentView.node.leaders = $('lead').value;
     refreshNode();
@@ -1133,7 +1109,7 @@ $('followReview').onclick = run(async () => {
 });
 function editingDay() {
     return dirty || inFlight || planSubmission || planEditing || judgmentView.visible() || $('journalDialog').open || $('drawer').open || $('choiceDialog').open ||
-        document.activeElement?.matches('textarea,input:not(#day),#themeStates select');
+        document.activeElement?.matches('textarea,input:not(#day),#themeDetail select');
 }
 let pendingLatest=false;
 function resumeFollowing() {

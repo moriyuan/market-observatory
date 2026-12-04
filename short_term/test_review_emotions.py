@@ -15,17 +15,19 @@ def submit(client, tags, **options):
 
 
 def test_private_emotions_reuse_color_without_mixing_theme_choices(client):
-    r = submit(client, ["主升", "主升试探", "弱分歧", "回流"],
-               emotion_additions={" 主升试探 ": "pink", "主升": "neutral", "弱分歧": "pink", "回流": "neutral"})
+    r = submit(client, ["主升", "主升试探", "弱分歧", "回流", "周期中回流修复"],
+               emotion_additions={" 主升试探 ": "pink", "主升": "neutral", "弱分歧": "pink",
+                                  "回流": "neutral", "周期中回流修复": "pink"})
     assert r.is_success, r.text
     data = view(client, DAYS[4])
     assert data["emotion_choices"] == {
-        "拐点": "red", "拐点确认": "red", "主升": "deep-red", "高潮": "bright-red",
+        "拐点": "bright-red", "拐点确认": "bright-red", "主升": "red", "高潮": "deep-red",
         "主升中分化弱分歧": "light-green", "高位震荡": "light-pink", "分歧": "green",
-        "周期中修复回流": "pink", "退潮": "deep-green", "冰点": "deep-green",
+        "周期中修复回流": "red", "退潮": "deep-green", "冰点": "deep-green",
         "连续冰点": "deep-green", "大盘放量节点": "deep-red",
-        "主升试探": "pink", "弱分歧": "light-green", "回流": "pink",
+        "主升试探": "pink", "弱分歧": "light-green", "回流": "pink", "周期中回流修复": "red",
     }
+    assert data["emotion_aliases"]["周期中回流修复"] == data["emotion_choices"]["周期中修复回流"]
     assert "主升试探" not in data["judgment_choices"]["states"]
     assert not data["note"].get("rev")
     assert submit(client, ["主升试探"], emotion_additions={"主升试探": "green"}).is_success

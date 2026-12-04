@@ -52,7 +52,7 @@ test('daily and cycle summaries show only directions, history keeps tracked them
     const script = require('node:fs').readFileSync(__dirname + '/review_journal.js','utf8');
     const {summary} = require('node:vm').runInNewContext(script+'\nreviewJournal',{
         $: () => ({}), document:{addEventListener() {}}, window:{addEventListener() {}},
-        dailyThemes:group, reviewFocus:focus, safe: String, pct:x=>x+'%', cycleDirectionClass:()=>'',
+        dailyThemes:group, reviewFocus:focus, safe: String, num:x=>x==null?'—':String(x), pct:x=>x+'%', cycleDirectionClass:()=>'',
         reviewText:{render:(obj,key) => obj[key] || ''},
         StockPoolSort:{pool:() => ({rows:rows => rows,button:()=>'',reset:()=>''})}
     });
@@ -74,6 +74,25 @@ test('daily and cycle summaries show only directions, history keeps tracked them
     assert.doesNotMatch(summary(old,'day',n,{cycleName:'华为概念'}),/周期主线/);
     assert.doesNotMatch(summary({...old,focus:{}},'day',n,context),/周期主线/);
     assert.doesNotMatch(summary(old,'version',n,{...context,showTracked:true}),/周期主线/);
+    const history = {groups:[
+        {theme:'芯片',form:'弹性'},
+        {theme:'华为国产算力',form:'大容量趋势',state:'回流'},
+        {theme:'华为概念',form:'300 弹性',state:'回流',evidence:'旧依据',stocks:[{...lead,change:-4}]}
+    ]};
+    const repair = {...context,cycleStart:'2026-11-27',day:'2026-12-01'};
+    const original = JSON.stringify(history);
+    for (const snapshot of [undefined,{start:repair.cycleStart, mainline:context.cycleName, alias:''},
+                            {start:repair.cycleStart, mainline:'', alias:''}]) {
+        const html = summary({...history,focus:snapshot},'cycle-old',n,repair);
+        assert.match(html, /华为国产算力.*周期主线.*回流.*大容量趋势.*300 弹性.*旧依据.*front-title.*华胜天成.*-4%.*芯片/);
+        assert.doesNotMatch(html, /<b>华为概念|最强题材/);
+    }
+    assert.equal(JSON.stringify(history),original);
+    assert.match(summary(history,'cycle-old',n,{...repair,cycleStart:'2026-11-23'}), /<b>华为概念/);
+    assert.match(summary(history,'cycle-old',n,{...repair,day:'2026-12-07'}), /<b>华为概念/);
+    assert.match(summary(history,'version',n,{...repair,showTracked:true}), /<b>华为概念/);
+    const alternative={...history,focus:{start:repair.cycleStart,mainline:context.cycleName,alias:'另一个题材'}};
+    assert.match(summary(alternative,'day',n,repair), /<b>华为概念/);
     j.focus={mainline:'华为国产算力',alias:'华为概念',strongest:'华为国产算力',roster:[lead]};
     j.groups[0].theme='华为概念';
     j.groups[0].stocks=[{...lead,leader:true}];
@@ -87,4 +106,42 @@ test('daily and cycle summaries show only directions, history keeps tracked them
     assert.doesNotMatch(result,/龙头|★/);
     delete j.groups[2].stocks[1].identity;
     assert.match(summary(j,'day',n),/龙头/);
+
+    const multi = {focus:{...j.focus,strongest:'量子科技'},groups:[
+        {theme:'量子科技',form:'连板接力',evidence:'日内强势依据',stocks:[
+            {code:'603232',name:'格尔软件',change:0},{code:'688027',name:'国盾量子',change:null}]},
+        {theme:'华为概念',form:'大容量趋势',evidence:'主线原依据',stocks:[lead,
+            {code:'000158',name:'常山北明',identity:'弹性',change:-4.5}]},
+        {theme:'华为国产算力',form:'300 弹性',evidence:'第二种形式的依据',stocks:[lead]},
+        {theme:'芯片',state:'回流'},{theme:'',form:'可转债'}
+    ]};
+    const originalMulti = JSON.stringify(multi);
+    const modules = summary(multi,'cycle-new',{},{
+        strengths:{华为概念:18356,华为国产算力:99,量子科技:0,芯片:-235}
+    }).split('data-topic-card');
+    assert.equal(modules.length,5);
+    assert.match(modules[1],/华为国产算力.*周期主线.*大容量趋势 · 300 弹性.*主线原依据.*第二种形式的依据.*常山北明.*-4.5%/);
+    assert.match(modules[1],/>强度 <b>18356</);
+    assert.match(modules[2],/日内最强题材.*>强度 <b>0</);
+    assert.match(modules[3],/>强度 <b>-235</);
+    assert.doesNotMatch(modules[4],/>强度 <b>/);
+    assert.doesNotMatch(modules.join(''),/开盘啦/);
+    assert.match(summary(multi,'cycle-new',{}),/>强度 <b>—</);
+    assert.equal((modules[1].match(/data-journal-order/g)||[]).length,1);
+    assert.equal((modules[1].match(/data-front-list/g)||[]).length,1);
+    assert.match(modules[1],/周期前排.*华胜天成.*中军/);
+    assert.equal((modules[1].match(/data-code="600410"/g)||[]).length,1);
+    assert.match(modules[2],/量子科技.*最强题材.*连板接力.*日内强势依据.*front-title.*格尔软件.*0%.*国盾量子.*—/);
+    assert.match(modules[3],/芯片.*回流.*暂无补充记录/);
+    assert.match(modules[4],/独立形式.*可转债/);
+    assert.doesNotMatch(modules.join(''),/>赚钱形式<|>日内题材解读<|>核心个股<|解读未记录|个股未记录/);
+    assert.equal(JSON.stringify(multi),originalMulti);
+    assert.doesNotMatch(summary(multi,'version-new',{}, {showTracked:true}),/data-topic-card/);
+    const disagreement = structuredClone(multi);
+    disagreement.groups[2].stocks[0] = {...lead,change:-5};
+    disagreement.groups[2].form = '大容量趋势';
+    const merged = summary(disagreement,'cycle-new',{}).split('data-topic-card')[1];
+    assert.match(merged,/data-code="600410" data-change="" title="[^"]*历史报价不一致/);
+    assert.match(merged,/华胜天成.*中军.*600410.*—/);
+    assert.equal(merged.split('大容量趋势').length,2);
 });

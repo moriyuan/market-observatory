@@ -13,7 +13,7 @@ function workspace() {
         });
         return elements.get(id);
     };
-    const data = {day:'2026-12-01',emotion_choices:{'主升':'deep-red','主升中分化弱分歧':'light-green'},
+    const data = {day:'2026-12-01',emotion_choices:{'主升':'red','主升中分化弱分歧':'light-green'},
         emotion_aliases:{'回流':'pink'}};
     const draft = {node:{tags:['主升']},emotionAdditions:Object.create(null)};
     const choices = vm.runInNewContext(source+'\njudgmentChoices',{
@@ -36,6 +36,15 @@ test('colors use the entire name, escape names and keep draft colors out of publ
     assert.match(choices.emotions(['主升<']),/data-emotion-color="neutral">主升&lt;/);
     assert.match(choices.emotions(['回流']),/data-emotion-color="pink"/);
     assert.equal(choices.emotions([]),'情绪待标注');
+});
+
+test('card header uses the first saved color and handles uncolored moods', () => {
+    const {choices,draft} = workspace();
+    draft.emotionAdditions['新状态'] = 'red';
+    assert.equal(choices.emotionHeaderTone(['新状态','回流','主升']),'pink');
+    assert.equal(choices.emotionHeaderTone(['主升','回流']),'red');
+    assert.equal(choices.emotionHeaderTone(['新状态']),'neutral');
+    assert.equal(choices.emotionHeaderTone(['', '   ']),'');
 });
 
 test('dialog cancel, validation and duplicate selection leave saved choices intact', () => {

@@ -20,7 +20,7 @@ function mount() {
     return {events, journal, render:(j,scope = key) => journal.summary(j,scope,{})};
 }
 function first(html) {
-    return /class="market-first">([\s\S]+)<\/span><button/.exec(html)?.[1];
+    return /class="note-first">([\s\S]+?)<\/span><button/.exec(html)?.[1];
 }
 
 test('first sentence retains decimals, repeated punctuation and closing quotes', () => {
@@ -45,48 +45,60 @@ test('range clipping uses code point offsets and leaves original text and styles
     assert.deepEqual(record,original);
 });
 
-test('cycle market only, skipping blank text and no expand button for short text', () => {
+test('both cycle sections use excerpts, while single short sentences need no toggle', () => {
     const {render} = mount();
     for (const scope of ['judgment-day','version-day-1']) {
-        const html = render({market:'确认。观望。'},scope);
-        assert.doesNotMatch(html,/market-preview/);
+        const html = render({market:'确认。观望。',profit:'回流。继续。'},scope);
+        assert.doesNotMatch(html,/note-preview/);
         assert.match(html,/确认。观望。/);
+        assert.match(html,/回流。继续。/);
     }
     const html = render({market:'无分歧！ \n',profit:'回流。继续。'});
     assert.equal(first(html),'无分歧！');
-    assert.doesNotMatch(html,/ data-more/);
-    assert.match(html,/<p>回流。继续。<\/p>/);
-    for (const market of ['', ' \n', undefined]) assert.doesNotMatch(render({market}),/market-preview/);
+    assert.equal((html.match(/ data-more/g) || []).length,1);
+    assert.match(html,/note-first">回流。<\/span><button[^>]+赚钱效应体现/);
+    assert.match(html,/class="note-full">回流。继续。 <button[^>]+aria-label="收起 2026-12-04 赚钱效应体现">收起/);
+    assert.match(render({market:'横盘。继续观望。'}),/class="note-full">横盘。继续观望。 <button[^>]+>收起/);
+    for (const market of ['', ' \n', undefined]) assert.doesNotMatch(render({market,profit:market}),/note-preview/);
 });
 
-function noteCard() {
+function noteCard(field = 'market') {
     const attrs = new Set();
-    const body = {scrollTop:70};
+    const archive = {dataset:{reading:'compare'}};
     const note = {
-        dataset:{marketKey:key},
+        dataset:{noteKey:key+'-'+field},
         toggleAttribute(name,on = !attrs.has(name)) {
             on ? attrs.add(name) : attrs.delete(name);
             return on;
         },
-        closest:() => body,
-        querySelector:selector => ({focus() {note.focused = selector;}})
+        closest:() => archive,
+        querySelector:selector => ({focus(options) {note.focused = {selector,...options};}})
     };
-    return {body, attrs, note};
+    const press = (events, expanded) => events.click({target:{closest:() => ({
+        closest:() => note, getAttribute:() => String(expanded)
+    })}});
+    return {archive, attrs, note, press};
 }
-test('native button toggles restore focus and only persist for the same cycle and day', () => {
-    const {render,events} = mount(), {note,body} = noteCard();
-    const j = {market:'早盘。午后。'};
-    const click = () => events.click?.({target:{closest:() => ({closest:() => note})}});
+test('compare and full mode keep each section independently open or closed', () => {
+    const {render,events} = mount(), {note,press,archive} = noteCard();
+    const j = {market:'早盘。午后。',profit:'回流。高位震荡。'};
     assert.match(render(j),/button type="button".*aria-controls="cycle-2026-12-02-2026-12-04-market".*aria-expanded="false"/);
-    click();
-    assert.match(render(j),/ data-open/);
-    assert.match(note.focused,/true/);
+    press(events,false);
+    assert.match(render(j),/-market" data-more data-open/);
+    assert.doesNotMatch(render(j),/-profit" data-more data-open/);
+    assert.equal(note.focused.selector,'h4 .note-toggle');
     assert.doesNotMatch(render(j,'cycle-2026-12-02-2026-12-03'),/ data-open/);
     assert.doesNotMatch(render(j,'cycle-2026-12-03-2026-12-04'),/ data-open/);
-    body.scrollTop = 200;
-    click();
-    assert.equal(body.scrollTop,0);
-    assert.match(note.focused,/false/);
+    archive.dataset.reading='full';
+    press(events,true);
+    assert.match(render(j),/-market" data-more data-open data-closed/);
+    assert.doesNotMatch(render(j),/-profit" data-more data-closed/);
+    assert.equal(note.focused.selector,'.note-preview .note-toggle');
+    assert.equal(note.focused.preventScroll,false);
+    press(events,false);
+    assert.doesNotMatch(render(j),/ data-closed/);
+    archive.dataset.reading='compare';
+    press(events,true);
     assert.doesNotMatch(render(j),/ data-open/);
 });
 

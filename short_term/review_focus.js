@@ -10,11 +10,11 @@ const reviewFocus = (() => {
         return {reason,first:reason?'':canonical(f,a.name),
             other:rows.filter(t=>canonical(f,t.name)!==f.mainline).slice(0,2)};
     }
-    function badges(f,name) {
+    function badges(f,name,cycle = false) {
         if (!name) return '';
         return (f.mainline===name?'<span class="focus-label is-main">周期主线</span>':'')+
             (f.strongest===name?'<span class="focus-label is-best" title="'+
-            (f.source==='rank'?'收盘涨停池榜首':'作者选择')+'">◆ 最强题材</span>':'');
+            (f.source==='rank'?'收盘涨停池榜首':'作者选择')+'">◆ '+(cycle?'日内最强题材':'最强题材')+'</span>':'');
     }
     function identity(s,manual) {
         return s.identity ?? (s.leader || [s.name,s.code,s.code+' '+s.name].some(k=>k && manual.has(k))?'龙头':'');
@@ -33,30 +33,9 @@ const reviewFocus = (() => {
         return Boolean(name && name!==f.mainline && !alreadyRecorded &&
             (state || (name===f.strongest && f.source==='manual')));
     }
-    function controls(f,context,names,model,lock,carriers=[]) {
-        if (lock) return '<p class="focus-help">撤销周期起点将保留当日快照。提交后可重新关联周期。</p>';
-        const rec = rank(model,f);
-        const stale = f.start!==context.start || context.mainline && f.mainline!==context.mainline;
-        const options = [...new Set([f.mainline,f.strongest,...names,...model.themes.map(t=>canonical(f,t.name)),
-            ...carriers.map(name=>canonical(f,name))])]
-            .filter(Boolean).map(name=>'<option value="'+safe(name)+'"'+(f.strongest===name?' selected':'')+'>'+safe(name)+'</option>').join('');
-        const alias = f.alias ? '行情关联 · '+safe(f.alias) : '关联行情名称';
-        const settings = stale ? '<div class="focus-help">保留原周期快照 <button data-use-cycle>改用当前周期</button></div>' :
-            f.mainline ? '<details class="focus-settings"><summary>'+alias+'</summary>'+
-            '<div><input data-link-name aria-label="行情题材名" placeholder="输入行情题材名，清空可解除" list="focusMarketNames" maxlength="150" value="'+safe(f.alias)+'">'+
-            '<button data-link>应用关联</button></div><small>仅关联你指定的名称。提交前可核对影响日期。</small></details>' :
-            f.start===model.day ? '<div class="focus-setup"><input data-init-name list="dailyNames" maxlength="150" aria-label="登记周期主线" placeholder="输入周期主线"><button data-init-main>设为主线</button></div>' :
-            '<small>'+(f.start?'在周期总览登记主线后可维护前排。':'标记周期起点后可登记主线。')+'</small>';
-        const source = f.source==='rank'?'榜首推荐':f.source==='manual'?'手动选择':'未指定';
-        return '<div class="focus-bar"><div><small>周期主线'+(f.start?' · '+safe(f.start):'')+'</small>'+
-            (f.mainline?'<strong>'+safe(f.mainline)+'</strong>':'')+settings+'</div>'+
-            '<label><small>◆ 最强题材 · '+source+'</small><select data-best aria-label="最强题材"><option value="">不标记</option>'+options+'</select></label></div>'+
-            '<div class="focus-picks">'+(rec.reason?'<small>'+rec.reason+'，请手动判断</small>':
-            (f.source!=='rank'||rec.first!==f.strongest?'<button data-rank>采用榜首 · '+safe(rec.first)+'</button>':''))+
-            (rec.other.length?'<small>强势候选</small>':'')+rec.other.map(t=>'<button data-pick="'+safe(t.name)+'">'+
-                (names.includes(t.name)?'编辑 ':'＋ ')+safe(t.name)+' · '+safe(t.count)+' 涨停</button>').join('')+'</div>'+
-            '<datalist id="focusMarketNames">'+[...new Set([...model.themes.map(t=>t.name),...(model.fact.strength||[]).map(t=>t.name),...names])]
-                .map(n=>'<option value="'+safe(n)+'"></option>').join('')+'</datalist>';
+    function archiveAlias(start,mainline,day) {
+        return start === '2026-11-27' && mainline === '华为国产算力' &&
+            day >= start && day <= '2026-12-04' ? '华为概念' : '';
     }
     function stock(s={}, manual=new Set(), front=false) {
         const who = identity(s,manual);
@@ -90,5 +69,5 @@ const reviewFocus = (() => {
             '<div class="stock-rows">'+f.roster.map(s=>stock(s,new Set(),true)).join('')+'</div>';
         return panel;
     }
-    return {canonical,rank,badges,identity,create,bareDirection,controls,stock,readStock,rosterPanel};
+    return {canonical,rank,badges,identity,create,bareDirection,archiveAlias,stock,readStock,rosterPanel};
 })();

@@ -6,11 +6,11 @@ if (!D.demo && location.protocol!=='file:') {
     const observed=state.accepted??D.frames;
     const final={ready:'最终截面已核验',invalid:'最终截面校验失败',pending:'最终截面待到'}[state.final_state]||'最终截面待核验';
     const coverage=state.session==='休市'?' · 休市':state.expected_slots?' · 时段目标 '+state.expected_slots+' 帧，已核验 '+observed+' 帧':'';
-    archive.textContent=[state.mode+(state.source?' · '+state.source:''),'最近尝试 '+time(state.last_attempt),
+    archive.textContent=[state.mode+(state.source?' · '+marketLabel(state.source):''),'最近尝试 '+time(state.last_attempt),
       '最后有效 '+time(state.last_success||D.last_frame_at),'上游行情时刻 '+(state.source_time||'未提供'),
-      final+(state.final_source?' · '+state.final_source:'')+(state.final_success?' '+time(state.final_success):'')+coverage,
+      final+(state.final_source?' · '+marketLabel(state.final_source):'')+(state.final_success?' '+time(state.final_success):'')+coverage,
       state.partial_count?'分页未齐 '+state.partial_count+' 轮，最近一轮取得 '+state.last_partial_rows+' 只':'',
-      view==='result'?state.final_error:state.last_error].filter(Boolean).join('　');
+      marketLabel(view==='result'?state.final_error:state.last_error)].filter(Boolean).join('　');
   }
   async function get(part,day,signal) {
     const url=new URL(currentUrl);url.pathname=url.pathname.replace(/\/$/,'')+'/'+part;url.hash='';url.search='';

@@ -353,21 +353,35 @@ const cycleTimeline = (() => {
             }
             pendingCarrierRefresh = false;
             const strength = new Map((model.fact.strength || []).map(row => [row.name, row]));
-            const names = new Set([...strength.keys(), ...node.carriers, ...(model.calendar[model.nodeDays[0]]?.carriers || []),
-                ...model.themes.map(theme => theme.name), ...Object.keys(node.theme_states)]);
+            const main = new Map(model.themes.map((theme, i) => [theme.name, {...theme, position:i+1}]));
+            const extra = new Set([...strength.keys(), ...node.carriers, ...(model.calendar[model.nodeDays[0]]?.carriers || []),
+                ...Object.keys(node.theme_states)]);
+            for (const name of main.keys()) extra.delete(name);
+            $('carrierBasis').textContent = !main.size ? '当日主线待补' :
+                model.fact.complete ? '收盘涨停池' : '名单未全 · 暂列';
             const disabled = readOnly ? ' disabled' : '';
             const states = judgmentChoices.values('states');
-            const markup = [...names].map(name => {
-                const text = safe(name), row = strength.get(name);
+            const render = name => {
+                const text = safe(name), row = strength.get(name), theme = main.get(name);
                 const options = judgmentChoices.stateOptions(states, node.theme_states[name]);
-                return '<tr><th scope="row"><span class="strength-rank">' + safe(row?.rank || '·') + '</span>' +
-                    text + '</th><td class="strength-value">' + num(row?.strength) + '</td><td><label class="carrier-check">' +
+                const rank = theme ? '<span class="carrier-rank">' + String(theme.position).padStart(2,'0') + '</span>' :
+                    row?.rank ? '<span class="strength-rank" title="收盘强度排名">#' + safe(row.rank) + '</span>' : '';
+                const strengthNote = theme && row?.strength != null ?
+                    '<small class="carrier-strength">强度 ' + num(row.strength) + (row.rank ? ' · #' + safe(row.rank) : '') + '</small>' : '';
+                const value = theme ? '<b>' + num(theme.count) + '</b> / ' + num(theme.previous) + ' 只' : num(row?.strength);
+                return '<tr><th scope="row">' + rank + text + strengthNote +
+                    '</th><td class="strength-value">' + value + '</td><td><label class="carrier-check">' +
                     '<input type="checkbox" data-group="carriers" value="' + text + '" aria-label="' + text + '节点载体"' +
                     (node.carriers.includes(name) ? ' checked' : '') + disabled + '></label></td><td>' +
                     '<select data-state-for="' + text + '" title="' + safe(node.theme_states[name]) +
                     '" aria-label="' + text + '当日状态"' + disabled +
                     '>' + options + '</select></td></tr>';
-            }).join('');
+            };
+            const group = (names, label, metric) => names.size ?
+                '<tr class="carrier-head"><th scope="col">' + label + '</th><th scope="col">' + metric +
+                '</th><th scope="col">载体</th><th scope="col">当日状态</th></tr>' +
+                [...names.keys()].map(render).join('') : '';
+            const markup = group(main, '今日主线', '涨停 / 昨日') + group(extra, '补充题材', '收盘强度');
             if (!marketRefresh || markup !== carrierMarkup) {
                 $('themeStates').innerHTML = markup;
                 carrierMarkup = markup;

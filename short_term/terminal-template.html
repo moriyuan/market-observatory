@@ -9,7 +9,7 @@
       <div><div class="kt-market-title"><h2 id="market-title">市场概况</h2><span class="kt-snapshot">行情快照</span></div>
         <div class="kt-context"><span data-session></span><time data-asof></time><span>开盘啦</span><span data-quality></span></div>
       </div>
-      <nav class="kt-jumps" aria-label="盘中定位"><a href="#sector-strength">板块强度</a><a href="#limit-up-tape">涨停时间流</a><a href="#stock-tracking">个股追踪</a></nav>
+      <nav class="kt-jumps" aria-label="盘中定位"><a href="#sector-strength">板块</a><a href="#market-live">直播</a><a href="#ladder">梯队</a><a href="#limit-up-tape">涨停流</a><a href="#stock-tracking">个股追踪 ↓</a></nav>
     </header>
     <div class="kt-metrics" data-metrics></div>
   </section>
@@ -38,10 +38,12 @@
         <div class="kt-carriers" data-carriers></div>
       </section>
       <section class="kt-panel kt-trend-panel">
-        <header class="kt-section-head"><h3>板块日内走势</h3><span>相对昨收 · %</span></header>
-        <div class="kt-trend-tabs" data-trend-tabs></div><div class="kt-chart" data-chart></div>
+        <header class="kt-section-head"><h3>板块分时对照</h3><span title="相对昨收涨跌幅"><span class="sector-basis">相对昨收 · </span><time data-chart-time>—</time></span><button data-compare aria-pressed="true">强度前三</button><button data-open-sectors aria-haspopup="dialog" aria-controls="sector-picker">选板块</button></header>
+        <div class="kt-trend-tabs" data-trend-tabs role="group" aria-label="单看板块分时"></div>
+        <div class="kt-chart" data-chart tabindex="0" role="group" aria-label="板块分时，左右方向键查看同一分钟的涨跌幅"></div>
+        <div class="kt-sector-pool" data-sector-pool></div>
       </section>
-      <section class="kt-panel kt-ladder-panel">
+      <section id="ladder" class="kt-panel kt-ladder-panel" tabindex="-1">
         <header class="kt-section-head"><div><h3>涨停全梯队</h3><span class="kt-local-caption" data-ladder-caption></span></div><span class="kt-order">默认按涨停时间</span></header>
         <div class="kt-ladder" data-ladder tabindex="0" role="region" aria-label="涨停全梯队，可滚动查看全部个股"></div>
         <div class="kt-panel-note">点击个股查看盘口与涨停原因。</div>
@@ -70,6 +72,14 @@
   </div>
   <details class="kt-notes"><summary>数据与展示口径</summary><p data-refresh-cadence></p><p data-source-note></p><p>市场涨跌家数来自无独立交易日期的市场概况接口，按本次观测展示。情绪、梯队、板块均核验来源日期；梯队同时核验总数。当前页面为单次真实快照，不自动更新。个股角色是按连板高度与时间选出的观察候选，未判定“龙头”，时间先后也不代表因果关系。</p></details>
   <footer class="kt-footer"><span data-footer></span><a href="#market-overview">返回概况 ↑</a></footer>
+  <dialog id="sector-picker" aria-labelledby="sector-picker-title">
+    <header><h3 id="sector-picker-title">选择对照板块</h3><span data-sector-count aria-live="polite"></span></header>
+    <input type="search" data-sector-query placeholder="搜索板块名称或代码" aria-label="搜索板块名称或代码" autocomplete="off" autofocus>
+    <div data-sector-picks></div>
+    <div class="sector-list-head"><span>强度排名 · 板块</span><span>涨跌幅</span></div>
+    <div data-sector-list role="group" aria-label="可选板块"></div>
+    <footer><button data-sector-auto>恢复强度前三</button><button data-sector-cancel>取消</button><button data-sector-apply>应用</button></footer>
+  </dialog>
 </div>
 <style>
 /* OBSERVATORY_NAV_CSS */
@@ -131,7 +141,7 @@ const color=v=>v>0?'kt-up':v<0?'kt-down':'';
 const sorted=D.stocks.slice().sort((a,b)=>a.limit_timestamp-b.limit_timestamp||a.code.localeCompare(b.code));
 const counts={};D.stocks.forEach(r=>counts[r.theme]=(counts[r.theme]||0)+1);
 const carriers=Object.entries(counts).sort((a,b)=>b[1]-a[1]);
-const state={theme:'全市场',stock:D.stocks.slice().sort((a,b)=>b.boards-a.boards||a.limit_timestamp-b.limit_timestamp)[0]?.code,search:'',descending:false,trend:Object.keys(D.trends)[0]};
+const state={theme:'全市场',stock:D.stocks.slice().sort((a,b)=>b.boards-a.boards||a.limit_timestamp-b.limit_timestamp)[0]?.code,search:'',descending:false};
 const saved=globalThis.openai?.widgetState?.modelContent;
 if(saved&&D.stocks.some(s=>s.code===saved.stock))state.stock=saved.stock;
 if(saved?.date===D.date && (saved.theme==='全市场'||D.boards.some(b=>b.name===saved.theme)))state.theme=saved.theme;
@@ -144,7 +154,9 @@ function sampled(name,rows){
 function metrics(){
  if(D.noData&&!D.hasMarketData){$('[data-metrics]').innerHTML=['上涨 / 下跌','涨停 / 跌停','炸板率','情绪温度','连板高度','大幅回撤'].map(label=>`<div class="kt-metric"><span class="kt-metric-label">${label}</span><div class="kt-metric-values">—</div><span class="kt-metric-note">行情待获取</span></div>`).join('');return;}
  const m=D.market,r=D.riseFall,e=D.emotion;
- const breadth=m.SZJS/(m.SZJS+m.XDJS)*100;
+ const share=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&a>=0&&b>=0&&a+b>0?a/(a+b)*100:null;
+ const breadth=share(m.SZJS,m.XDJS);
+ const bar=(n,cls)=>Number.isFinite(n)&&n>=0&&n<=100?`<i aria-hidden="true" class="kt-meter ${cls}" style="--part:${n}%"></i>`:'';
  const rate=v=>Number.isFinite(v)?v.toFixed(2)+'%':'—';
  const all=[
   ['上涨 / 下跌',`<b class="kt-big kt-up">${nf(m.SZJS)}</b><span class="kt-divider">/</span><b class="kt-big kt-down">${nf(m.XDJS)}</b>`,`上涨占比 ${Number.isFinite(breadth)?breadth.toFixed(1)+'%':'—'}`],
@@ -154,12 +166,14 @@ function metrics(){
   ['连板高度',`<b class="kt-big">${nf(e.highest)}</b><span class="kt-divider">板</span>`,`连板股 ${D.ladderComplete?D.stocks.filter(s=>s.boards>=2).length:'—'} 只`],
   ['大幅回撤',`<b class="kt-big kt-down">${sampled('drawdowns',D.drawdowns)?D.drawdowns.length:'—'}</b><span class="kt-divider">只</span>`,`开盘啦回撤名单`]
  ];
- $('[data-metrics]').innerHTML=all.map(([label,value,note])=>`<div class="kt-metric"><span class="kt-metric-label">${label}</span><div class="kt-metric-values">${value}</div><span class="kt-metric-note">${note}</span></div>`).join('');
+ const bars=[bar(breadth,'ratio'),bar(share(r.limit_up,r.limit_down),'ratio'),bar(r.break_rate,'risk'),bar(e.temperature,'heat')];
+ $('[data-metrics]').innerHTML=all.map(([label,value,note],i)=>`<div class="kt-metric"><span class="kt-metric-label">${label}</span><div class="kt-metric-values">${value}</div><span class="kt-metric-note">${note}${bars[i]||''}</span></div>`).join('');
 }
 function renderBoards(){
  const boards=D.boards.filter(b=>b.name.toLowerCase().includes(state.search.toLowerCase()));
  $('[data-board-total]').textContent=`${boards.length} / ${D.boards.length} 个板块`;
- $('[data-boards]').innerHTML=boards.map(b=>`<tr class="${state.theme===b.name?'is-active':''}"><td><button data-theme="${esc(b.name)}"><span class="kt-rank">${String(b.rank).padStart(2,'0')}</span>${esc(b.name)}</button></td><td class="kt-gold">${nf(b.strength)}</td><td class="${color(b.change)}">${pct(b.change)}</td><td>${counts[b.name]??(D.ladderComplete?0:'—')}</td></tr>`).join('')||'<tr><td colspan="4">没有匹配的板块</td></tr>';
+ const max=Math.max(1,...D.boards.map(b=>Math.abs(b.strength)||0));
+ $('[data-boards]').innerHTML=boards.map(b=>`<tr class="${state.theme===b.name?'is-active':''}"><td><button aria-pressed="${state.theme===b.name}" data-theme="${esc(b.name)}"><span class="kt-rank">${String(b.rank).padStart(2,'0')}</span>${esc(b.name)}</button></td><td class="kt-strength ${b.strength<0?'negative':''}" style="--strength:${100*Math.abs(b.strength||0)/max}%">${nf(b.strength)}</td><td class="${color(b.change)}">${pct(b.change)}</td><td>${counts[b.name]??(D.ladderComplete?0:'—')}</td></tr>`).join('')||'<tr><td colspan="4">没有匹配的板块</td></tr>';
 }
 function renderReading(){
  const first=carriers[0],second=carriers[1];
@@ -168,22 +182,9 @@ function renderReading(){
  $('[data-reading]').textContent=`${first?.[0]||''} ${first?.[1]||0} 只、${second?.[0]||''} ${second?.[1]||0} 只涨停；最高 ${D.emotion.highest} 板。当前炸板率 ${D.riseFall.break_rate.toFixed(1)}%，观察强势个股的同时需关注分化。`;
  $('[data-carriers]').innerHTML=carriers.slice(0,4).map(([name,n])=>`<button data-theme="${esc(name)}">${esc(name)}<b>${n} 只</b></button>`).join('');
 }
-function renderTrend(){
- $('[data-trend-tabs]').innerHTML=Object.entries(D.trends).map(([code,t])=>`<button data-trend="${code}" class="${state.trend===code?'is-active':''}">${esc(D.boards.find(b=>b.code===code)?.name||code)}</button>`).join('');
- const t=D.trends[state.trend];
- if(!t?.trend?.some(row=>row[1]>0)||!(t.preclose_px>0)){$('[data-chart]').innerHTML='<div class="kt-empty">该板块的分时待获取</div>';return;}
- const values=t.trend.filter(r=>r[1]>0).map(r=>({time:r[0],v:(r[1]/t.preclose_px-1)*100}));
- const width=Math.max(280,$('[data-chart]').clientWidth||500),height=153,L=42,R=51,T=15,B=27;
- const minimum=Math.min(0,...values.map(r=>r.v)),maximum=Math.max(0,...values.map(r=>r.v));
- const pad=Math.max((maximum-minimum)*.18,.18),lo=minimum-pad,hi=maximum+pad;
- const minute=time=>{let[h,m]=time.split(':').map(Number);let n=h*60+m;return n<=690?n-570:120+n-780;};
- const x=time=>L+(minute(time)/240)*(width-L-R),y=v=>T+(hi-v)/(hi-lo)*(height-T-B);
- const last=values[values.length-1],stroke=last.v>=0?'var(--ui-up,#ff6b7b)':'var(--ui-down,#51cbb0)';
- const path=values.map((r,i)=>`${i?'L':'M'}${x(r.time).toFixed(1)} ${y(r.v).toFixed(1)}`).join(' ');
- const ticks=[lo,0,hi].filter((v,i,a)=>a.findIndex(n=>Math.abs(n-v)<.05)===i);
- const label=D.boards.find(b=>b.code===state.trend)?.name||state.trend;
- $('[data-chart]').innerHTML=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(label)}今日分时，最新涨跌幅 ${pct(last.v)}"><title>${esc(label)}真实分钟数据</title>${ticks.map(v=>`<line x1="${L}" x2="${width-R}" y1="${y(v)}" y2="${y(v)}" stroke="${v===0?'var(--ui-muted,#607179)':'var(--ui-line,#30383e)'}" stroke-width="1"/><text x="${L-7}" y="${y(v)+4}" text-anchor="end" fill="var(--ui-muted,#9ba9b2)" font-size="10">${v.toFixed(1)}%</text>`).join('')}<path d="${path}" fill="none" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/><circle cx="${x(last.time)}" cy="${y(last.v)}" r="3" fill="${stroke}"/><text x="${width-R+7}" y="${y(last.v)+4}" fill="${stroke}" font-size="11">${pct(last.v)}</text>${[['09:30',0],['11:30 / 13:00',120],['15:00',240]].map(([label,v])=>`<text x="${L+v/240*(width-L-R)}" y="${height-6}" text-anchor="${v===0?'start':v===240?'end':'middle'}" fill="var(--ui-muted,#9ba9b2)" font-size="10">${label}</text>`).join('')}${values.map(r=>`<circle cx="${x(r.time)}" cy="${y(r.v)}" r="4" fill="transparent"><title>${r.time} · ${pct(r.v)}</title></circle>`).join('')}</svg>`;
-}
+function renderTrend(){ drawSectorChart(); }
+/* INTRADAY_CHART */
+/* SECTOR_PICKER */
 function renderCore(){
  const rows=filtered().slice().sort((a,b)=>b.boards-a.boards||a.limit_timestamp-b.limit_timestamp).slice(0,8);
  $('[data-core]').innerHTML=rows.map(s=>`<tr class="${s.code===state.stock?'is-active':''}"><td><button data-stock="${s.code}">${esc(s.name)}<span>${s.code}</span></button></td><td>${s.boards}板</td><td class="${color(s.quote?.change)}">${pct(s.quote?.change)}</td><td>${money(s.quote?.amount)}</td></tr>`).join('')||'<tr><td colspan="4">本板块没有当前涨停股</td></tr>';
@@ -301,10 +302,11 @@ $('.kt-tape-markets').addEventListener('change',()=>{
 });
 root.addEventListener('click',event=>{
  const button=event.target.closest('button');if(!button||!root.contains(button))return;
- if(button.hasAttribute('data-theme')){state.theme=button.dataset.theme;const b=D.boards.find(b=>b.name===state.theme);if(b&&D.trends[b.code])state.trend=b.code;const first=filtered()[0];if(first)state.stock=first.code;render();remember();}
- if(button.hasAttribute('data-reset')){state.theme='全市场';state.search='';$('[data-board-search]').value='';render();remember();}
+ if(button.hasAttribute('data-theme')){state.theme=button.dataset.theme;if(!sectorPicker.manual())focusSector=state.theme;render();remember();}
+ if(button.hasAttribute('data-reset')){state.theme='全市场';if(!sectorPicker.manual())focusSector=null;state.search='';$('[data-board-search]').value='';render();remember();}
  if(button.hasAttribute('data-stock')){state.stock=button.dataset.stock;renderCore();renderLadder();renderTape();renderDetail();remember();}
- if(button.hasAttribute('data-trend')){state.trend=button.dataset.trend;renderTrend();}
+ if(button.hasAttribute('data-trend')){focusSector=button.dataset.trend;renderTrend();}
+ if(button.hasAttribute('data-compare')){focusSector=null;renderTrend();}
  if(button.hasAttribute('data-order')){state.descending=!state.descending;renderTape();}
  if(button.hasAttribute('data-notes')){const notes=$('.kt-notes');notes.open=!notes.open;if(notes.open)notes.scrollIntoView({behavior:'smooth',block:'nearest'});}
 });

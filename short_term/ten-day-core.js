@@ -12,9 +12,9 @@ function renderCore(){
  $('[data-core]').innerHTML=rows.map(s=>`<tr class="${s.code===state.stock?'is-active':''}"><td><button data-stock="${s.code}" title="${esc(s.theme)}"><strong>${esc(s.name)}</strong><span>${s.code}</span><span class="kt-core-labels">${[s.boards?s.boards+'板':'',s.tenRank?'10日第'+s.tenRank+'名':''].filter(Boolean).join(' · ')}</span></button></td><td class="${color(s.quote?.change)}">${pct(s.quote?.change)}</td><td class="${color(s.return_10d)}">${pct(s.return_10d)}</td><td>${money(s.quote?.amount)}</td></tr>`).join('')||'<tr><td colspan="4" class="kt-empty">当前板块暂无前排观察候选</td></tr>';
  const quoteFailed=rows.some(s=>D.sectionStatus?.['quote_'+s.code]?.ok===false);
  $('[data-core-note]').textContent=ranking?.start && ranking?.end
-  ? `${state.theme} · 合并日内前排和10日涨幅前5（含ST），重复只计一次。可在列表内向下滚动查看。${state.theme!=='全市场'?'当前按板块筛选，点击“全市场”查看全部5只。':''}10日区间 ${ranking.start.slice(5)}—${ranking.end.slice(5)}；${status&&!status.ok?'排名本轮未更新，保留':''}采集 ${ranking.observed_at?.slice(11,19)||'—'}${quoteFailed?'；部分盘口本轮未更新':''}。— 表示未取得10日涨幅。`
+  ? `${state.theme} · 10日涨幅前5（含ST） ${ranking.start.slice(5)} 至 ${ranking.end.slice(5)} · 采集 ${ranking.observed_at?.slice(11,19)||'—'}${status&&!status.ok?' · 排名未更新':''}${quoteFailed?' · 部分盘口未更新':''}`
   : `${state.theme} · 日内前排已展示；10日涨幅前5${status&&!status.ok?'获取失败，可手动重试':'待后台补充'}。`;
- $('[data-core-note]').title='区间榜未提供独立行情时间戳，采集时间不代表行情更新时间。'+(ranking?.basis||'');
+ $('[data-core-note]').title='日内前排与10日榜合并去重。切回全市场查看全部，缺值显示「—」。区间榜未提供独立行情时间戳。'+(ranking?.basis||'');
 }
 
 function renderTenDayDetail(){

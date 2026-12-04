@@ -577,7 +577,6 @@ def build_page(seed):
     template = template[:detail_start] + (ROOT/'tracking-card.js').read_text(encoding='utf-8') + '\n' + template[detail_end:]
     template = template.replace('<script>\n(()=>{', '<script>'+ (ROOT/'tracking-model.js').read_text(encoding='utf-8') + '</script>\n<script>\n(()=>{', 1)
     template = template.replace('</style>', (ROOT/'tracking-card.css').read_text(encoding='utf-8')+'\n</style>', 1)
-    template = template.replace('if(first)state.stock=first.code;', '')
     template = template.replace("state.stock=button.dataset.stock;renderCore();renderLadder();renderTape();renderDetail();remember();", "trackSelect(button.dataset.stock);")
     template = template.replace('const D=JSON.parse', 'let D=JSON.parse')
     template = template.replace('const sorted=D.stocks', 'let sorted=D.stocks')
@@ -609,7 +608,6 @@ root.addEventListener('kpl-refresh-data',event=>{
   counts={};D.stocks.forEach(r=>counts[r.theme]=(counts[r.theme]||0)+1);
   carriers=Object.entries(counts).sort((a,b)=>b[1]-a[1]);
   // REQ-036: selection belongs to the complete tracking queue, not only the limit pool.
-  if(!D.trends[state.trend])state.trend=Object.keys(D.trends)[0];
   $('[data-asof]').textContent=D.date+' '+D.capturedAt.slice(11,19);
   $('[data-session]').textContent=(D.capturedAt.slice(11,16)>='15:00'?'已收盘':'交易中')+' · 北京时间';
   $('[data-quality]').textContent=(D.ladderComplete?'涨停名单完整核验':'梯队本轮尚未完整核验')+' · '+D.boards.length+' 个板块';
@@ -626,6 +624,9 @@ root.addEventListener('kpl-refresh-data',event=>{
 metrics();renderLoss();render();''')
     # Load layout after all card styles so a single grid owns shared boundaries.
     template = template.replace('</style>', (ROOT/'terminal-layout.css').read_text(encoding='utf-8')+'\n</style>', 1)
+    template = template.replace('/* INTRADAY_CHART */', (ROOT/'intraday-chart.js').read_text(encoding='utf-8'))
+    template = template.replace('/* SECTOR_PICKER */', (ROOT/'sector-picker.js').read_text(encoding='utf-8'))
+    template = template.replace('</style>', (ROOT/'sector-picker.css').read_text(encoding='utf-8')+'\n</style>', 1)
     template = template.replace('__TODAY_DATA__', encode(seed).decode().replace('<','\\u003c'))
     # The standalone service is allowed to use same-origin APIs; the conversation fragment remains network-free.
     template = template.replace('<button data-notes>', '<span class="kt-refresh-status" data-refresh-status role="status">准备就绪</span>'

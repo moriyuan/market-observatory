@@ -278,6 +278,7 @@ def page(request: Request, day: date | None = None):
         ("REVIEW_PHASES", "review_phases.js"),
         ("REVIEW_JOURNAL", "review_journal.js"),
         ("REVIEW_OUTLOOK", "review_outlook.js"),
+        ("REVIEW_POOL_RANGE", "review_pool_range.js"),
         ("REVIEW_SCRIPT", "review.js"),
     ]:
         template = template.replace(
@@ -577,12 +578,16 @@ def pool(request: Request, day: date, revision: int | None = None):
 
 @router.post("/node-quotes")
 def refill_pool(day: date, start: date, user=Depends(owner), app=Depends(authenticated_write),
-                scope: Literal["quotes", "range", "all"] = "quotes"):
+                scope: Literal["quotes", "range", "all"] = "quotes",
+                begin: date | None = None, end: date | None = None):
     clock = now()
     if day > clock.date() or (day == clock.date() and clock.hour < 15):
         raise HTTPException(422,"只能补取已收盘的观察日")
     try:
-        return app.node_quotes.refill(user, day.isoformat(), start.isoformat(), scope=scope)
+        if (begin is None) != (end is None) or (begin and scope == "quotes"):
+            raise ValueError("请选择完整的涨幅区间")
+        interval = (begin.isoformat(), end.isoformat()) if begin else None
+        return app.node_quotes.refill(user, day.isoformat(), start.isoformat(), scope, interval)
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from exc
     except Conflict as exc:

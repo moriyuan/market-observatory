@@ -67,3 +67,76 @@ def test_failed_manual_refresh_preserves_cache_and_unrelated_quotes(client, monk
     result=client.post(url,params=params).json()
     assert any("节点区间" in warning for warning in result["warnings"])
     assert result["members"]==first
+
+
+def test_custom_range_keeps_node_pool_and_default_values(client, monkeypatch):
+    start, day = DAYS[1], DAYS[4]
+    write(client, start, {"node":{"confirmed":True,"start":True}}).raise_for_status()
+    store = client.app.state.short_term.review
+    with store.connect() as db:
+        facts = store.get(db, "facts", DAYS[0])
+        facts["stocks"] = []
+        store.put(db, "facts", DAYS[0], facts)
+    calls = []
+    def fetch(self, a, b, codes):
+        calls.append((a, b, codes))
+        return {"600111":len(calls)}
+    monkeypatch.setattr(PreviewSource, "node_returns", fetch)
+    service = client.app.state.short_term.node_quotes
+    monkeypatch.setattr(service, "CUSTOM_LIMIT", 1)
+    url = "/api/short-term/review/node-quotes"
+    params = dict(start=start, day=day, scope="range")
+    client.post(url, params=params).raise_for_status()
+    original = view(client, day)
+    assert original["rangeDays"] == DAYS[:5]
+    custom = dict(params, begin=DAYS[0], end=DAYS[2])
+    for _ in range(2):
+        r = client.post(url, params=custom).json()
+        assert r["values"] == {"600111":2,"600112":None}
+        assert (r["begin"], r["end"]) == (DAYS[0], DAYS[2])
+    assert len(calls) == 2 and calls[-1][2] == {"600111","600112"}
+    assert view(client, day)["members"] == original["members"]
+    write(client,DAYS[2],{"node":{"confirmed":True,"start":True}}).raise_for_status()
+    assert client.post(url,params=custom).status_code == 422
+    assert client.post(url,params=dict(custom,start=DAYS[2])).json()["values"]["600111"] == 3
+    assert list(service.custom) == [(DAYS[2], DAYS[0], DAYS[2])]
+
+
+def test_both_endpoints_before_node_use_the_confirmed_pool(client, monkeypatch):
+    node, day = DAYS[3:5]
+    write(client, node, {"node":{"confirmed":True,"start":True}}).raise_for_status()
+    store = client.app.state.short_term.review
+    with store.connect() as db:
+        for d in DAYS[:2]:
+            facts = store.get(db, "facts", d)
+            facts["stocks"] = []
+            store.put(db, "facts", d, facts)
+    original = view(client, day)["members"]
+    def fetch(self, begin, end, codes):
+        assert [begin,end] == DAYS[:2]
+        assert codes == {s["code"] for s in original}
+        return {"600112":-2.4}
+    monkeypatch.setattr(PreviewSource, "node_returns", fetch)
+    response = client.post("/api/short-term/review/node-quotes", params=dict(
+        start=node, day=day, begin=DAYS[0], end=DAYS[1], scope="range"))
+    response.raise_for_status()
+    assert response.json()["values"] == {"600111":None,"600112":-2.4}
+    assert view(client, day)["members"] == original
+
+
+def test_custom_rejects_invalid_intervals_and_never_uses_another_cache(client, monkeypatch):
+    write(client,DAYS[0],{"node":{"confirmed":True,"start":True}}).raise_for_status()
+    url = "/api/short-term/review/node-quotes"
+    base = dict(day=DAYS[4], start=DAYS[0], scope="range")
+    monkeypatch.setattr(PreviewSource, "node_returns", lambda *_: {"600111":-4.2})
+    client.post(url,params=base).raise_for_status()
+    for extra in [dict(begin=DAYS[0]), dict(end=DAYS[1]),
+                  dict(begin=DAYS[2],end=DAYS[1]), dict(begin=DAYS[0],end=DAYS[5]),
+                  dict(begin="2026-11-22",end=DAYS[2])]:
+        assert client.post(url,params=dict(base,**extra)).status_code == 422
+    def fail(*_):
+        raise SourceError("offline")
+    monkeypatch.setattr(PreviewSource, "node_returns", fail)
+    r = client.post(url,params=dict(base,begin=DAYS[1],end=DAYS[1])).json()
+    assert r["warnings"] and not r["values"]
+    assert client.post(url,params=base).json()["values"]["600111"] == -4.2

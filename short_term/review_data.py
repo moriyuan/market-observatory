@@ -335,6 +335,9 @@ def dashboard_data(db, owner, requested, include_track=True):
     return dict(
         day=day,
         days=days,
+        rangeDays=[r[0] for r in db.execute(
+            "SELECT day FROM sessions JOIN facts USING(day) WHERE day<=? ORDER BY day", (day,)
+        )],
         sessions=[r[0] for r in db.execute("SELECT day FROM sessions ORDER BY day")],
         previous=prev,
         next=next_day,

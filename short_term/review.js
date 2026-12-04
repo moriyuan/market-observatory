@@ -474,7 +474,7 @@ function drawTagLinks() {
     $('tagLinks').innerHTML = n.tags.map(t => '<label>' + safe(t) + ' · 关联题材／形式／龙头<input data-tag-link="' + safe(t) + '" value="' + safe(n.links[t] || '') + '"></label>').join('');
 }
 
-const refillRequests = new Map();
+let refillActive = false;
 let rangeTimer;
 function poolClosed() {
     const now = new Date().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'});
@@ -482,32 +482,36 @@ function poolClosed() {
 }
 function scheduleNodeRange() {
     clearTimeout(rangeTimer);
-    if (!data?.nodeRangePending || readOnly || !poolClosed() || refillRequests.size) return;
+    if (!data?.nodeRangePending || poolRange.current?.mode !== 'Node' || readOnly || !poolClosed() || refillActive) return;
     const model = data;
     rangeTimer = setTimeout(() => {
         const rect = $('nodePool').getBoundingClientRect();
-        if (data === model && data.nodeRangePending && !refillRequests.size &&
+        if (data === model && data.nodeRangePending && poolRange.current.mode === 'Node' && !refillActive &&
             rect.top < innerHeight && rect.bottom > 0) refillPool(true);
     },300);
 }
 new IntersectionObserver(scheduleNodeRange).observe($('nodePool'));
-function drawPool(status = '') {
-    const start = data.nodeDays[0], pending = refillRequests.get(data.day + '/' + start);
+function drawPool() {
+    const start = data.nodeDays[0], range = poolRange.render();
+    const isNode = range.mode === 'Node';
+    const members = isNode ? data.members : data.members.map(r => ({
+        ...r, return_node:range.values?.[r.code] ?? null
+    }));
     const meta = [start ? '节点日 ' + start : '尚无周期起点', '观察日 ' + data.day];
     const fields = ['change','return_node','return_10d','return_20d'];
-    const labels = ['观察日涨幅','节点区间涨幅','10日涨幅','20日涨幅'];
-    const rangeHint = start + ' → ' + data.day + ' · 开盘啦区间榜原值，复权口径未披露';
+    const labels = ['观察日涨幅',isNode ? '节点区间涨幅' : '区间涨幅','10日涨幅','20日涨幅'];
+    const rangeHint = range.begin + ' → ' + range.end + ' · 开盘啦区间榜原值，复权口径未披露';
     const closed = poolClosed();
     if (data.members.length) {
-        const count = fields.map(f => data.members.filter(r => Number.isFinite(r[f])).length);
-        meta.push('全池 ' + data.members.length + ' 只', '有报价　当日 ' + count[0] + ' · 开盘啦区间 ' + count[1] +
-            ' · 10日 ' + count[2] + ' · 20日 ' + count[3]);
+        const count = fields.map(f => members.filter(r => Number.isFinite(r[f])).length);
+        meta.push('全池 ' + data.members.length + ' 只', '有报价　当日 ' + count[0] + ' · 区间 ' + count[1] +
+            ' · 10日\u00a0' + count[2] + ' · 20日\u00a0' + count[3]);
         if (!closed) meta.push('区间待收盘归档');
     }
     if (start && !data.nodeComplete) meta.push('名单待补');
     $('poolMeta').innerHTML = meta.map(value => '<span>' + safe(value) + '</span>').join('');
     const pool = StockPoolSort.pool('node-pool', 'change');
-    const rows = pool.rows(data.members);
+    const rows = pool.rows(members);
     const empty = !start ? '确认周期起点后展示该日涨停股。' :
         data.nodeComplete ? '节点日无涨停股。' : '节点日涨停股名单待补。';
     const panel = $('nodePool'), left = panel.querySelector('.tablebox')?.scrollLeft || 0;
@@ -532,40 +536,48 @@ function drawPool(status = '') {
         });
     });
     if (left && rows.length) panel.querySelector('.tablebox').scrollLeft = left;
-    $('fillQuotes').disabled = readOnly || !closed || !data.members.length || !!pending;
-    $('poolStatus').textContent = pending === 'range' ? '正在读取开盘啦区间涨幅…' :
-        pending ? '正在核对全池观察日行情…' : status;
+    $('fillQuotes').disabled = readOnly || !closed || !data.members.length || refillActive;
+    $('poolStatus').textContent = range.queued ? '等待查询所选区间…' : range.status || '';
 }
-$('nodePool').addEventListener('stockorderchange', () => drawPool($('poolStatus').textContent));
+$('nodePool').addEventListener('stockorderchange', drawPool);
 $('fillQuotes').onclick = () => refillPool(false);
 async function refillPool(rangeOnly) {
-    const {day} = data, start = data.nodeDays[0], id = day + '/' + start, seq = loadSeq;
-    if (!start || refillRequests.has(id)) return;
+    const {day} = data, start = data.nodeDays[0], range = poolRange.current;
+    if (!start || refillActive || readOnly || !poolClosed()) return;
+    const {begin,end} = range;
     const scope = rangeOnly ? 'range' : 'all';
-    data.nodeRangePending = false;
-    refillRequests.set(id,scope);
+    const params = new URLSearchParams({day,start,scope});
+    if (range.mode === 'Node') data.nodeRangePending = false;
+    else { params.set('begin', begin); params.set('end', end); }
+    range.queued = false;
+    refillActive = true;
+    range.status = rangeOnly ? '正在读取开盘啦区间涨幅…' : '正在核对全池报价…';
     const top = () => $('nodePool').querySelector('.tablebox')?.scrollTop || 0;
     const y = top();
     drawPool();
     if (rangeOnly && y) $('nodePool').querySelector('.tablebox').scrollTop = y;
-    let status = '';
     try {
-        const r = await api('node-quotes?day=' + day + '&start=' + start + '&scope=' + scope, {});
-        if (data.day === day && data.nodeDays[0] === start && seq === loadSeq && r.day === day && r.start === start) {
-            if (rangeOnly) {
-                for (const row of data.members) row.return_node = r.values[row.code] ?? null;
-            } else data.members = r.members;
-            status = (rangeOnly ? '' : '已核对四列涨幅，缺失项显示「—」。') + r.warnings.join('。');
+        const r = await api('node-quotes?' + params, {});
+        if (range !== poolRange.current || data.day !== day || data.nodeDays[0] !== start) return;
+        if (r.day !== day || r.start !== start || r.begin !== begin || r.end !== end) {
+            throw new Error('返回的区间与所选日期不一致，请重试');
         }
-    } catch (err) { status = err.message; }
+        if (!rangeOnly) data.members = r.members;
+        if (range.mode === 'Node') {
+            for (const row of data.members) row.return_node = r.values[row.code] ?? null;
+            data.nodeRangePending = false;
+        } else range.values = r.values;
+        range.status = r.warnings.join('。') || (rangeOnly ? '' : '已核对四列涨幅，缺失项显示「—」。');
+    } catch (err) { range.status = err.message; }
     finally {
-        refillRequests.delete(id);
-        if (data.day === day && data.nodeDays[0] === start) {
+        refillActive = false;
+        if (data.day) {
             const offset = top();
-            drawPool(seq === loadSeq ? status : '');
-            if (rangeOnly && offset) $('nodePool').querySelector('.tablebox').scrollTop = offset;
+            drawPool();
+            if (offset) $('nodePool').querySelector('.tablebox')?.scrollTo({top:offset});
+            if (poolRange.current.queued) refillPool(true);
+            else if (range !== poolRange.current) scheduleNodeRange();
         }
-        if (seq !== loadSeq) scheduleNodeRange();
     }
 }
 
@@ -1147,7 +1159,7 @@ watchReviewPublication(() => loading ? null : {
         finally {signal.removeEventListener('abort',release);release();}
     } else {
         // Leave the note, revision, journal form, and open private dialogs intact.
-        for(const field of ['fact','score','series','themes','allThemes','dropped','tiers','count','previous','next','days','sessions','members','nodeDays','nodeComplete','nodeRangePending']){
+        for(const field of ['fact','score','series','themes','allThemes','dropped','tiers','count','previous','next','days','sessions','rangeDays','members','nodeDays','nodeComplete','nodeRangePending']){
             data[field]=result[field];
         }
         paintMarket(true);
@@ -1155,7 +1167,7 @@ watchReviewPublication(() => loading ? null : {
         updatePlanControls();
         const box=$('nodePool').querySelector('.tablebox');
         const poolScroll=[box?.scrollLeft || 0,box?.scrollTop || 0];
-        drawPool($('poolStatus').textContent);
+        drawPool();
         scheduleNodeRange();
         $('nodePool').querySelector('.tablebox')?.scrollTo(...poolScroll);
         drawCalendar();
@@ -1168,6 +1180,10 @@ watchReviewPublication(() => loading ? null : {
 },syncStatus);
 function scrollToReviewSection() {
     const hash = location.hash;
+    if (hash === '#poolTitle') {
+        $('poolTitle').closest('section').scrollIntoView({block:'start'});
+        return;
+    }
     if (!['#marketEvidence','#mainThemes','#dailyReview','#opportunities','#cycleTrail','#judgment','#tags','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
     updatePlanHeaderHeight();
     let section = $(hash.slice(1));

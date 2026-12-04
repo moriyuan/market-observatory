@@ -263,6 +263,26 @@ html:has(#reviewBar) { scroll-padding-top:var(--desk-nav,56px); }
 #cycleTrail .archive-bar { background:#194653; }
 
 #poolMeta { align-items:center; column-gap:12px; }
+#rangeControls { margin-bottom:10px; font-size:13px; }
+.range-bar, #rangeEditor:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; }
+#rangeControls button { font:inherit; padding:4px 9px; min-height:30px; }
+#rangeControls #rangeCustom { background:var(--ui-active); color:var(--mint); border-color:transparent; font-weight:600; }
+#rangeControls #rangeCustom:is(:hover,[aria-expanded=true]) { border-color:currentColor; }
+#rangeCustom::after { content:''; display:inline-block; width:6px; height:6px; margin:0 2px 3px 8px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); }
+#rangeCustom[aria-expanded=true]::after { transform:rotate(225deg); margin-bottom:0; }
+#rangeDates { color:var(--ui-secondary); white-space:nowrap; font-variant-numeric:tabular-nums; }
+#rangeEditor { padding:10px; margin-top:6px; border-radius:6px; background:var(--ui-raised); }
+#rangeEditor label { display:flex; align-items:center; gap:6px; margin:0; color:var(--soft); font-size:13px; }
+#rangeEditor input { font:inherit; color:var(--text); width:145px; padding:4px 6px; min-height:32px; margin:0; }
+#rangeHelp { flex-basis:100%; display:flex; flex-wrap:wrap; gap:2px 12px; color:var(--soft); }
+#rangeEditor:not([hidden]) + #rangePrior, #rangeError:empty { display:none; }
+#rangeError:not(:empty), #rangePrior { flex-basis:100%; color:var(--warm); }
+@media (max-width:600px) {
+    #rangeEditor label { flex:1 1 135px; flex-direction:column; align-items:stretch; gap:2px; }
+    #rangeEditor input { width:100%; min-width:0; }
+    #rangeEditor > div { flex-basis:100%; text-align:right; }
+}
+@media (pointer:coarse) { #rangeControls button, #rangeEditor input { min-height:40px; } }
 #poolMeta > :nth-child(-n+2) { font-weight:650; color:var(--text); }
 #poolMeta > :nth-child(2)::before { content:'→'; color:var(--soft); margin-right:12px; }
 #poolMeta > :nth-child(3) { padding:2px 7px; border-radius:4px; color:var(--mint); background:var(--ui-active); }

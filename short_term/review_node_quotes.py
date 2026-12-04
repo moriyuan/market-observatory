@@ -4,6 +4,7 @@ import json
 import os
 import math
 import sqlite3
+from collections import OrderedDict
 from concurrent.futures import Future
 from contextlib import closing
 from pathlib import Path
@@ -39,12 +40,16 @@ def refill_intervals(members, day, sessions, updates, errors):
 
 
 class NodeQuotes:
+    CUSTOM_LIMIT = 64
+
     def __init__(self, store):
         self.store = store
         self.lock = Lock()
         self.active = {}
+        self.custom = OrderedDict()
 
-    def refill(self, owner, day, start, scope="quotes"):
+    def refill(self, owner, day, start, scope="quotes", interval=None):
+        begin, end = interval or (start, day)
         with self.store.connect() as db:
             nodes = node_lookup(self.store.notes(db, owner, day), day)
             if (
@@ -59,7 +64,16 @@ class NodeQuotes:
                 )}
                 if verified != {start, day}:
                     raise ValueError("节点日或观察日未经交易日历核验")
-        key = (day, start, scope)
+                if interval:
+                    if not begin <= end <= day:
+                        raise ValueError("开始日不能晚于结束日，结束日不能晚于观察日")
+                    archived = {r[0] for r in db.execute(
+                        "SELECT day FROM sessions JOIN facts USING(day) WHERE day IN (?,?)",
+                        (begin, end)
+                    )}
+                    if archived != {begin, end}:
+                        raise ValueError("区间两端都必须是已归档交易日")
+        key = (day, start, scope, begin, end)
         with self.lock:
             pending = self.active.get(key)
             if pending is None:
@@ -71,12 +85,15 @@ class NodeQuotes:
         try:
             warnings = []
             if scope != "quotes":
-                values = self._range(day, start, warnings, refresh=scope == "all")
+                values = self._range(start, begin, end, warnings, refresh=scope == "all",
+                                     custom=(begin, end) != (start, day))
             if scope == "range":
                 result = dict(day=day, start=start, values=values, warnings=warnings)
             else:
                 result = self._fetch(day, start)
                 result["warnings"].extend(warnings)
+            if scope != "quotes":
+                result.update(begin=begin, end=end, values=values)
             self.active[key].set_result(result)
             return result
         except Exception as exc:
@@ -86,25 +103,35 @@ class NodeQuotes:
             with self.lock:
                 self.active.pop(key)
 
-    def _range(self, day, start, warnings, *, refresh):
+    def _range(self, start, begin, end, warnings, *, refresh, custom):
+        key = (start, begin, end)
         with self.store.connect() as db:
             codes = {s["code"] for s in self.store.get(db, "facts", start, {}).get("stocks", [])}
-            cached = cached_node_returns(db, start, day)
+            cached = self.custom.get(key, {}) if custom else cached_node_returns(db, start, end)
+        if custom and key in self.custom:
+            self.custom.move_to_end(key)
+        cached = {c: v for c, v in cached.items() if c in codes}
         if not codes or (not refresh and codes <= cached.keys()):
             return cached
         try:
             with closing(PreviewSource()) as source:
-                values = source.node_returns(start, day, codes)
+                values = source.node_returns(begin, end, codes)
         except (SourceError, OSError, ValueError, TypeError, KeyError, IndexError):
-            warnings.append("开盘啦节点区间暂不可用，保留已有值，可稍后补取")
+            label = "自选区间" if custom else "节点区间"
+            warnings.append(f"开盘啦{label}暂不可用，保留同区间已有值，可稍后补取")
             return cached
         # Null distinguishes an absent code from an interval never requested.
         result = {code: values.get(code) for code in codes}
+        if custom:
+            self.custom[key] = result
+            if len(self.custom) > self.CUSTOM_LIMIT:
+                self.custom.popitem(last=False)
+            return result
         with self.store.connect() as db:
             db.execute(
                 "INSERT INTO kpl_node_returns VALUES(?,?,?) "
                 "ON CONFLICT(start,day) DO UPDATE SET body=excluded.body",
-                (start, day, json.dumps(result, allow_nan=False)),
+                (start, end, json.dumps(result, allow_nan=False)),
             )
         return result
 

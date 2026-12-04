@@ -87,7 +87,23 @@
 </section>
 <section class="pool-panel" aria-labelledby="poolTitle">
   <header><h2 id="poolTitle">节点日涨停股追踪</h2><button id="fillQuotes" type="button" disabled>补取全池报价</button></header>
-  <div id="poolMeta"></div><p id="poolStatus" role="status" aria-live="polite"></p>
+  <div id="poolMeta"></div>
+  <div id="rangeControls" hidden>
+    <div class="range-bar">
+      <button type="button" id="rangeCustom" aria-controls="rangeEditor" aria-expanded="false"
+              aria-describedby="rangeDates">自选日期</button>
+      <span id="rangeDates" title="当前涨幅区间"></span>
+    </div>
+    <form id="rangeEditor" hidden novalidate>
+      <label>开始日<input id="rangeBegin" type="date" aria-describedby="rangeHelp rangeError" required></label>
+      <label>结束日<input id="rangeEnd" type="date" aria-describedby="rangeHelp rangeError" required></label>
+      <div><button type="submit" class="accent">应用</button> <button type="button" id="rangeCancel">取消</button></div>
+      <span id="rangeHelp"><span id="rangeBounds"></span><span id="rangePoolDay"></span></span>
+      <span id="rangeError" role="alert"></span>
+    </form>
+    <small id="rangePrior" hidden></small>
+  </div>
+  <p id="poolStatus" role="status" aria-live="polite"></p>
   <div id="nodePool"></div>
 </section></div>
 <dialog id="judgmentDialog" aria-label="当日判断">
@@ -182,4 +198,5 @@
 /* REVIEW_OUTLOOK */
 /* REVIEW_BOUNDARIES */
 /* REVIEW_READING */
+/* REVIEW_POOL_RANGE */
 /* REVIEW_SCRIPT */</script></body></html>

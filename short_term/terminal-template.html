@@ -38,9 +38,10 @@
         <div class="kt-carriers" data-carriers></div>
       </section>
       <section class="kt-panel kt-trend-panel">
-        <header class="kt-section-head"><h3>板块分时对照</h3><span title="相对昨收涨跌幅"><span class="sector-basis">相对昨收 · </span><time data-chart-time>—</time></span><button data-compare aria-pressed="true">强度前三</button><button data-open-sectors aria-haspopup="dialog" aria-controls="sector-picker">选板块</button></header>
-        <div class="kt-trend-tabs" data-trend-tabs role="group" aria-label="单看板块分时"></div>
-        <div class="kt-chart" data-chart tabindex="0" role="group" aria-label="板块分时，左右方向键查看同一分钟的涨跌幅"></div>
+        <header class="kt-section-head"><h3>板块分时对照</h3><span><time data-chart-time>—</time></span><button data-compare aria-pressed="true">强度前三</button><button data-open-sectors aria-haspopup="dialog" aria-controls="sector-picker">选板块</button></header>
+        <div class="kt-trend-tabs" data-trend-tabs role="group" aria-label="点板块单看，点指数显示或隐藏参考线"></div>
+        <div class="kt-chart-caption" title="开盘啦板块 · 腾讯财经指数。仅比较已完成分钟，同一分钟内的先后无法判断。"><span>较昨收 / 1 分变化（百分点）</span><button data-common-time title="定位到所有显示曲线均有报价的最近一分钟"></button></div>
+        <div class="kt-chart" data-chart tabindex="0" role="group" aria-label="指数与板块分时，左右键查看同一分钟的涨跌幅及一分钟变化"></div>
         <div class="kt-sector-pool" data-sector-pool></div>
       </section>
       <section id="ladder" class="kt-panel kt-ladder-panel" tabindex="-1">
@@ -306,6 +307,7 @@ root.addEventListener('click',event=>{
  if(button.hasAttribute('data-reset')){state.theme='全市场';if(!sectorPicker.manual())focusSector=null;state.search='';$('[data-board-search]').value='';render();remember();}
  if(button.hasAttribute('data-stock')){state.stock=button.dataset.stock;renderCore();renderLadder();renderTape();renderDetail();remember();}
  if(button.hasAttribute('data-trend')){focusSector=button.dataset.trend;renderTrend();}
+ if(button.hasAttribute('data-benchmark'))benchmarks.toggle(button.dataset.benchmark);
  if(button.hasAttribute('data-compare')){focusSector=null;renderTrend();}
  if(button.hasAttribute('data-order')){state.descending=!state.descending;renderTape();}
  if(button.hasAttribute('data-notes')){const notes=$('.kt-notes');notes.open=!notes.open;if(notes.open)notes.scrollIntoView({behavior:'smooth',block:'nearest'});}

@@ -50,22 +50,39 @@ const sectorPicker=(()=>{
   picks=selection;
   try{localStorage.setItem(storageKey,JSON.stringify(picks));}catch{}
   focusSector=chartCursor=null;
-  reset();dialog.close();renderTrend();
+  feed.reset();dialog.close();renderTrend();
  }
  $('[data-sector-apply]').onclick=()=>apply(draft);
  $('[data-sector-auto]').onclick=()=>apply([]);
 
- let day=D.date, ticket=0, key='', timer, items={}, expected=null;
+ const feed=minuteFeed('./sector-trends');
+ let day=D.date;
+ function series(){
+  if(day!==D.date){day=D.date;if(dialog.open)dialog.close();}
+  if(dialog.open && listRevision!==D.archiveRevision)options();
+  if(!picks.length)return null;
+  const presence=picks.map(p=>Number(D.boards.some(b=>b.code===p.code))).join('');
+  const read=feed.read(picks.map(p=>p.code),presence);
+  return picks.map(p=>{
+   const board=D.boards.find(b=>b.code===p.code);
+   const data=board?read(p.code,D.trends[p.code]):{points:new Map(),hint:D.boards.length?'未上榜':'待获取'};
+   return {id:p.code,name:board?.name||p.name,ink:ink(p.slot),...data};
+  });
+ }
+ return {manual:()=>picks.length>0,series};
+})();
+
+function minuteFeed(path){
+ let day=D.date, ticket=0, key='', timer, items={}, expected=null, codes=[];
  function reset(){
   ++ticket;clearTimeout(timer);day=D.date;items={};expected=null;key='';
  }
  async function update(id,attempt){
   if(id!==ticket||document.hidden)return;
-  const codes=picks.map(p=>p.code);
   let next=null;
   try {
    const send=window.observatoryWake?.write||fetch;
-   const response=await send('./sector-trends?day='+day,{
+   const response=await send(path+'?day='+day,{
     method:'POST',signal:AbortSignal.timeout(7000),
     headers:{'Content-Type':'application/json','X-Preview-Token':'__REFRESH_TOKEN__'},
     body:JSON.stringify(codes)
@@ -90,30 +107,50 @@ const sectorPicker=(()=>{
   renderTrend();
  }
  document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden && picks.length){ key='';renderTrend(); }
+  if(!document.hidden && codes.length){ key='';renderTrend(); }
  });
  const labels={absent:'未上榜',delayed:'延迟',missing:'无分时',limited:'限流',loading:'补取中',offline:'连接失败',archived:'存档'};
- function series(){
-  if(day!==D.date){reset();if(dialog.open)dialog.close();}
-  if(dialog.open && listRevision!==D.archiveRevision)options();
-  if(!picks.length)return null;
-  const revision=day+'/'+D.capturedAt.slice(0,16)+'/'+D.archiveRevision+'/'+
-   picks.map(p=>Number(D.boards.some(b=>b.code===p.code))).join('');
+ function read(selected,extra=''){
+  if(day!==D.date)reset();
+  codes=selected;
+  const revision=day+'/'+D.capturedAt.slice(0,16)+'/'+D.archiveRevision+'/'+codes.join(',')+'/'+extra;
   if(key!==revision && !document.hidden){
    key=revision;clearTimeout(timer);
    const id=++ticket;
-   timer=setTimeout(()=>update(id,0),0);
+   if(codes.length)timer=setTimeout(()=>update(id,0),0);
   }
-  return picks.map(p=>{
-   const board=D.boards.find(b=>b.code===p.code),item=items[p.code];
-   const points=sectorPoints(board && (item?.raw||D.trends[p.code]));
+  return (code,fallback)=>{
+   const item=items[code],raw=item?.raw||fallback;
+   const points=completedPoints(raw,code);
    const last=points.size?Math.max(...points.keys()):null;
    let hint=labels[item?.status||'loading']||'';
-   if(!board)hint=D.boards.length?'未上榜':'待获取';
    if(!hint && last==null)hint='无分时';
-   if(!hint && expected!=null && last<expected-1)hint='延迟';
-   return {id:p.code,name:board?.name||p.name,points,ink:ink(p.slot),last,hint};
-  });
+   if(!hint && expected!=null && last<expected)hint='延迟';
+   return {points,last,hint};
+  };
  }
- return {manual:()=>picks.length>0,series};
+ return {read,reset};
+}
+
+const benchmarks=(()=>{
+ const feed=minuteFeed('./index-trends'),key='observatory.benchmarks.v1';
+ const rows=[
+  {id:'sh000001',name:'上证指数',ink:'var(--ui-secondary)',dash:'7 4'},
+  {id:'sz399006',name:'创业板指',ink:'var(--index-gem)',dash:'3 3'}
+ ];
+ let hidden=new Set();
+ try {
+  const saved=JSON.parse(localStorage.getItem(key));
+  if(Array.isArray(saved))hidden=new Set(saved);
+ }catch{}
+ function toggle(id){
+  if(hidden.has(id))hidden.delete(id);else hidden.add(id);
+  try{localStorage.setItem(key,JSON.stringify([...hidden]));}catch{}
+  renderTrend();
+ }
+ function series(){
+  const read=feed.read(rows.filter(b=>!hidden.has(b.id)).map(b=>b.id));
+  return rows.map(b=>hidden.has(b.id)?{...b,hidden:true,points:new Map()}:{...b,...read(b.id)});
+ }
+ return {toggle,series};
 })();

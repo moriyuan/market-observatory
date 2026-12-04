@@ -58,7 +58,10 @@ class SectorCompare:
                 points[stamp] = price
         if not points:
             raise ValueError("无有效分时")
-        return {"preclose_px": close, "trend": sorted(points.items())}
+        filtered = {"preclose_px": close, "trend": sorted(points.items())}
+        if raw.get("time"):
+            filtered["time"] = raw["time"]
+        return filtered
 
     def read(self, day, codes):
         if (not 1 <= len(codes) <= 3 or len(codes) != len(set(codes))

@@ -18,6 +18,33 @@ function sectorPoints(raw) {
  }
  return new Map([...points].sort(([a],[b])=>a-b));
 }
+function completedPoints(raw,code) {
+ if(!raw)return new Map();
+ if(raw.day && String(raw.day).replaceAll('-','')!==D.date.replaceAll('-',''))return new Map();
+ let cutoff=raw.source_time;
+ if(!cutoff && /^[0-9]{10}$/.test(raw.time)){
+  cutoff=new Date((Number(raw.time)+8*3600)*1000).toISOString();
+ }
+ const status=D.sectionStatus?.['trend_'+code];
+ // For an archived or failed board refresh, the snapshot clock may be newer than the series.
+ const sampled=raw.day ? (status?.ok?status.received_at:status?.last_success_at) : null;
+ const stamps=[cutoff,sampled,D.capturedAt].filter(Boolean);
+ if(!stamps.length||stamps.some(s=>s.slice(0,10)!==D.date))return new Map();
+ const through=stamps.map(s=>s.slice(11,16)).sort()[0];
+ return new Map([...sectorPoints(raw)].filter(([i])=>sectorClock(i)<=through));
+}
+function minuteDelta(points,i) {
+ if(i===0||i===121||!points.has(i)||!points.has(i-1))return null;
+ return Number((points.get(i)-points.get(i-1)).toFixed(2));
+}
+function commonMinute(rows) {
+ if(!rows.length)return null;
+ let common=null;
+ for(const i of rows[0].points.keys()){
+  if(rows.every(s=>s.points.has(i))) common=i;
+ }
+ return common;
+}
 function sectorClock(index) {
  const m=index+(index<=120?570:659);
  return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
@@ -47,11 +74,25 @@ const chart=$('[data-chart]'), legend=$('[data-trend-tabs]');
 function drawSectorChart() {
  if (chartDay!==D.date) { chartDay=D.date; focusSector=null; chartCursor=null; }
  const bars=D.boards.slice(0,3);
- const extra=D.boards.find(b=>b.name===focusSector && D.trends[b.code]);
+ const extra=D.boards.find(b=>b.name===focusSector);
  if(extra && !bars.includes(extra)) bars.splice(2,1,extra);
  const chosen=sectorPicker.series();
- const series=chosen||bars.map((b,i)=>({id:b.name,name:b.name,points:sectorPoints(D.trends[b.code]),ink:'var(--series-'+i+')'}));
- const active=series.filter(s=>s.points.size && (!focusSector||focusSector===s.id));
+ const boards=chosen||bars.map((b,i)=>{
+  const points=completedPoints(D.trends[b.code],b.code);
+  return {id:b.name,name:b.name,points,ink:'var(--series-'+i+')',last:points.size?Math.max(...points.keys()):null,
+   hint:!points.size?'无分时':D.sectionStatus?.['trend_'+b.code]?.ok===false?'延迟':''};
+ });
+ if(focusSector&&!boards.some(s=>s.id===focusSector)){
+  boards.splice(2,1,{id:focusSector,name:focusSector,points:new Map(),ink:'var(--series-2)',hint:'无分时'});
+ }
+ const series=boards.concat(benchmarks.series());
+ const shown=series.filter(s=>s.dash?!s.hidden:!focusSector||focusSector===s.id);
+ const active=shown.filter(s=>s.points.size);
+ const common=commonMinute(shown);
+ const commonButton=$('[data-common-time]');
+ commonButton.textContent=common===null?'暂无共同时点':'最新可比 '+sectorClock(common);
+ commonButton.disabled=common===null;
+ commonButton.onclick=null;
  const scope=$('[data-sector-pool]');
  const traffic=state.theme==='全市场' ?
   '<span>涨停集中</span>'+carriers.slice(0,3).map(([name,n])=>
@@ -69,20 +110,29 @@ function drawSectorChart() {
  const key=JSON.stringify(series.map(s=>[s.id,s.name,s.ink]));
  if(legend.dataset.names!==key){
   legend.dataset.names=key;
-  legend.innerHTML=series.map(s=>'<button data-trend="'+esc(s.id)+'" style="--series:'+s.ink+'" title="单看'+esc(s.name)+'"><span>'+esc(s.name)+'</span><b></b><small></small></button>').join('');
+  legend.innerHTML=series.map(s=>'<button '+(s.dash?'data-benchmark':'data-trend')+'="'+esc(s.id)+
+   '" style="--series:'+s.ink+'" title="'+(s.dash?'腾讯财经 · 点击显示或隐藏':'开盘啦 · 单看')+
+   esc(s.name)+'"><span>'+esc(s.name)+'</span><b></b><small></small></button>').join('');
  }
  const buttons=Array.from(legend.children);
  function readout(index) {
   buttons.forEach((btn,i)=>{
    const s=series[i], value=s.points.get(index), n=btn.querySelector('b');
-   btn.setAttribute('aria-pressed',String(focusSector===s.id));
-   const late=s.last!=null && s.last<index;
-   btn.querySelector('small').textContent=(s.hint||(late?'截至':''))+
-    (s.last!=null&&(s.hint||late)?' '+sectorClock(s.last):'');
+   btn.classList.toggle('sector-muted',Boolean(!s.dash && focusSector && focusSector!==s.id));
+   btn.setAttribute('aria-pressed',String(s.dash?!s.hidden:focusSector===s.id));
+   const late=s.last!=null && s.last<index, small=btn.querySelector('small');
+   const delta=minuteDelta(s.points,index);
+   const hint=s.hidden?'已隐藏':(s.hint||(late?'截至':''))+
+     (s.last!=null&&(s.hint||late)?' '+sectorClock(s.last):'');
+   const showHint=hint && (chartCursor===null||value==null);
+   small.textContent=showHint?hint:delta==null?'—':(delta>0?'+':'')+delta.toFixed(2);
+   small.className=showHint?'':color(delta);
    n.textContent=pct(value);
    n.className=color(value);
   });
-  $('[data-chart-time]').textContent=index==null?'—':sectorClock(index);
+  const at=$('[data-chart-time]');
+  at.textContent=index==null?'—':sectorClock(index);
+  at.dataset.label=chartCursor===null?'最新':'光标';
  }
  if (!active.length) {
   chartCursor=null;
@@ -109,7 +159,7 @@ function drawSectorChart() {
  chart.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(active.map(s=>s.name).join('、'))} 相对昨收涨幅">
   ${tick.map(t=>`<line x1="${L}" x2="${R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--ui-${t?'line':'edge'})" stroke-dasharray="4 4"/><text x="${L-7}" y="${y(t)+4}" text-anchor="end">${t.toFixed(1)}%</text>`).join('')}
   ${times.filter((_,i)=>W>=400 || i%2===0).map(m=>`<text text-anchor="middle" x="${x(m)}" y="${H-5}">${end>120&&m===120?'11:30 / 13:00':sectorClock(m)}</text>`).join('')}
-  ${active.map(s=>`<path d="${sectorLine(s.points,x,y)}" fill="none" stroke="${s.ink}" stroke-width="2" stroke-linejoin="round"/>`).join('')}
+  ${active.map(s=>`<path d="${sectorLine(s.points,x,y)}" fill="none" stroke="${s.ink}" stroke-dasharray="${s.dash||'none'}" stroke-width="${s.dash?1.7:2}" stroke-linejoin="round"/>`).join('')}
   ${[...events.keys()].map(m=>`<polygon points="${x(m)-3},${B+9} ${x(m)},${B+3} ${x(m)+3},${B+9}" fill="var(--ui-up)" data-minute="${m}"/>`).join('')}
   <g data-cursor></g></svg><div class="kt-event-tip" hidden></div>`;
  const cursor=chart.querySelector('[data-cursor]');
@@ -131,6 +181,10 @@ function drawSectorChart() {
   cursor.innerHTML=(chartCursor===null?'':`<line x1="${x(m)}" x2="${x(m)}" y1="${T}" y2="${B}" stroke="var(--ui-muted)" stroke-dasharray="3 3"/>`)+
    active.filter(s=>s.points.has(m)).map(s=>`<circle cx="${x(m)}" cy="${y(s.points.get(m))}" r="3.7" fill="${s.ink}" stroke="var(--ui-panel)"/>`).join('');
  }
+ commonButton.onclick=()=>{
+  chart.focus({preventScroll:true});
+  inspect(common);
+ };
  chart.onpointermove=e=>{
   const rect=chart.getBoundingClientRect(), px=e.clientX-rect.left;
   let index=Math.round((px-L)*end/(R-L));

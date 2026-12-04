@@ -17,6 +17,7 @@ from .full_pool_quotes import FullPoolQuotes
 from .live_broadcast import BroadcastService
 from .wind_core import WindService, WindStore
 from .sector_compare import SectorCompare
+from .index_compare import IndexCompare
 
 
 class Dashboard:
@@ -29,6 +30,7 @@ class Dashboard:
         self.archive = SnapshotArchive(root / 'refresh-history.sqlite3')
         self.engine = RefreshEngine(self.archive, {})
         self.sectors = SectorCompare(self.engine)
+        self.indices = IndexCompare(self.engine)
         self.broadcast = BroadcastService(root / 'broadcast-original.sqlite3',verified_day=lambda: self.engine.verified_day)
         self.registry = WindStore(root / 'wind-core.sqlite3', root / 'recent-cores.sqlite3')
         self.recent = WindService(self.registry)
@@ -65,7 +67,7 @@ class Dashboard:
             service.stop.set()
         for thread in self.threads:
             thread.join(timeout=10)
-        for service in (self.sectors, self.broadcast, self.quotes, self.recent, self.engine):
+        for service in (self.indices, self.sectors, self.broadcast, self.quotes, self.recent, self.engine):
             service.close()
 
 
@@ -158,6 +160,15 @@ def sector_trends(day: date, codes: list[str] = Body(..., min_length=1, max_leng
                   app=Depends(authenticated_write)):
     try:
         return app.sectors.read(day.isoformat(), codes)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post('/index-trends')
+def index_trends(day: date, symbols: list[str] = Body(..., min_length=1, max_length=2),
+                 app=Depends(authenticated_write)):
+    try:
+        return app.indices.read(day.isoformat(), symbols)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

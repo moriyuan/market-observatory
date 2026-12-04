@@ -31,3 +31,26 @@ test('limit times group by minute and never exceed the plotted window',()=>{
   assert.equal(events.get(1).length,2);
   assert.equal(events.get(1)[0],stocks[1]);
 });
+
+test('a next-minute provisional label cannot outrun either clock',()=>{
+  const {completedPoints,D}=ctx;
+  D.date='2026-12-04';
+  D.capturedAt='2026-12-04T13:29:08+08:00';
+  const raw={preclose_px:100,day:'20261204',trend:[['13:28',101],['13:29',102],['13:30',103]],
+    time:Date.parse('2026-12-04T13:29:03+08:00')/1000};
+  assert.equal(completedPoints(raw).size,2);
+  D.capturedAt='2026-12-04T13:35:01+08:00';
+  assert.equal(completedPoints(raw).size,2);
+  assert.equal(completedPoints({...raw,source_time:'2026-12-04T13:28:58+08:00'}).size,1);
+  assert.equal(completedPoints({...raw,day:'20261203'}).size,0);
+});
+
+test('change is in percentage points and cannot bridge missing minutes or lunch',()=>{
+  const p=new Map([[0,1],[1,1.23],[3,2],[120,1],[121,2],[122,1.9]]);
+  const {minuteDelta,commonMinute}=ctx;
+  assert.equal(minuteDelta(p,1),0.23);
+  assert.equal(minuteDelta(p,122),-0.1);
+  for(const i of [0,2,3,121])assert.equal(minuteDelta(p,i),null);
+  assert.equal(commonMinute([{points:p},{points:new Map([[120,1],[123,2]])}]),120);
+  assert.equal(commonMinute([{points:p},{points:new Map()}]),null);
+});

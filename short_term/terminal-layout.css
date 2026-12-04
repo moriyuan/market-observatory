@@ -31,7 +31,7 @@
 #kpl-today .kt-layout {
   display:grid;
   grid-template-columns:minmax(310px,28fr) minmax(490px,45fr) minmax(300px,27fr);
-  grid-template-rows:clamp(318px,35vh,460px) clamp(412px,42vh,550px) 360px;
+  grid-template-rows:clamp(365px,38vh,480px) clamp(412px,42vh,550px) 360px;
   gap:10px;
   align-items:stretch;
   padding:0 var(--obs-gutter,14px) 14px;
@@ -112,7 +112,7 @@
 #kpl-today .rc-tabs {margin-bottom:8px}
 
 @media(max-width:1179px) and (min-width:761px) {
-  #kpl-today .kt-layout {grid-template-columns:minmax(0,9fr) minmax(0,11fr);grid-template-rows:340px 430px 475px 400px}
+  #kpl-today .kt-layout {grid-template-columns:minmax(0,9fr) minmax(0,11fr);grid-template-rows:380px 430px 475px 400px}
   #kpl-today .kt-board-panel {grid-column:1;grid-row:1}
   #kpl-today .kt-trend-panel {grid-column:2;grid-row:1}
   #kpl-today .bc-card {grid-column:1;grid-row:2}
@@ -134,7 +134,7 @@
   #kpl-today .kt-board-panel {order:1;height:370px}
   #kpl-today .kt-tape-panel {order:4;height:500px}
   #kpl-today .bc-card {order:2;height:380px}
-  #kpl-today .kt-trend-panel {order:0;height:315px}
+  #kpl-today .kt-trend-panel {order:0;height:393px}
   #kpl-today .kt-core-panel {order:5;height:570px}
   #kpl-today .kt-ladder-panel {order:3;height:500px}
   #kpl-today .kt-track-panel {order:6;height:450px}

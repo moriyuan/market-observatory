@@ -7,6 +7,47 @@
 #kpl-today .kt-trend-tabs button {grid-template-columns:12px minmax(0,1fr);align-content:start}
 #kpl-today .kt-trend-tabs small {grid-column:2;font-size:11px;--kt-ink:var(--ui-secondary)}
 #kpl-today .kt-trend-tabs small:empty {display:none}
+:root[data-appearance="light"] {--index-gem:#008077}
+:root[data-appearance="dark"] {--index-gem:#57e1cf}
+#kpl-today .kt-trend-tabs {padding:0 6px;gap:2px;overflow:visible}
+#kpl-today .kt-trend-tabs button {padding:3px 5px;gap:1px 5px;grid-template-columns:15px minmax(0,1fr)}
+#kpl-today .kt-trend-tabs b {font-size:16px}
+#kpl-today .kt-trend-tabs small {font-size:12px;line-height:1.3;overflow-wrap:anywhere}
+#kpl-today .kt-trend-tabs small.kt-up {--kt-ink:var(--ui-up)}
+#kpl-today .kt-trend-tabs small.kt-down {--kt-ink:var(--ui-down)}
+#kpl-today .kt-trend-tabs [data-benchmark]::before {
+  height:2px;background:repeating-linear-gradient(90deg,var(--series) 0 6px,transparent 6px 9px);
+}
+#kpl-today .kt-trend-tabs [data-benchmark=sz399006]::before {
+  background:repeating-linear-gradient(90deg,var(--series) 0 3px,transparent 3px 6px);
+}
+#kpl-today .kt-trend-tabs [data-benchmark][aria-pressed=false] {--kt-ink:var(--ui-muted)}
+#kpl-today .kt-trend-tabs [data-benchmark][aria-pressed=false]::before {opacity:.35}
+#kpl-today .kt-trend-tabs .sector-muted::before {background:var(--ui-edge);opacity:.45}
+#kpl-today [data-common-time] {--kt-ink:var(--ui-accent);padding:3px 5px;border-radius:4px;background:var(--ui-active)}
+#kpl-today [data-common-time]:disabled {--kt-ink:var(--ui-muted);background:none;cursor:default}
+#kpl-today [data-chart-time] {font-weight:650;--kt-ink:var(--ui-secondary)}
+@container (min-width:360px) {
+  #kpl-today [data-chart-time]::before {content:attr(data-label) " "}
+}
+#kpl-today .kt-chart-caption {
+  display:flex;align-items:center;justify-content:space-between;gap:4px;flex:none;
+  font-size:11px;--kt-ink:var(--ui-muted);padding:3px 12px 0
+}
+@container (min-width:520px) {
+  #kpl-today .kt-chart-caption>span:first-child::after {content:"　板块 开盘啦 · 指数 腾讯财经"}
+}
+@container (max-width:509px) {
+  #kpl-today .kt-trend-tabs {flex-wrap:wrap;padding:0 3px}
+  #kpl-today .kt-trend-tabs button {flex:1 0 30%;font-size:12px;padding:2px 4px;gap:1px 3px}
+  #kpl-today .kt-trend-tabs button[data-benchmark] {
+    flex:1 0 48%;grid-template-columns:15px minmax(0,1fr) auto
+  }
+  #kpl-today .kt-trend-tabs [data-benchmark] span {grid-column:2/4}
+  #kpl-today .kt-trend-tabs [data-benchmark] small {grid-column:3}
+  #kpl-today .kt-trend-tabs b {font-size:14px}
+  #kpl-today .kt-chart-caption {padding-inline:6px}
+}
 @container (max-width:410px) {
   #kpl-today .sector-basis {display:none}
   #kpl-today .kt-trend-panel header {gap:4px;padding-inline:7px}

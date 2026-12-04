@@ -29,7 +29,7 @@ const reviewJournal = (() => {
         list.replaceChildren(...ordered);
         group.querySelector('[data-journal-order]').innerHTML = stockControls(pool);
     });
-    function summary(journal, scope, node) {
+    function summary(journal, scope, node, {showTracked = false} = {}) {
         const paragraphs = Object.entries(dayFields).filter(([key]) => journal[key]).map(([key,title]) =>
             '<div class="journal-entry"><h4>' + title + '</h4><p>' +
             (reviewText.render(journal,key) || '<span class="awaiting-note">待记录</span>') + '</p></div>').join('');
@@ -58,6 +58,7 @@ const reviewJournal = (() => {
         }
         const groups = [], watch = [];
         for (const t of themes.values()) {
+            if (!showTracked && !t.groups.length) continue;
             const title = '<b>' + safe(t.name || '未关联题材') + '</b>' +
                 (t.carrier ? '<small class="daily-carrier">载体</small>' : '') +
                 (!t.name ? '' : t.conflict ? '<span class="daily-conflict">待核对 · ' + safe(t.conflict) + '</span>' :

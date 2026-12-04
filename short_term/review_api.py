@@ -1,7 +1,7 @@
 """Read-only daily facts and isolated, versioned personal workspaces."""
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 from typing import Annotated, ClassVar, Literal
@@ -498,14 +498,23 @@ def stock_choices(request: Request, day: date, q: Short = "", user=Depends(owner
     ][:30]
 
 
+def direction_key(group):
+    stocks = tuple(sorted((s.get("code") or s["name"], bool(s.get("leader"))) for s in group["stocks"]))
+    return (group["theme"], group["form"], group.get("state", ""), group["evidence"].strip(), stocks)
+
+
 def prepare_journal(db, user, ds, body, old, revision, stamp):
     value = body.model_dump(exclude={"revision", "state_additions"})
     if value["groups"]:
         attach_stock_quotes(value["groups"], day_quotes(db, ds))
     keep_formats(value, old)
     previous_groups = defaultdict(list)
+    saved_quotes = defaultdict(set)
     for group in old.get("groups", []):
         previous_groups[group["theme"], group["form"], group["evidence"]].append(group)
+        for stock in group["stocks"]:
+            if stock.get("code") and stock.get("change") is not None:
+                saved_quotes[stock["code"], stock.get("name")].add(stock["change"])
     for submitted, group in zip(body.groups, value["groups"]):
         matches = previous_groups[group["theme"], group["form"], group["evidence"]]
         previous = matches.pop(0) if matches else {}
@@ -517,6 +526,11 @@ def prepare_journal(db, user, ds, body, old, revision, stamp):
             if saved:
                 # Re-submitting an unchanged direction is not a quote refresh.
                 stock["change"] = saved.get("change")
+            elif stock["change"] is None:
+                # Editing the evidence must not erase an unambiguous quote from this day's journal.
+                quotes = saved_quotes.get((stock["code"], stock["name"]), ())
+                if len(quotes) == 1:
+                    stock["change"] = next(iter(quotes))
         keep_formats(group, previous)
         if "state" not in submitted.model_fields_set:
             group["state"] = previous.get("state", "")
@@ -533,6 +547,11 @@ def prepare_journal(db, user, ds, body, old, revision, stamp):
         return old
     if revision != body.revision:
         raise Conflict("当日日评已更新，请保留草稿并核对最新版本")
+    # Keep legacy duplicates editable, but do not allow another copy.
+    counts = Counter(map(direction_key, old.get("groups", [])))
+    for key, count in Counter(map(direction_key, value["groups"])).items():
+        if count > max(1, counts[key]):
+            raise ValueError(f"「{key[0] or key[1]}」方向重复，请移除新增项，直接编辑原方向。")
     selected = {g["state"] for g in value["groups"] if g.get("state")}
     if selected:
         additions = [s for s in body.state_additions if s in selected]

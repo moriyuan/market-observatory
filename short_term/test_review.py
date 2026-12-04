@@ -1380,6 +1380,30 @@ def test_daily_atomic_submit_and_stale_writers(client):
     assert "不应保存" not in view(client,day)["judgment_choices"]["states"]
 
 
+def test_edit_old_direction_rejects_duplicate_and_preserves_other_forms(client, monkeypatch):
+    day = DAYS[5]
+    path = "/api/short-term/review/daily?day=" + day
+    row = dict(theme="芯片", form="趋势", evidence="原判断", stocks=[dict(code="600113",leader=True)])
+    v = client.get("/api/short-term/review/data", params=dict(day=day,overview=1)).json()
+    body = dict(boundary=dict(level=0, version=v["boundary_version"]),
+                node=dict(confirmed=True), journal=dict(revision=0, groups=[row]))
+    assert client.post(path,json=body).is_success
+    body["journal"]["revision"] = 1
+    body["journal"]["groups"].append(dict(row))
+    r = client.post(path,json=body)
+    assert r.status_code == 422 and "重复" in r.text
+    assert view(client,day)["note"]["rev"] == 1
+    body["journal"]["groups"][1]["form"] = "连板"
+    row["evidence"] = "已更新"
+    row["stocks"][0]["name"] = "仅20日"
+    monkeypatch.setattr(review_api, "day_quotes", lambda *_: {})
+    assert client.post(path,json=body).is_success
+    groups = view(client,day)["note"]["journal"]["groups"]
+    assert [g["evidence"] for g in groups] == ["已更新","原判断"]
+    assert groups[0]["stocks"][0]["leader"]
+    assert groups[0]["stocks"][0]["change"] == -4
+
+
 def test_daily_preview_rolls_back_both_parts_and_choices(client):
     root = "/api/short-term/review"
     day = DAYS[5]

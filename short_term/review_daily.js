@@ -69,7 +69,8 @@ const dailyReview = (() => {
         if (!draft.ui) {
             const words = document.createElement('div');
             words.innerHTML = dailyText.editor(j,'market','盘面演绎')+dailyText.editor(j,'profit','赚钱效应体现');
-            draft.ui = {words,rows:(j.groups || []).map(group),open:new Set(),tab:'dailyNode'};
+            const rows = (j.groups || []).map(group);
+            draft.ui = {words,rows,open:new Set(rows.slice(0,1).map(r => r.dataset.theme)),tab:'dailyNode'};
         }
         ui = draft.ui;
         $('dailyWords').replaceChildren(ui.words);
@@ -103,11 +104,11 @@ const dailyReview = (() => {
             const t = themes.get(name), rows = t?.groups || [];
             const b = document.createElement('button');
             b.className = 'direction-add';
-            b.setAttribute('aria-label',name+'赚钱方向');
             if (rows.length) {
                 const expanded = ui.open.has(name);
                 b.setAttribute('aria-expanded',String(expanded));
-                b.textContent = (expanded?'▾ ':'▸ ')+rows.length+' 个方向';
+                b.textContent = (expanded?'收起':'编辑')+(rows.length>1?' · '+rows.length+' 项':'');
+                b.setAttribute('aria-label',b.textContent+' '+name+'方向');
                 b.dataset.toggleDirection = name;
                 const below = document.createElement('tr');
                 below.hidden = !expanded;
@@ -122,7 +123,8 @@ const dailyReview = (() => {
                 tr.after(below);
             } else {
                 b.dataset.direction = name;
-                b.textContent = '＋ 方向';
+                b.textContent = '＋ 新增方向';
+                b.setAttribute('aria-label','新增方向 '+name);
             }
             tr.cells[0].append(b);
             select.innerHTML = judgmentChoices.stateOptions(states,t?.state);
@@ -163,6 +165,7 @@ const dailyReview = (() => {
         if ('direction' in d) {
             const t = dailyThemes(judgmentView.node,entries()).get(d.direction);
             const field = group({theme:d.direction,state:t?.conflict ? '' : t?.state});
+            field.dataset.newDirection = '';
             ui.rows.push(field);
             ui.open.add(d.direction);
             redraw();
@@ -231,7 +234,11 @@ const dailyReview = (() => {
     });
     function collect(node) {
         const rows = entries(), themes = dailyThemes(node,rows);
-        const groups = rows.map(({row,theme,form,state}) => {
+        const groups = [];
+        for (let {row,theme,form,state} of rows) {
+            const text = dailyText.collect(row,['evidence']);
+            const inputs = [...row.querySelectorAll('[data-stock]')].filter(input => input.value.trim());
+            if ('newDirection' in row.dataset && !form && !text.evidence.trim() && !inputs.length) continue;
             if (!theme && !form) {
                 tab('dailyThemesPane');
                 throw Error('请为未关联题材的方向填写赚钱形式，或移除此方向。');
@@ -239,15 +246,14 @@ const dailyReview = (() => {
             const t = themes.get(theme);
             if (theme && !t.conflict) state = t.state;
             const stocks = [];
-            for (const input of row.querySelectorAll('[data-stock]')) {
+            for (const input of inputs) {
                 const value = input.value.trim();
-                if (!value) continue;
                 const match = /^(\d{6})(?:\s+(.+))?$/.exec(value);
                 stocks.push({code:match?.[1] || '',name:match?(match[2] || ''):value,
                     leader:input.previousElementSibling.dataset.marked==='true'});
             }
-            return {theme,form,state,stocks,...dailyText.collect(row,['evidence'])};
-        });
+            groups.push({theme,form,state,stocks,...text});
+        }
         for (const t of themes.values()) if (t.name && t.state && !t.conflict)
             node.theme_states = {...node.theme_states,[t.name]:t.state};
         return {...dailyText.collect(ui.words,['market','profit']),groups,state_additions:[]};
@@ -261,7 +267,7 @@ const dailyReview = (() => {
             if (day !== data.day || !history.open) return;
             box.innerHTML = rows.map(({rev,stamp,content:{node,journal}}) =>
                 '<details><summary>'+safe(stamp.slice(0,16).replace('T',' '))+' · 版本 '+rev+'</summary>'+
-                safe((node.tags || []).join(' · '))+reviewJournal.summary(journal,'version-'+day+'-'+rev,node)+'</details>'
+                safe((node.tags || []).join(' · '))+reviewJournal.summary(journal,'version-'+day+'-'+rev,node,{showTracked:true})+'</details>'
             ).join('') || '尚无已提交记录';
         } catch(e) { if (day === data.day) box.textContent=e.message; }
     };

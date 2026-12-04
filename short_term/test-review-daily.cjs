@@ -14,3 +14,19 @@ test('one theme, two forms, explicit historical conflicts and distinct aliases',
     groups[0].state='回流';
     assert.equal(group(n,groups).get('芯片').conflict,'');
 });
+
+test('daily and cycle summaries show only directions, history keeps tracked themes', () => {
+    const script = require('node:fs').readFileSync(__dirname + '/review_journal.js','utf8');
+    const {summary} = require('node:vm').runInNewContext(script+'\nreviewJournal',{
+        $: () => ({}), document:{addEventListener() {}}, window:{addEventListener() {}},
+        dailyThemes:group, safe: String, reviewText:{render:(obj,key) => obj[key] || ''},
+        StockPoolSort:{pool:() => ({rows:rows => rows})}
+    });
+    const n = {carriers:['华为概念'],theme_states:{华为概念:'回流',芯片:'延续'}};
+    const j = {groups:['趋势','连板'].map(form => ({theme:'华为国产算力',state:'回流',form}))};
+    const html = summary(j,'day',n);
+    assert.match(html,/华为国产算力.*回流.*趋势.*连板/);
+    assert.doesNotMatch(html,/跟踪题材|华为概念|芯片/);
+    assert.doesNotMatch(summary({},'cycle',n),/daily-watch|华为概念|芯片/);
+    assert.match(summary(j,'history',n,{showTracked:true}),/跟踪题材.*华为概念.*回流.*芯片.*延续/);
+});

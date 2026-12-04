@@ -1,7 +1,6 @@
-const reviewText = (() => {
+function createReviewText(tools,fields) {
     const names = {red:'红色', green:'绿色', blue:'蓝色', orange:'橙色', purple:'紫色'};
-    const tools = $('textTools');
-    const fields = $('journalFields');
+    const doc = () => fields.ownerDocument;
     const colors = {};
     let active, selection;
 
@@ -93,7 +92,7 @@ const reviewText = (() => {
 
     function prepare() {
         active = selection = null;
-        const style = getComputedStyle(tools);
+        const style = doc().defaultView.getComputedStyle(tools);
         for (const key of Object.keys(names)) colors[key] = style.getPropertyValue('--note-' + key).trim();
         colors[''] = style.getPropertyValue('--text').trim();
     }
@@ -107,16 +106,16 @@ const reviewText = (() => {
         }) || '';
     }
     function refresh() {
-        if (!$('journalDialog').open || tools.contains(document.activeElement)) return;
-        const field = document.activeElement.closest('[data-rich]');
-        const range = getSelection();
+        if (!fields.getClientRects().length || tools.contains(doc().activeElement)) return;
+        const field = fields.contains(doc().activeElement) ? doc().activeElement.closest('[data-rich]') : null;
+        const range = doc().getSelection();
         active = field?.contains(range.anchorNode) && field.contains(range.focusNode) ? field : null;
         selection = active && range.rangeCount ? range.getRangeAt(0).cloneRange() : null;
-        const color = active && colorName(document.queryCommandValue('foreColor'));
+        const color = active && colorName(doc().queryCommandValue('foreColor'));
         for (const button of tools.children) {
             button.disabled = !selection;
             if (button.dataset.command === 'removeFormat') continue;
-            const pressed = button.dataset.command === 'bold' ? !!active && document.queryCommandState('bold')
+            const pressed = button.dataset.command === 'bold' ? !!active && doc().queryCommandState('bold')
                 : color === button.dataset.color;
             button.setAttribute('aria-pressed', String(pressed));
         }
@@ -127,21 +126,21 @@ const reviewText = (() => {
     tools.onclick = e => {
         const button = e.target.closest('button');
         if (!button || !selection || !fields.contains(active) || fields.inert) return;
-        if (document.activeElement !== active) {
+        if (doc().activeElement !== active) {
             const previous = selection;
             active.focus({preventScroll:true});
-            getSelection().removeAllRanges();
-            getSelection().addRange(previous);
+            doc().getSelection().removeAllRanges();
+            doc().getSelection().addRange(previous);
         }
         // Native editing commands preserve the browser's undo stack.
-        document.execCommand('styleWithCSS', false, false);
-        document.execCommand(button.dataset.command || 'foreColor', false, colors[button.dataset.color]);
+        doc().execCommand('styleWithCSS', false, false);
+        doc().execCommand(button.dataset.command || 'foreColor', false, colors[button.dataset.color]);
         refresh();
     };
     fields.addEventListener('paste', e => {
         if (!e.target.closest('[data-rich]')) return;
         e.preventDefault();
-        document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+        doc().execCommand('insertText', false, e.clipboardData.getData('text/plain'));
     });
     fields.addEventListener('drop', e => {
         if (e.target.closest('[data-rich]')) e.preventDefault();
@@ -150,5 +149,7 @@ const reviewText = (() => {
         if (e.inputType.startsWith('format') && !['formatBold','formatFontColor','formatRemove'].includes(e.inputType))
             e.preventDefault();
     });
-    return {prepare, editor, render, collect};
-})();
+    return {prepare, editor, render, collect, refresh};
+}
+const reviewText = createReviewText($('textTools'),$('journalFields'));
+const dailyText = createReviewText($('dailyFormat'),$('judgmentEditor'));

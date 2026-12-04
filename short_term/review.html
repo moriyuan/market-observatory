@@ -8,14 +8,15 @@
   <h1>收盘复盘</h1>
   <nav class="review-links" aria-label="复盘页内导航">
     <a href="#marketEvidence"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>市场</a>
-    <a href="#mainThemes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h11M4 18h6"/></svg>主线</a>
-    <a href="#dailyReview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM10 4v16m3-11h5m-5 4h4"/></svg>梯队与日评</a>
+    <a href="#dailyReview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM10 4v16m3-11h5m-5 4h4"/></svg>主线与梯队</a>
     <a href="#cycleTrail"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>周期</a>
     <a href="#judgment"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v16H3zM3 10h18M8 3v4m8-4v4M8 15h3"/></svg>节点</a>
     <a href="#nextPlan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM8 8h8m-8 6 2 2 5-5"/></svg>计划</a>
     <a href="#opportunities"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h17M9 16v-5m5 5V5m5 11V9"/></svg>机会统计</a>
   </nav>
-  <div class="dates"><button id="followReview" aria-pressed="false">跟随最新</button><button id="prev" aria-label="上个交易日">‹</button><input id="day" type="date" aria-label="复盘交易日"><button id="next" aria-label="下个交易日">›</button></div>
+  <div class="dates"><button id="followReview" aria-label="跟随最新" aria-pressed="false"><span>跟随</span>最新</button><button id="prev" aria-label="上个交易日">‹</button><input id="day" type="date" aria-label="复盘交易日"><button id="next" aria-label="下个交易日">›</button>
+    <button id="openDaily" type="button" aria-haspopup="dialog" aria-controls="judgmentDialog" hidden>写复盘</button>
+  </div>
 </header>
 <div id="message" role="status" aria-live="polite"></div>
 <p id="storageStatus" role="status"></p>
@@ -37,14 +38,12 @@
   <section class="curve-card"><header><h2>市场高度</h2><a class="curve-link" data-enlarge="heightchart" target="_blank" rel="noopener" href="./review/chart?kind=height__DAY_QUERY__">新标签打开 ↗</a></header>
     <div id="heights" class="numbers"></div><a class="curve-plot" aria-label="打开市场高度大图" href="./review/chart?kind=height__DAY_QUERY__"><div id="heightchart" class="chart"></div></a><p id="leaders" class="foot"></p></section>
 </div>
-<section id="mainThemes"><header><h2>今日主线</h2><span id="themeBasis"></span></header>
-  <div id="themes"></div><p id="dropped" class="foot"></p></section>
-<div class="twocol daily-review" id="dailyReview">
-  <section><header><h2>昨日梯队去向</h2><span>晋级 / 已核验</span></header><div id="tiers"></div></section>
-  <section id="dailyJournal" class="day-reading">
-    <header><div><h2 id="dailyTitle">当日盘面与赚钱效应</h2><time id="journalDate"></time></div>
-      <button class="edit-link" id="editDaily" aria-label="编辑当日盘面与赚钱效应">编辑</button></header>
-    <div id="dailyContent" role="region" aria-labelledby="dailyTitle" tabindex="0"></div>
+<div class="twocol theme-comparison" id="dailyReview">
+  <section id="mainThemes"><header><h2>今日主线</h2><span id="themeBasis"></span></header>
+    <div class="theme-body"><div id="themes"></div><p id="dropped" class="foot"></p></div>
+  </section>
+  <section><header><h2 id="tierTitle">昨日梯队去向</h2><span>晋级 / 已核验</span></header>
+    <div id="tiers" role="region" aria-labelledby="tierTitle" tabindex="0"></div>
   </section>
 </div>
 <section id="cycleTrail" aria-labelledby="cycleTitle">
@@ -106,13 +105,17 @@
   <p id="poolStatus" role="status" aria-live="polite"></p>
   <div id="nodePool"></div>
 </section></div>
-<dialog id="judgmentDialog" aria-label="当日判断">
+<dialog id="judgmentDialog" aria-label="当日复盘">
 <div id="judgmentPanel">
-<header><h2 id="judgmentTitle"></h2><button id="beginJudgment" class="edit-link">编辑</button><button type="button" id="popoutJudgment" hidden>画中画</button><button type="button" id="closeJudgment" aria-label="关闭当日判断">×</button></header>
+<header><h2 id="judgmentTitle"></h2><button id="beginJudgment" class="edit-link">编辑</button><button type="button" id="popoutJudgment" hidden>画中画</button><button type="button" id="closeJudgment" aria-label="关闭当日复盘">×</button></header>
 <small id="judgmentArchiveHint" hidden>当日收盘行情尚未归档。</small>
-<p id="judgmentNotice" role="status"></p><div id="judgmentDetail"></div>
+<p id="judgmentNotice" role="status"></p><details id="dailyHistory"><summary>修改记录</summary><div></div></details><div id="judgmentDetail"></div>
 <div id="judgmentEditor" hidden>
-<div class="boundary-editor">
+<div class="daily-nav" role="group" aria-label="编辑分区">
+  <button data-pane="dailyNode">节点与情绪</button><button data-pane="dailyWords">盘面与效应</button><button data-pane="dailyThemesPane">题材与方向</button>
+</div>
+<div id="dailyFormat"></div>
+<div id="dailyNode" class="boundary-editor">
   <h3 id="boundaryTitle">周期节点</h3>
   <div class="boundary-tabs" role="radiogroup" aria-labelledby="boundaryTitle" aria-describedby="boundaryHint">
     <label><input type="radio" name="boundary" id="ordinaryDay"><span>普通日</span></label>
@@ -123,14 +126,23 @@
   <p id="boundaryHint" role="status"></p>
   <div class="node-heading"><h4 id="nodeTagsTitle">当日状态</h4></div>
   <div id="tags" class="pills" role="group" aria-labelledby="nodeTagsTitle"></div>
+  <details id="dailyExtra"><summary>节点关联与补充观点</summary><div id="tagLinks"></div>
+  <label>补充观点<textarea id="assessment" rows="3" placeholder="选填，原有判断依据保留在这里"></textarea></label></details>
 </div>
-<div class="judgment-body">
-  <div class="judgment-themes"><div class="node-heading"><h3 id="judgmentThemes">题材与载体</h3><small id="carrierBasis"></small></div>
+<div id="dailyWords" hidden></div>
+<div id="dailyThemesPane" hidden>
+  <datalist id="journalStockHints"></datalist><datalist id="journalForms"></datalist><datalist id="dailyNames"></datalist>
+  <div class="judgment-themes"><div class="node-heading"><h3 id="judgmentThemes">题材与赚钱方向</h3><small id="carrierBasis"></small></div>
     <table class="carrier-table" id="carriers" aria-labelledby="judgmentThemes"><tbody id="themeStates"></tbody></table>
     <p id="strengthStatus" class="foot"></p>
     <div class="inline"><input id="custom" aria-label="手动添加载体题材" placeholder="手动添加题材" maxlength="100"><button type="button" id="addCarrier">添加</button></div>
   </div>
-  <div class="judgment-notes"><h3>赚钱效应与依据</h3><div class="field-label" id="formTitle">赚钱形式</div><div id="forms" class="pills" role="group" aria-labelledby="formTitle"></div><label>龙头与代表标的<input id="lead" placeholder="代码或名称，可记录多个"></label><div id="tagLinks"></div><label>判断依据<textarea id="assessment" rows="3" placeholder="记录当日赚钱效应及判断依据"></textarea></label></div>
+  <div id="freeDirections"></div>
+  <button type="button" class="direction-add" data-direction="">＋ 不指定题材</button>
+  <details id="independent"><summary>独立形式与龙头</summary>
+    <div id="formTitle" class="field-label">未关联题材的赚钱形式</div><div id="forms" class="pills" role="group" aria-labelledby="formTitle"></div>
+    <label>其他龙头<input id="lead" maxlength="150" placeholder="多个名称用顿号分隔"></label>
+  </details>
 </div>
 <div class="judgment-submit"><small id="choiceStatus" role="status"></small><button id="cancelJudgment">取消</button><button id="confirmNode" class="accent">提交</button></div>
 </div>
@@ -182,9 +194,9 @@
   <form id="journalForm">
     <h2 id="journalTitle"></h2>
     <div id="textTools" role="group" aria-label="文字格式"></div>
-    <div class="journal-scroll"><div id="journalFields"></div><div id="journalHistory"></div></div>
+    <div class="journal-scroll"><div id="journalFields"></div></div>
     <p id="journalError" role="alert"></p>
-    <div class="actions"><button id="journalVersions" type="button">修改记录</button><button id="journalCancel" type="button">取消</button><button class="accent" id="journalSave" type="submit">保存</button></div>
+    <div class="actions"><button id="journalCancel" type="button">取消</button><button class="accent" id="journalSave" type="submit">保存</button></div>
   </form>
 </dialog>
 <script id="chartLibrary" src="./review/assets/echarts-5.6.0.min.js"></script>
@@ -197,6 +209,7 @@
 /* REVIEW_JOURNAL */
 /* REVIEW_OUTLOOK */
 /* REVIEW_BOUNDARIES */
+/* REVIEW_DAILY */
 /* REVIEW_READING */
 /* REVIEW_POOL_RANGE */
 /* REVIEW_SCRIPT */</script></body></html>

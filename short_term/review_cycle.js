@@ -35,8 +35,8 @@ const cycleTimeline = (() => {
                     t.leaders.map(([code, name]) => safe(name) + ' ' + safe(code)).join('、') + '</small></details>';
             }
         }
-        return '<li><div class="day-theme"><b>' + safe(t.name) + '</b><span>' + safe(t.state || '状态待标注') +
-            '</span></div><small>' + metrics.join(' · ') + '</small>' + leaders + '</li>';
+        return '<li><div class="day-theme"><b>' + safe(t.name) +
+            '</b></div><small>' + metrics.join(' · ') + '</small>' + leaders + '</li>';
     }
 
     function scoreCell(d, key, label, dims) {
@@ -99,12 +99,9 @@ const cycleTimeline = (() => {
             safe(d.tags.join(' · ') || '情绪待标注') + '</div>' +
             (readOnly ? '' : '<button class="edit-link" aria-label="编辑 ' + d.day + ' 的盘面记录" data-edit-journal="' + d.day + '">编辑</button>') +
             '</div><div class="day-body" tabindex="0" role="group" aria-label="' + d.day + ' 日评与题材">' +
-            reviewJournal.summary(d.journal, 'cycle-' + start + '-' + d.day) +
-            (!d.legacy_draft && d.assessment ? '<div class="journal-entry"><h4>当日判断</h4><p>' + safe(d.assessment) + '</p></div>' : '') +
-            (!d.legacy_draft && d.forms?.length ? '<small>已记录形式　' + safe(d.forms.join('、')) + '</small>' : '') +
-            '<ul class="day-themes">' +
-            (d.themes.map(themeRow).join('') || '<li class="empty">当日题材待补</li>') + '</ul>' +
-            (!d.legacy_draft && d.leaders ? '<p class="manual-leader">人工龙头　' + safe(d.leaders) + '</p>' : '') +
+            reviewJournal.summary(d.journal || {}, 'cycle-' + start + '-' + d.day, d.node || {}) +
+            '<details class="daily-more"><summary>行情参考</summary><ul class="day-themes">' +
+            (d.themes.map(themeRow).join('') || '<li class="empty">当日题材待补</li>') + '</ul></details>' +
             '</div>' + marketRows(d) + '</article></li>';
     }
 
@@ -139,16 +136,19 @@ const cycleTimeline = (() => {
         const score = event.target.closest('[data-score-day]');
         if (score) return showScore(score.dataset.scoreDay);
         const edit = event.target.closest('[data-edit-journal]');
-        if (edit) return run(() => reviewJournal.editDay(edit.dataset.editJournal))(event);
+        if (edit) {
+            history.replaceState({...history.state,cycleLeft:lane.scrollLeft},'',location.href);
+            return judgmentView.open(edit.dataset.editJournal,true);
+        }
         if (event.target.closest('details,button,.day-body') || getSelection()?.toString()) return;
         const anchor = event.target.closest('[data-cycle-day]');
         const link = anchor || event.target.closest('.cycle-stop')?.querySelector('[data-cycle-day]');
         if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         history.replaceState({...history.state, cycleLeft: lane.scrollLeft}, '', location.href);
-        if (!anchor || dirty || inFlight) {
-            event.preventDefault();
-            await run(async () => { await save(); location.assign(link.href); })(event);
-        }
+        // Open in place so other dates' unsubmitted drafts survive. Modified
+        // clicks still use the dated deep link in a separate tab.
+        event.preventDefault();
+        return judgmentView.open(link.dataset.cycleDay,true,false);
     };
     function saveView(expanded) {
         const url = new URL(location.href);
@@ -274,13 +274,11 @@ const cycleTimeline = (() => {
         if (!select || readOnly) return;
         if (select.selectedOptions[0]?.hasAttribute('data-new-state')) {
             const name = select.dataset.stateFor;
-            select.value = judgmentView.node.theme_states[name] || '';
+            cycleTimeline.editor(data,judgmentView.node);
             judgmentChoices.open('states', name);
             return;
         }
-        if (select.value) judgmentView.node.theme_states[select.dataset.stateFor] = select.value;
-        else delete judgmentView.node.theme_states[select.dataset.stateFor];
-        select.title = select.value;
+        dailyReview.setState(select.dataset.stateFor, select.value);
         refreshNode();
     };
     $('carriers').addEventListener('focusout', () => {
@@ -355,7 +353,7 @@ const cycleTimeline = (() => {
             const strength = new Map((model.fact.strength || []).map(row => [row.name, row]));
             const main = new Map(model.themes.map((theme, i) => [theme.name, {...theme, position:i+1}]));
             const extra = new Set([...strength.keys(), ...node.carriers, ...(model.calendar[model.nodeDays[0]]?.carriers || []),
-                ...Object.keys(node.theme_states)]);
+                ...Object.keys(node.theme_states),...dailyReview.names()]);
             for (const name of main.keys()) extra.delete(name);
             $('carrierBasis').textContent = !main.size ? '当日主线待补' :
                 model.fact.complete ? '收盘涨停池' : '名单未全 · 暂列';
@@ -385,6 +383,7 @@ const cycleTimeline = (() => {
             if (!marketRefresh || markup !== carrierMarkup) {
                 $('themeStates').innerHTML = markup;
                 carrierMarkup = markup;
+                dailyReview.mount(node);
             }
             $('strengthStatus').textContent = strength.size ? '' : '收盘强度榜待补，可手动添加题材。';
         }

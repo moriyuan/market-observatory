@@ -8,7 +8,7 @@ function workspace(submitted=true) {
     const items = new Map();
     function $(id) {
         if (!items.has(id)) items.set(id,{
-            value:'', addEventListener() {}, append() {},
+            value:'', addEventListener() {}, append() {}, setAttribute(name,value) { this[name]=value; },
             showModal() { this.open=true; }, close() { this.open=false; }
         });
         return items.get(id);
@@ -21,12 +21,36 @@ function workspace(submitted=true) {
             env.data={day, fact:{}, note:{...env.note, rev:9, plan:{confirmed:true},
                 published_node:submitted ? {confirmed:true,assessment:'已提交'} : {}}};
         },
-        save() { throw Error('网络中断'); }
+        dailyReview:{begin(){},leave(){},collect(){return {};}},
+        reviewJournal:{summary:(j,scope,n)=>[n.assessment,j.market,j.profit].filter(Boolean).join(' ')},
+        submitDaily() { throw Error('网络中断'); }
     };
     env.load('2026-11-27');
     const view=vm.runInNewContext(source+'\njudgmentView',env);
     return {env,view,$};
 }
+
+test('date action opens the selected review without loading a different day or losing drafts',async () => {
+    const {env,view,$}=workspace(false);
+    env.load=()=>{throw Error('unexpected reload');};
+    view.render();
+    assert.equal($('openDaily').textContent,'写复盘');
+    await $('openDaily').onclick();
+    assert.equal($('judgmentEditor').hidden,false);
+    view.changed();
+    $('closeJudgment').onclick();
+    assert.match($('openDaily')['aria-label'],/草稿/);
+    await $('openDaily').onclick();
+    $('cancelJudgment').onclick();
+    $('closeJudgment').onclick();
+    assert.doesNotMatch($('openDaily')['aria-label'],/草稿/);
+    env.data.note.journal={market:'旧日评'};
+    view.render();
+    assert.equal($('openDaily').textContent,'查看复盘');
+    await $('openDaily').onclick();
+    assert.ok($('judgmentEditor').hidden);
+    assert.match($('judgmentDetail').innerHTML,/旧日评/);
+});
 
 test('one primary, two secondaries across months, independent of daily judgments', () => {
     const {env}=workspace();

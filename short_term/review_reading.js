@@ -46,52 +46,52 @@ const judgmentView = (() => {
     const published = () => data.note.published_node?.confirmed ? data.note.published_node :
         (note.node.confirmed ? note.node : null);
 
-    function summary() {
-        const n = published();
-        const boundary = cycleBoundary.current();
-        if (!n) return '<p>' + safe(boundary.title) + '</p><p class="empty">当日判断未提交</p>';
-        const pair = (title,html) => html ? '<dt>' + title + '</dt><dd>' + html + '</dd>' : '';
-        const carriers = n.carriers || [], states = n.theme_states || {};
-        const strength = new Map((data.fact.strength || []).map(r => [r.name,r.strength]));
-        const items = [...new Set([...carriers,...Object.keys(states)])].map(name =>
-            '<span class="reading-theme"><b>' + safe(name) + '</b>' +
-            (states[name] ? ' ' + safe(states[name]) : '') +
-            (carriers.includes(name) ? '' : ' · 非载体') +
-            (strength.has(name) ? ' · 强度 ' + num(strength.get(name)) : '') + '</span>').join('');
-        const links = (n.tags || []).filter(t => n.links?.[t]).map(t => safe(t + ' · ' + n.links[t])).join('<br>');
-        const nodeText = judgmentNodeText(n.tags, boundary);
-        const short = (title,value) => value ? '<div>' + pair(title,safe(value)) + '</div>' : '';
-        const fields = pair('题材与状态',items) + pair('节点关联',links) + pair('判断依据',safe(n.assessment));
-        const nodeField = '<div>' + pair('周期节点','<span title="' + safe(boundary.title) + '">' + safe(nodeText) + '</span>') + '</div>';
-        return '<dl class="judgment-facts">' + nodeField +
-            short('赚钱形式',n.forms?.join('、')) + short('龙头与代表标的',n.leaders) + '</dl>' +
-            (fields ? '<dl class="judgment-summary">' + fields + '</dl>' : '');
+    const submitted = () => !!(published() || Object.keys(data.note.journal || {}).length);
+    const base = () => JSON.stringify([note.node,data.note.journal]);
+    function summary(scope) {
+        const n = published() || {}, boundary = cycleBoundary.current();
+        if (!submitted()) return '<p class="empty">尚未提交当日复盘，点编辑开始填写。</p>';
+        const status = '<div class="daily-mood" title="'+safe(boundary.title)+'"><small>周期节点</small> '+
+            safe(judgmentNodeText(n.tags,boundary))+'</div>';
+        const reference = (data.themes || []).map(t =>
+            '<span><b>'+safe(t.name)+'</b>　'+num(t.count)+' / '+num(t.previous)+' 只</span>').join('');
+        return status + reviewJournal.summary(data.note.journal || {},scope+'-'+data.day,n) +
+            (reference ? '<details class="daily-more"><summary>行情参考</summary><div class="daily-watch"><small>主线涨停 / 昨日</small>'+
+                reference+'</div></details>' : '');
+    }
+    function renderEntry() {
+        const button = $('openDaily');
+        const retained = drafts.has(data.day);
+        button.hidden = !data.day || readOnly && !submitted();
+        button.textContent = submitted() ? '查看复盘' : '写复盘';
+        button.setAttribute('data-draft', String(retained));
+        button.title = data.day + ' · ' + button.textContent + (retained ? ' · 有未提交草稿' : '');
+        button.setAttribute('aria-label', button.title);
     }
     function render() {
+        renderEntry();
         $('judgmentDraftHint').hidden = !drafts.has(data.day);
         $('judgmentDraftHint').textContent = data.day + ' 有未提交修改';
         if (day !== data.day || opening) return;
         $('judgmentArchiveHint').hidden = Object.keys(data.fact).length > 0;
-        $('judgmentTitle').textContent = day + ' · 当日判断';
+        $('judgmentTitle').textContent = day + ' · 当日复盘';
         $('beginJudgment').hidden = !!draft || readOnly;
+        $('dailyHistory').hidden = !submitted();
         $('judgmentEditor').hidden = !draft;
         $('judgmentDetail').hidden = !!draft;
         if (!draft) {
-            const journal = data.note.journal;
-            $('judgmentDetail').innerHTML = summary() + (journal?.market || journal?.profit
-                ? '<div class="judgment-context">' + reviewJournal.summary({
-                    market:journal.market, profit:journal.profit, formats:journal.formats
-                },'judgment') + '</div>' : '');
+            $('judgmentDetail').innerHTML = summary('judgment');
             const saved = drafts.get(day);
             const oldDraft = published() && data.note.node && !note.node.confirmed;
             $('judgmentNotice').textContent = readOnly ? '' :
                 saved && saved.boundary?.version !== data.boundary_version ? '周期档案有更新。请核对当前节点，再点编辑恢复输入。' :
-                saved && saved.base !== JSON.stringify(note.node) ? '记录有更新。请先核对，再点编辑恢复本页输入。' :
+                saved && saved.base !== base() ? '记录有更新。请先核对，再点编辑恢复本页输入。' :
                 saved || oldDraft ? '有未提交的修改，点编辑可继续填写。' : '';
         }
     }
     function leaveEditor() {
         if (choices.open) choices.close();
+        dailyReview.leave();
         draft = null;
         $('choiceStatus').textContent = '';
         $('judgmentNotice').textContent = '';
@@ -100,11 +100,16 @@ const judgmentView = (() => {
     function begin() {
         if (readOnly || draft || day !== data.day || submitting) return;
         draft = drafts.get(day) || {day, node:structuredClone(note.node),
-            additions:{states:[],forms:[]}, base:JSON.stringify(note.node)};
-        const changedBase = draft.base !== JSON.stringify(note.node);
-        draft.base = JSON.stringify(note.node);
+            additions:{states:[],forms:[]}, base:base()};
+        const changedBase = draft.base !== base();
+        draft.base = base();
         $('judgmentNotice').textContent = changedBase ? '已恢复本页输入，提交后将更新刚才查看的记录。' : '';
+        if (!changedBase && data.note.node && !note.node.confirmed &&
+            (published() || note.node.assessment || note.node.leaders || note.node.carriers?.length ||
+                note.node.forms?.length || note.node.tags?.length || Object.keys(note.node.theme_states || {}).length))
+            $('judgmentNotice').textContent = '节点部分含原有草稿，请核对后再提交。';
         render();
+        dailyReview.begin(draft);
         drawJudgmentEditor();
         if (draft.boundary && draft.boundary.version !== data.boundary_version) {
             if (!draft.boundaryEdited) delete draft.boundary;
@@ -170,6 +175,7 @@ const judgmentView = (() => {
             if (session !== current || !dialog.open || choices.open) { win.close(); return; }
             const doc = win.document;
             doc.documentElement.lang = 'zh-CN';
+            doc.addEventListener('selectionchange', dailyText.refresh);
             doc.title = $('judgmentTitle').textContent;
             for (const style of document.querySelectorAll('head style,head link[rel="stylesheet"]'))
                 doc.head.append(doc.importNode(style,true));
@@ -195,14 +201,15 @@ const judgmentView = (() => {
             win?.close();
         } finally { if (session === current) popout.disabled = false; }
     };
-    async function open(target, useCurrent = false) {
-        if (submitting) { message('当日判断正在提交，请稍后重试。'); return; }
+    async function open(target, useCurrent = false, edit = useCurrent) {
+        if (submitting) { message('当日复盘正在提交，请稍后重试。'); return; }
         const current = ++session;
         opening = true;
         leaveEditor();
         day = target;
+        $('dailyHistory').hidden = true;
         $('judgmentArchiveHint').hidden = true;
-        $('judgmentTitle').textContent = day + ' · 当日判断';
+        $('judgmentTitle').textContent = day + ' · 当日复盘';
         $('beginJudgment').hidden = $('judgmentEditor').hidden = true;
         $('judgmentDetail').hidden = false;
         $('judgmentDetail').textContent = '正在读取…';
@@ -218,7 +225,7 @@ const judgmentView = (() => {
             const retained = drafts.get(day);
             // "Mark cycle start" is an explicit edit action. Calendar and search
             // default to the last submitted judgment, even when a draft exists.
-            if ((useCurrent || !published()) && (!retained || retained.base === JSON.stringify(note.node) &&
+            if ((edit || !submitted()) && (!retained || retained.base === base() &&
                 retained.boundary?.version === data.boundary_version)) begin();
         } catch (error) {
             if (session !== current || day !== target) return;
@@ -228,6 +235,8 @@ const judgmentView = (() => {
             $('judgmentDetail').textContent = '读取失败，请关闭后重选日期。' + error.message;
         }
     }
+    // Reuse the visible date without reloading or changing follow-latest mode.
+    $('openDaily').onclick = () => data?.day && !loading && open(data.day, true, false);
     $('beginJudgment').onclick = begin;
     $('cancelJudgment').onclick = () => {
         drafts.delete(day);
@@ -238,6 +247,7 @@ const judgmentView = (() => {
         if (!draft) return;
         draft.custom = $('custom').value;
         drafts.set(day,draft);
+        renderEntry();
         $('judgmentDraftHint').hidden = false;
         $('choiceStatus').textContent = '未提交';
     }
@@ -249,10 +259,10 @@ const judgmentView = (() => {
             $('custom').focus();
             return;
         }
-        if (draft.base !== JSON.stringify(note.node)) {
+        if (draft.base !== base()) {
             leaveEditor();
             render();
-            $('judgmentNotice').textContent = '当日判断有更新，请核对后再点编辑。';
+            $('judgmentNotice').textContent = '当日复盘有更新，请核对后再点编辑。';
             return;
         }
         const edit = draft;
@@ -260,7 +270,9 @@ const judgmentView = (() => {
         submitting = editor.inert = true;
         $('choiceStatus').textContent = '提交中…';
         try {
-            await save('draft',{...edit,node:{...edit.node,confirmed:true,carriers_ready:true}});
+            const node = {...edit.node,confirmed:true,carriers_ready:true};
+            const journal = dailyReview.collect(node);
+            await submitDaily(edit,node,journal);
             drafts.delete(edit.day);
             if (edit.day === day) leaveEditor();
             if (edit.day === data.day) {
@@ -276,7 +288,7 @@ const judgmentView = (() => {
         } finally { submitting = editor.inert = false; }
     };
     return {
-        open, render, changed, visible,
+        open, render, changed, visible, summary, submitted,
         get node() { return draft?.node || note.node; },
         get additions() { return draft?.additions || {states:[],forms:[]}; },
         hasDraft: () => drafts.size > 0,

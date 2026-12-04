@@ -1,11 +1,5 @@
 const judgmentChoices = (() => {
     const nodeDialog = $('choiceDialog');
-    // Keep the journal's picker in this document if the judgment panel is in PiP.
-    const journalDialog = nodeDialog.cloneNode(true);
-    for (const el of [journalDialog,...journalDialog.querySelectorAll('[id]')]) el.id = 'journal-' + el.id;
-    journalDialog.setAttribute('aria-labelledby','journal-choiceTitle');
-    journalDialog.querySelector('input').setAttribute('aria-describedby','journal-choiceHelp journal-choiceError');
-    document.body.append(journalDialog);
     function stateOptions(states, selected) {
         const names = new Set(states);
         if (selected) names.add(selected);
@@ -29,14 +23,14 @@ const judgmentChoices = (() => {
             $('forms').append(add);
         }
     }
-    function open(kind, theme, journal = null) {
+    function open(kind, theme, apply = null) {
         if (readOnly) return;
-        const dialog = journal ? journalDialog : nodeDialog;
-        const field = id => dialog.querySelector('#' + (journal ? 'journal-' : '') + id);
+        const dialog = nodeDialog;
+        const field = id => dialog.querySelector('#' + id);
         const input = field('choiceName');
         const state = kind === 'states';
         const day = data.day;
-        const library = journal ? journal.states : values(kind);
+        const library = values(kind);
         field('choiceTitle').textContent = state ? '新增状态 · ' + theme : '新增赚钱形式';
         field('choiceLabel').textContent = state ? '状态名称' : '形式名称';
         input.placeholder = state ? '如 分歧转强' : '如 趋势加速';
@@ -65,21 +59,23 @@ const judgmentChoices = (() => {
                 input.focus();
                 return;
             }
-            if (journal) {
-                journal.apply(name);
-                dialog.close();
-                return;
-            }
             if (!existing) {
                 judgmentView.additions[kind].push(name);
             }
-            if (!selected || !existing) {
+            if (apply) {
+                apply(name);
+                drawForms();
+                refreshNode();
+                dialog.close();
+                return;
+            }
+            if (state || !selected || !existing) {
                 if (state) {
-                    n.theme_states[theme] = name;
-                    cycleTimeline.editor(data, n);
+                    dailyReview.setState(theme,name);
                 } else {
                     if (!selected) n.forms.push(name);
                     drawForms();
+                    dailyReview.formHints();
                 }
                 refreshNode();
             }

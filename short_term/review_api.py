@@ -219,6 +219,7 @@ class DescriptionEdit(FormattedText):
 
 
 class CarrierStock(Model):
+    leader: bool = False
     code: Annotated[str, Field(pattern=r"^([0-9]{6})?$")] = ""
     name: Short = ""
 
@@ -273,6 +274,7 @@ def page(request: Request, day: date | None = None):
         ("REVIEW_CYCLE", "review_cycle.js"),
         ("REVIEW_CHOICES", "review_choices.js"),
         ("REVIEW_BOUNDARIES", "review_boundaries.js"),
+        ("REVIEW_DAILY", "review_daily.js"),
         ("REVIEW_READING", "review_reading.js"),
         ("REVIEW_TEXT", "review_text.js"),
         ("REVIEW_PHASES", "review_phases.js"),
@@ -455,6 +457,21 @@ def read_journal(request: Request, day: date, user=Depends(owner)):
         )
 
 
+@router.get("/daily/history")
+def daily_history(request: Request, day: date, user=Depends(owner)):
+    versions = []
+    with request.app.state.short_term.review.connect() as db:
+        rows = db.execute("SELECT rev,stamp,body FROM notes WHERE owner=? AND day=? ORDER BY rev",
+                          (user, day.isoformat()))
+        for rev, stamp, body in rows:
+            note = json.loads(body)
+            node = note.get("published_node") or note.get("node", {})
+            content = dict(node=node if node.get("confirmed") else {}, journal=note.get("journal", {}))
+            if any(content.values()) and (not versions or content != versions[-1]["content"]):
+                versions.append(dict(rev=rev, stamp=stamp, content=content))
+    return versions[::-1]
+
+
 @router.get("/journal/history")
 def journal_history(request: Request, day: date, user=Depends(owner)):
     with request.app.state.short_term.review.connect() as db:
@@ -481,6 +498,100 @@ def stock_choices(request: Request, day: date, q: Short = "", user=Depends(owner
     ][:30]
 
 
+def prepare_journal(db, user, ds, body, old, revision, stamp):
+    value = body.model_dump(exclude={"revision", "state_additions"})
+    if value["groups"]:
+        attach_stock_quotes(value["groups"], day_quotes(db, ds))
+    keep_formats(value, old)
+    previous_groups = defaultdict(list)
+    for group in old.get("groups", []):
+        previous_groups[group["theme"], group["form"], group["evidence"]].append(group)
+    for submitted, group in zip(body.groups, value["groups"]):
+        matches = previous_groups[group["theme"], group["form"], group["evidence"]]
+        previous = matches.pop(0) if matches else {}
+        prior_stocks = {(s.get("code"), s.get("name")): s for s in previous.get("stocks", [])}
+        for stock in group["stocks"]:
+            if not stock["leader"]:
+                stock.pop("leader")
+            saved = prior_stocks.get((stock["code"], stock["name"]))
+            if saved:
+                # Re-submitting an unchanged direction is not a quote refresh.
+                stock["change"] = saved.get("change")
+        keep_formats(group, previous)
+        if "state" not in submitted.model_fields_set:
+            group["state"] = previous.get("state", "")
+        if not group["state"]:
+            group.pop("state")
+    # Older clients cannot distinguish a renamed direction from a removal.
+    if "state_additions" not in body.model_fields_set and any(
+        g.get("state") for remaining in previous_groups.values() for g in remaining
+    ) and not any("state" in g.model_fields_set for g in body.groups):
+        raise Conflict("此记录含今日状态，请刷新页面后再编辑，避免丢失状态")
+    prior = {"market": "", "profit": "", "groups": [], **old}
+    prior.pop("stamp", None)
+    if value == prior:
+        return old
+    if revision != body.revision:
+        raise Conflict("当日日评已更新，请保留草稿并核对最新版本")
+    selected = {g["state"] for g in value["groups"] if g.get("state")}
+    if selected:
+        additions = [s for s in body.state_additions if s in selected]
+        register_choices(db, user, JudgmentAdditions(states=additions))
+        if not selected.issubset(judgment_choices(db, user)["states"]):
+            raise ValueError("请先添加今日状态")
+    value["stamp"] = stamp.isoformat()
+    return value
+
+
+class DailyEdit(Model):
+    node: Node
+    journal: JournalEdit
+    boundary: NodeBoundary
+    confirm_boundary: bool = False
+    additions: JudgmentAdditions = JudgmentAdditions()
+
+
+@router.post("/daily")
+def submit_daily(day: date, body: DailyEdit, user=Depends(owner), app=Depends(authenticated_write)):
+    store, ds, stamp = app.review, day.isoformat(), now()
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if day > stamp.date() or not db.execute("SELECT 1 FROM sessions WHERE day=?", (ds,)).fetchone():
+                raise ValueError("只能为已到的交易日填写复盘")
+            record = store.notes(db, user, ds, since=ds).get(ds, {})
+            revision = record.pop("rev", 0)
+            record.pop("stamp", None)
+            if body.journal.revision != revision:
+                raise Conflict("另一处已修改，请核对最新复盘")
+            before = boundaries.checked_directory(db, user, body.boundary.version)
+            node = body.node.model_dump()
+            if not node["confirmed"] or node["start"] != (body.boundary.level == 1):
+                raise ValueError("请核对复盘日与节点层级")
+            for key in ("tags", "forms", "carriers"):
+                node[key] = list(dict.fromkeys(filter(None, node[key])))
+            save_choices(db, user, node, record.get("node", {}), body.additions)
+            journal = prepare_journal(db, user, ds, body.journal, record.get("journal", {}), revision, stamp)
+            # Leave plan, origins and opportunities exactly as last saved.
+            updated = dict(record, node=node, published_node=node, unified_daily=True)
+            if journal:
+                updated["journal"] = journal
+            if updated != record:
+                restore_plan_publication(db, user, ds, updated)
+                revision = store.write(db, user, ds, revision, updated)
+            boundaries.update_stage(db, user, ds, body.boundary)
+            if not body.confirm_boundary:
+                changes = boundaries.impact(db, before, directory(db, user), ds)
+                if changes:
+                    db.rollback()
+                    return dict(preview=changes)
+            return dict(revision=revision, node=node, journal=journal)
+        except Conflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+
 @router.post("/journal")
 def edit_journal(
     day: date, body: JournalEdit, user=Depends(owner), app=Depends(authenticated_write)
@@ -497,41 +608,13 @@ def edit_journal(
         restore_plan_publication(db, user, ds, record)
         revision = record.pop("rev", 0)
         record.pop("stamp", None)
-        value = body.model_dump(exclude={"revision", "state_additions"})
         try:
-            if value["groups"]:
-                attach_stock_quotes(value["groups"], day_quotes(db, ds))
+            if record.get("unified_daily"):
+                raise Conflict("此日已使用当日复盘，请刷新页面后统一编辑")
             old = record.get("journal", {})
-            keep_formats(value, old)
-            previous_groups = defaultdict(list)
-            for group in old.get("groups", []):
-                previous_groups[group["theme"], group["form"], group["evidence"]].append(group)
-            for submitted, group in zip(body.groups, value["groups"]):
-                matches = previous_groups[group["theme"], group["form"], group["evidence"]]
-                previous = matches.pop(0) if matches else {}
-                keep_formats(group, previous)
-                if "state" not in submitted.model_fields_set:
-                    group["state"] = previous.get("state", "")
-                if not group["state"]:
-                    group.pop("state")
-            # Older clients cannot distinguish a renamed direction from a removal.
-            if "state_additions" not in body.model_fields_set and any(
-                g.get("state") for remaining in previous_groups.values() for g in remaining
-            ) and not any("state" in g.model_fields_set for g in body.groups):
-                raise Conflict("此记录含今日状态，请刷新页面后再编辑，避免丢失状态")
-            prior = {"market": "", "profit": "", "groups": [], **old}
-            prior.pop("stamp", None)
-            if value == prior:
+            value = prepare_journal(db, user, ds, body, old, revision, stamp)
+            if value == old:
                 return dict(revision=revision, journal=old)
-            if revision != body.revision:
-                raise Conflict("当日日评已更新，请保留草稿并核对最新版本")
-            selected = {g["state"] for g in value["groups"] if g.get("state")}
-            if selected:
-                additions = [s for s in body.state_additions if s in selected]
-                register_choices(db, user, JudgmentAdditions(states=additions))
-                if not selected.issubset(judgment_choices(db, user)["states"]):
-                    raise ValueError("请先添加今日状态")
-            value["stamp"] = stamp.isoformat()
             record["journal"] = value
             return dict(
                 revision=store.write(db, user, ds, revision, record), journal=value
@@ -738,6 +821,10 @@ def save(
                     raise ValueError("请明确提交当日判断与节点层级")
                 before = boundaries.checked_directory(db, user, body.boundary.version)
             save_choices(db, user, note["node"], old.get("node", {}), body.judgment_additions)
+            if old.get("unified_daily"):
+                if body.boundary or ("node" in body.note.model_fields_set and note["node"] != old["node"]):
+                    raise Conflict("此日已使用当日复盘，请刷新页面后统一编辑")
+                note.update(node=old["node"], unified_daily=True)
             previous_plan = old.get("plan", {})
             # Preserve plan fields that the writing client did not send.
             # An explicitly empty value clears the corresponding field.

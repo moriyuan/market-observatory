@@ -6,6 +6,20 @@ from .review_cycle import cycle_track, ranked, theme_names
 from .review_store import ReviewStore, plan_publication
 
 
+def calendar_node(record):
+    node = record.get("published_node") or record.get("node", {})
+    if not node.get("confirmed") and record.get("journal"):
+        # A saved legacy journal has a calendar dot, but never publishes draft tags.
+        node = dict(confirmed=True, start=False, tags=[], carriers=[], leaders="", forms=[], links={})
+    groups = record.get("journal", {}).get("groups", [])
+    if not groups or not node.get("confirmed"):
+        return node
+    leaders = [s.get("name") or s["code"] for g in groups for s in g["stocks"] if s.get("leader")]
+    forms = [g["form"] for g in groups if g["form"]]
+    return dict(node, forms=list(dict.fromkeys([*node.get("forms", []), *forms])),
+                leaders="、".join(dict.fromkeys(filter(None, [*node.get("leaders", "").split("、"), *leaders]))))
+
+
 def quotes(fact, universe):
     rows = dict(universe.get("rows", {}))
     for s in fact.get("stocks", []):
@@ -380,6 +394,6 @@ def dashboard_data(db, owner, requested, include_track=True):
                 )
             }
             for d, record in notes.items()
-            for n in [record.get("published_node") or record.get("node", {})]
+            for n in [calendar_node(record)]
         },
     )

@@ -962,11 +962,14 @@ def test_full_chart_links_keep_review_day_and_load_without_private_workspace(cli
         assert model["day"] == model["series"][-1]["day"] == day
 
 
-def test_daily_journal_replaces_style_table_above_cycle(client):
+def test_themes_and_tiers_share_row_with_date_review_entry(client):
     page = client.get("/api/short-term/review").text
-    for name in ("dailyJournal", "journalDate", "editDaily", "dailyContent"):
+    for name in ("mainThemes", "tiers", "dailyReview", "openDaily"):
         assert page.count(f'id="{name}"') == 1
-    assert page.index('id="tiers"') < page.index('id="dailyJournal"') < page.index('id="cycleTrail"')
+    assert page.index('id="day"') < page.index('id="openDaily"') < page.index('id="marketEvidence"')
+    assert page.index('id="dailyReview"') < page.index('id="mainThemes"') < page.index('id="tiers"') < page.index('id="cycleTrail"')
+    assert 'id="dailyContent"' not in page and 'id="dailyJournal"' not in page
+    assert '主线与梯队</a>' in page and '#dailyJournal' in page
     assert 'id="styles"' not in page and "$('styles')" not in page
 
 
@@ -1343,3 +1346,66 @@ def test_journal_is_shared_across_day_and_archive(client):
         == card["journal"]
     )
     assert client.post(root + "/journal?day=" + DAYS[6], json=note).status_code == 422
+
+
+def test_daily_atomic_submit_and_stale_writers(client):
+    root = "/api/short-term/review"
+    day = DAYS[5]
+    assert write(client, day, {"plan": {"market": "独立草稿"}}).is_success
+    v = client.get(root+"/data", params=dict(day=day,overview=1)).json()
+    body = dict(boundary=dict(level=1, version=v["boundary_version"]), confirm_boundary=True,
+                node=dict(confirmed=True, start=True, carriers=["芯片"], theme_states={"芯片": "回流"}),
+                journal=dict(revision=1, market="观察", groups=[
+                    dict(theme="芯片", form="趋势", state="回流", stocks=[dict(code="600113", leader=True)])]))
+    path = root + "/daily?day=" + day
+    r = client.post(path, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["revision"] == 2
+    fresh = client.get(root+"/data", params=dict(day=day,overview=1)).json()
+    assert fresh["note"]["plan"] == v["note"]["plan"]
+    assert not fresh["note"].get("published_plan")
+    card = client.get(root+"/archive", params={"start":day}).json()["days"][0]
+    assert card["node"] == fresh["note"]["published_node"]
+    assert card["journal"]["groups"][0]["stocks"][0]["leader"]
+    assert "仅20日" in fresh["calendar"][day]["leaders"]
+    assert client.post(path, json=body).status_code == 409
+    body["boundary"]["version"] = fresh["boundary_version"]
+    body["journal"]["revision"] = 2
+    assert client.post(path, json=body).json()["revision"] == 2
+    assert client.post(root+"/journal?day="+day,json=dict(revision=2,market="旧客户端")).status_code == 409
+    body["additions"] = dict(states=["不应保存"])
+    body["journal"]["groups"][0]["stocks"] *= 2
+    assert client.post(path,json=body).status_code == 422
+    assert view(client,day)["note"]["rev"] == 2
+    assert "不应保存" not in view(client,day)["judgment_choices"]["states"]
+
+
+def test_daily_preview_rolls_back_both_parts_and_choices(client):
+    root = "/api/short-term/review"
+    day = DAYS[5]
+    endpoint = root + "/daily?day=" + day
+    version = client.get(root+"/data", params=dict(day=day, overview=True)).json()["boundary_version"]
+    body = dict(node=dict(confirmed=True, start=True, tags=["主升"]),
+                journal=dict(market="盘面", revision=0),
+                boundary=dict(level=1, version=version), additions=dict(forms=["轮动抱团"]))
+    assert client.post(endpoint, json=body).json()["preview"]
+    data = view(client, day)
+    assert not data["note"].get("rev") and "轮动抱团" not in data["judgment_choices"]["forms"]
+    assert client.post(endpoint, json=dict(body,confirm_boundary=True)).is_success
+    history = root + "/daily/history?day=" + day
+    assert len(client.get(history).json()) == 1
+    assert client.get(history, headers={"X-Review-Key":"b"*64}).json() == []
+    body["journal"]["revision"] = 1
+    assert client.post(endpoint,json=body).status_code == 409  # outdated directory
+    assert not view(client,DAYS[4])["note"].get("journal")
+    assert write(client,day,dict(plan=dict(market="草稿")),1).is_success
+    assert len(client.get(history).json()) == 1
+
+
+def test_legacy_journal_only_calendar_does_not_publish_draft_node(client):
+    day = DAYS[5]
+    assert write(client,day,dict(node=dict(tags=["退潮"],carriers=["草稿"]))).is_success
+    assert client.post("/api/short-term/review/journal?day="+day,json=dict(revision=1,market="盘面")).is_success
+    entry = view(client,day)["calendar"][day]
+    assert entry["confirmed"] and not entry["tags"] and not entry["carriers"]
+    assert not view(client,day)["note"]["node"]["confirmed"]

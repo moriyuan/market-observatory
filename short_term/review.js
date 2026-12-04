@@ -181,6 +181,7 @@ async function displayDay(result, updateUrl, ticket, signal) {
     $('followReview').setAttribute('aria-pressed',String(followLatest));
     $('reviewSyncStatus').textContent='';
     if (!data.day) {
+        $('openDaily').hidden = true;
         $('asof').textContent = '尚无收盘归档';
         return;
     }
@@ -200,11 +201,13 @@ async function displayDay(result, updateUrl, ticket, signal) {
             if (followLatest) url.searchParams.delete('day');
             else url.searchParams.set('day', data.day);
         }
-        if (changedDay) {
+        const keepCycle = judgmentView.visible() && data.archives?.some(a =>
+            a.start === url.searchParams.get('cycle') && a.start <= data.day && data.day <= a.end);
+        if (changedDay && !keepCycle) {
             url.searchParams.delete('cycle');
             url.searchParams.delete('cycleView');
         }
-        window.history.replaceState(changedDay ? {...history.state,cycleLeft:0} : history.state, '', url);
+        window.history.replaceState(changedDay && !keepCycle ? {...history.state,cycleLeft:0} : history.state, '', url);
     }
     message('');
     paint();
@@ -218,6 +221,7 @@ async function displayDay(result, updateUrl, ticket, signal) {
 async function load(day, updateUrl = true, follow = !day, discardChanges = false) {
     const ticket = ++loadSeq;
     loading = true;
+    $('openDaily').disabled = true;
     try {
         clearTimeout(timer);
         while (ticket === loadSeq) {
@@ -235,7 +239,7 @@ async function load(day, updateUrl = true, follow = !day, discardChanges = false
             return;
         }
     } finally {
-        if (ticket === loadSeq) loading = false;
+        if (ticket === loadSeq) $('openDaily').disabled = loading = false;
     }
 }
 
@@ -248,21 +252,32 @@ function changed() {
         timer = setTimeout(run(() => save()), 900);
     }
 }
-async function save(action = 'draft', edit) {
+async function submitDaily(edit,node,journal) {
+    await save(); // finish any separate plan draft before taking the shared revision
+    if (loading || edit.day !== data.day) throw Error('日期已变化，请重新选择复盘日');
+    inFlight = cycleBoundary.submit('daily?day='+edit.day, {
+        node, journal:{...journal,revision:rev}, boundary:edit.boundary, additions:edit.additions
+    }).then(r => {
+        rev = r.revision;
+        note.node = data.note.node = data.note.published_node = r.node;
+        data.note.journal = r.journal;
+    }).finally(() => inFlight=null);
+    await inFlight;
+}
+
+async function save(action = 'draft') {
     clearTimeout(timer);
     while (inFlight) await inFlight;
     if (saveConflict) throw new Error('其他页面已保存新版本，请先核对版本。');
     const confirm = action === 'confirm';
-    if (edit && (loading || edit.day !== data.day)) throw new Error('复盘日正在切换，请核对日期再提交。');
-    if ((!dirty && !confirm && !edit) || !data?.day) return;
+    if ((!dirty && !confirm) || !data?.day) return;
     const sequence = changeSeq;
     const body = {
         revision: rev,
         trade_idea_fields_version: 3,
         plan_outlook_version: 2,
         plan_mode_additions: [...pendingPlanModes],
-        judgment_additions: edit?.additions || {},
-        boundary: edit?.boundary,
+        judgment_additions: {},
         plan_action: action,
         note: structuredClone(note)
     };
@@ -270,7 +285,6 @@ async function save(action = 'draft', edit) {
         body.note.plan.target = data.next;
         body.note.plan.confirmed = true;
     }
-    if (edit?.node) body.note.node = edit.node;
     for (const list of planLists) {
         body.note.plan[list.key] = body.note.plan[list.key].filter(hasPlanText);
     }
@@ -279,10 +293,6 @@ async function save(action = 'draft', edit) {
     inFlight = cycleBoundary.submit('note?day=' + data.day, body).then(r => {
         rev = r.revision;
         for (const name of body.plan_mode_additions) pendingPlanModes.delete(name);
-        if (edit?.node) {
-            note.node = data.note.published_node = edit.node;
-            for (const kind of ['states','forms']) data.judgment_choices[kind].push(...edit.additions[kind]);
-        }
         dirty = sequence !== changeSeq;
         failedSave = null;
         $('retryPlanSave').hidden = true;
@@ -297,10 +307,6 @@ async function save(action = 'draft', edit) {
         $('saveStatus').textContent = dirty ? '待保存' : '已保存';
         updatePlanControls();
     }).catch(e => {
-        if (edit && !dirty) {
-            $('saveStatus').textContent = '';
-            throw e;
-        }
         dirty = true;
         failedSave = action;
         saveConflict = e.status === 409;
@@ -381,17 +387,13 @@ function paintMarket(keepTiers=false) {
 function paint() {
     paintMarket();
     cycleTimeline.draw(data);
-    const changedDay = $('journalDate').dateTime !== data.day;
-    $('journalDate').textContent = $('journalDate').dateTime = data.day;
-    $('calendarAction').textContent = readOnly ? '点日期查看当日判断' : '点日期查看或填写当日判断';
-    $('dailyContent').innerHTML = reviewJournal.summary(data.note.journal || {}, 'daily-' + data.day);
-    if (changedDay) $('dailyContent').scrollTop = 0;
+    $('calendarAction').textContent = readOnly ? '点日期查看当日复盘' : '点日期查看或填写当日复盘';
     drawCalendar();
     findCalendar();
     drawEditor();
     drawTrades();
     if (readOnly) for (const el of document.querySelectorAll(
-        '#markCycle,#editDaily,#start,#custom,#addCarrier,#lead,#assessment,#confirmNode,#newTrade,' +
+        '#markCycle,#start,#custom,#addCarrier,#lead,#assessment,#confirmNode,#newTrade,' +
         '#editPlan,#confirmPlan,#planOpportunity,#tags input,#forms input,#carriers input,#themeStates select,#plan textarea'
     )) el.disabled=true;
 }
@@ -416,7 +418,7 @@ function drawCalendar() {
         if (cycle) words.unshift(node.title);
         if (entry) words.push('已确认');
         if (cycle) words.unshift('所属周期 ' + cycle.start + (cycle.end ? ' 至 ' + cycle.end : ' 起'));
-        words.unshift(d, available ? (entry || readOnly ? '查看当日判断' : '填写当日判断') : (d > today ? '日期未到' : '无可核验交易日记录'));
+        words.unshift(d, available ? (entry || readOnly ? '查看当日复盘' : '填写当日复盘') : (d > today ? '日期未到' : '无可核验交易日记录'));
         cells.push('<button data-day="' + d + '" class="' + (start ? 'node ' : '') + (d === data.day ? 'today' : '') + '"' +
             (cycle ? ' style="--cycle-bg:' + cycle.tone + '" data-cycle-start="' + safe(cycle.start) + '"' : '') +
             (d === data.day ? ' aria-current="date"' : '') + (available ? '' : ' disabled') +
@@ -1180,11 +1182,18 @@ watchReviewPublication(() => loading ? null : {
 },syncStatus);
 function scrollToReviewSection() {
     const hash = location.hash;
+    if (hash === '#dailyJournal') {
+        // Old bookmarks and day-card links point to the removed journal card.
+        if (!data?.day || loading) return;
+        history.replaceState(history.state, '', '#dailyReview');
+        $('dailyReview').scrollIntoView({block:'start'});
+        return judgmentView.open(data.day, true, false);
+    }
     if (hash === '#poolTitle') {
         $('poolTitle').closest('section').scrollIntoView({block:'start'});
         return;
     }
-    if (!['#marketEvidence','#mainThemes','#dailyReview','#opportunities','#cycleTrail','#judgment','#tags','#dailyJournal','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
+    if (!['#marketEvidence','#mainThemes','#dailyReview','#opportunities','#cycleTrail','#judgment','#tags','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
     updatePlanHeaderHeight();
     let section = $(hash.slice(1));
     if (hash === '#tags') section = $('judgment');

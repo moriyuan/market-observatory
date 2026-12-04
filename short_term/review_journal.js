@@ -1,8 +1,7 @@
 const reviewJournal = (() => {
     const dialog = $('journalDialog');
     const fields = $('journalFields');
-    let states = [], addedStates = new Set();
-    let target, revision, changed = false, saving = false, suggestTimer, searchTicket = 0, editTicket = 0;
+    let target, revision, changed = false, saving = false, editTicket = 0;
     const cycleFields = {mainline:'周期主线', leaders:'周期龙头', height:'周期高度', description:'周期描述'};
     const dayFields = {market:'盘面演绎', profit:'赚钱效应体现'};
 
@@ -30,39 +29,53 @@ const reviewJournal = (() => {
         list.replaceChildren(...ordered);
         group.querySelector('[data-journal-order]').innerHTML = stockControls(pool);
     });
-    function summary(journal = {}, scope) {
-        const paragraphs = Object.entries(dayFields).map(([key,title]) =>
+    function summary(journal, scope, node) {
+        const paragraphs = Object.entries(dayFields).filter(([key]) => journal[key]).map(([key,title]) =>
             '<div class="journal-entry"><h4>' + title + '</h4><p>' +
             (reviewText.render(journal,key) || '<span class="awaiting-note">待记录</span>') + '</p></div>').join('');
-        const groups = (journal.groups || []).map((g,index) => {
-            const pool = StockPoolSort.pool(scope + '-group-' + index);
+        const themes = dailyThemes(node,journal.groups || []);
+        const leaders = new Set((node.leaders || '').split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean));
+        const extra = new Set(leaders);
+        function star(s) {
+            const names = [s.name,s.code,[s.code,s.name].join(' ')];
+            for (const key of names) extra.delete(key);
+            return s.leader || names.some(x => leaders.has(x)) ? '<b class="leader-mark" title="龙头" aria-label="龙头">★ </b>' : '';
+        }
+        let index = 0;
+        function direction(g) {
+            const pool = StockPoolSort.pool(scope + '-group-' + index++);
             const stocks = (g.stocks || []).map((s,i) => ({...s, index:i}));
             const controls = stocks.length ? stockControls(pool) : '';
-            return '<li data-journal-group><b>' + safe([g.theme,g.form].filter(Boolean).join(' · ')) +
-                '</b> ' + (g.state ? '<span class="profit-state" title="今日状态">' + safe(g.state) + '</span> ' : '') +
+            return '<div class="daily-form" data-journal-group><b>' + safe(g.form) + '</b> ' +
+                (!g.theme && g.state ? '<span class="profit-state">'+safe(g.state)+'</span> ' : '') +
                 '<span data-journal-order>' + controls + '</span><p>' + reviewText.render(g,'evidence') + '</p><div data-journal-stocks>' +
                 pool.rows(stocks).map(s => '<span class="carrier-stock" data-index="' + s.index + '" data-code="' + safe(s.code || '') +
-                    '" data-change="' + (Number.isFinite(s.change) ? s.change : '') + '">' + safe(s.name || '名称待补') +
+                    '" data-change="' + (Number.isFinite(s.change) ? s.change : '') + '">' + star(s) + safe(s.name || '名称待补') +
                     ' <small>' + safe(s.code || '代码待核') + '</small>　' +
                     '<span class="' + cycleDirectionClass(s.change) + '">' +
                     (s.change == null ? '涨幅待补' : (s.change > 0 ? '+' : '') + pct(s.change)) + '</span></span>').join('') +
-                '</div></li>';
-        }).join('');
-        return '<div class="journal-read">' + paragraphs + (groups ? '<ul class="profit-list">' + groups + '</ul>' : '') +
-            (journal.stamp ? '<small>记录于 ' + safe(journal.stamp.slice(0,16).replace('T',' ')) + '</small>' : '') + '</div>';
-    }
-    function stockRow(stock = {}) {
-        return '<div class="stock-row"><input data-stock list="journalStockHints" maxlength="165" aria-label="代表个股代码或名称" placeholder="输入代码或名称，可手动录入" value="' +
-            safe([stock.code,stock.name].filter(Boolean).join(' ')) + '"><button type="button" data-remove-stock aria-label="移除个股">移除</button></div>';
-    }
-    function groupRow(g = {}) {
-        return '<fieldset class="profit-group"><legend>赚钱方向</legend><div class="profit-fields"><label>题材<input data-theme maxlength="150" value="' +
-            safe(g.theme) + '"></label><label>赚钱形式<input data-form maxlength="150" list="journalForms" placeholder="例如：大容量趋势" value="' +
-            safe(g.form) + '"></label><label>今日状态<select data-profit-state="' + safe(g.state) + '">' +
-            judgmentChoices.stateOptions(states,g.state) + '</select></label></div>' + reviewText.editor(g,'evidence','表现依据') +
-            '<label>代表个股</label><div class="stock-rows">' +
-            (g.stocks || []).map(stockRow).join('') + '</div><div class="actions"><button type="button" data-add-stock>添加个股</button>' +
-            '<button type="button" data-remove-group>移除此方向</button></div></fieldset>';
+                '</div></div>';
+        }
+        const groups = [], watch = [];
+        for (const t of themes.values()) {
+            const title = '<b>' + safe(t.name || '未关联题材') + '</b>' +
+                (t.carrier ? '<small class="daily-carrier">载体</small>' : '') +
+                (!t.name ? '' : t.conflict ? '<span class="daily-conflict">待核对 · ' + safe(t.conflict) + '</span>' :
+                    t.state ? '<span class="profit-state">' + safe(t.state) + '</span>' : '');
+            if (t.groups.length) groups.push('<li><div class="direction-title">' + title + '</div>' +
+                t.groups.map(direction).join('') + '</li>');
+            else watch.push('<span>' + title + '</span>');
+        }
+        const forms = (node.forms || []).filter(f => !(journal.groups || []).some(g => g.form === f));
+        const pair = (key,value) => value ? '<p><small>' + key + '　</small>' + safe(value) + '</p>' : '';
+        const links = Object.entries(node.links || {}).filter(([,v]) => v).map(([k,v]) => k + ' · ' + v).join('、');
+        const assessment = [journal.market,journal.profit].includes(node.assessment) ? '' : node.assessment;
+        const more = pair('补充观点',assessment) + pair('节点关联',links);
+        return '<div class="journal-read">' + paragraphs +
+            (groups.length ? '<ul class="profit-list">' + groups.join('') + '</ul>' : '') +
+            (watch.length ? '<div class="daily-watch"><small>跟踪题材</small>' + watch.join('') + '</div>' : '') +
+            pair('其他形式',forms.join('、')) + pair('其他龙头',[...extra].join('、')) +
+            (more ? '<details class="daily-more"><summary>补充记录</summary>' + more + '</details>' : '') + '</div>';
     }
     function show(edit, title, rev, html, focus) {
         target = edit;
@@ -70,8 +83,6 @@ const reviewJournal = (() => {
         changed = false;
         $('journalTitle').textContent = title;
         $('journalError').textContent = '';
-        $('journalHistory').replaceChildren();
-        $('journalVersions').hidden = edit.type !== 'day';
         $('journalSave').disabled = false;
         fields.innerHTML = html;
         if (edit.archive?.end) edit.phases = cyclePhases.edit($('phaseEditor'), edit.archive);
@@ -80,22 +91,6 @@ const reviewJournal = (() => {
         if (!dialog.open) dialog.showModal();
         const first = focus === 'phases' ? '#phaseEditor input, #phaseEditor button' : '[data-rich="' + focus + '"]';
         fields.querySelector(first)?.focus();
-    }
-    async function editDay(day) {
-        const serial = ++editTicket;
-        await save();
-        const info = await api('journal?day=' + day);
-        if (serial !== editTicket) return;
-        const j = info.journal;
-        states = info.states;
-        addedStates.clear();
-        reviewText.prepare();
-        const html = Object.entries(dayFields).map(([key,title]) => reviewText.editor(j,key,title)).join('') +
-            (info.assessment ? '<details><summary>已有当日判断</summary><p class="journal-text">' + safe(info.assessment) +
-            '</p></details>' : '') + '<div id="profitGroups">' + (j.groups || []).map(groupRow).join('') + '</div>' +
-            '<button type="button" data-add-group>添加赚钱方向</button><datalist id="journalStockHints"></datalist><datalist id="journalForms">' +
-            judgmentChoices.values('forms').map(v => '<option value="' + safe(v) + '"></option>').join('') + '</datalist>';
-        show({type:'day', day}, day + ' · 当日记录', info.revision, html, 'market');
     }
     async function editDescription(archive, focus = 'mainline') {
         const serial = ++editTicket;
@@ -114,78 +109,12 @@ const reviewJournal = (() => {
         show({type:'archive', day:archive.start, archive, phaseOnly}, heading + ' · ' + archive.start,
             archive.revision, html, focus);
     }
-    function collect() {
-        return Array.from(fields.querySelectorAll('.profit-group'), group => ({
-            theme:group.querySelector('[data-theme]').value.trim(),
-            form:group.querySelector('[data-form]').value.trim(),
-            state:group.querySelector('[data-profit-state]').value,
-            ...reviewText.collect(group,['evidence']),
-            stocks:Array.from(group.querySelectorAll('[data-stock]'), input => input.value.trim()).filter(Boolean).map(value => {
-                const match = /^(\d{6})(?:\s+(.+))?$/.exec(value);
-                return match ? {code:match[1],name:match[2] || ''} : {code:'',name:value};
-            })
-        }));
-    }
     function close() {
         if (saving) return;
         changed = false;
-        clearTimeout(suggestTimer);
-        ++searchTicket;
         dialog.close();
     }
-    fields.onclick = e => {
-        const button = e.target.closest('button');
-        if (!button) return;
-        if (button.hasAttribute('data-add-group')) {
-            $('profitGroups').insertAdjacentHTML('beforeend',groupRow());
-            $('profitGroups').lastElementChild.querySelector('input').focus();
-        } else if (button.hasAttribute('data-add-stock')) {
-            const list = button.closest('fieldset').querySelector('.stock-rows');
-            list.insertAdjacentHTML('beforeend',stockRow());
-            list.lastElementChild.querySelector('input').focus();
-        } else if (button.hasAttribute('data-remove-group')) button.closest('fieldset').remove();
-        else if (button.hasAttribute('data-remove-stock')) button.closest('.stock-row').remove();
-        else return;
-        changed = true;
-    };
-    fields.onchange = e => {
-        const select = e.target;
-        if (!select.matches('[data-profit-state]')) return;
-        if (!select.selectedOptions[0]?.hasAttribute('data-new-state')) {
-            select.dataset.profitState = select.value;
-            changed = true;
-            return;
-        }
-        select.value = select.dataset.profitState;
-        const name = select.closest('fieldset').querySelector('[data-theme]').value.trim() || '赚钱方向';
-        judgmentChoices.open('states',name,{states,apply(value) {
-            if (!states.includes(value)) {
-                states.push(value);
-                addedStates.add(value);
-                for (const other of fields.querySelectorAll('[data-profit-state]'))
-                    other.innerHTML = judgmentChoices.stateOptions(states,other.value);
-            }
-            select.dataset.profitState = select.value = value;
-            changed = true;
-        }});
-    };
-    fields.oninput = e => {
-        if (e.target.matches('[data-profit-state]')) return;
-        changed = true;
-        if (!e.target.hasAttribute('data-stock')) return;
-        const serial = ++searchTicket;
-        const q = e.target.value.trim();
-        clearTimeout(suggestTimer);
-        $('journalStockHints').replaceChildren();
-        if (!q) return;
-        suggestTimer = setTimeout(async () => {
-            try {
-                const results = await api('journal/stocks?day=' + target.day + '&q=' + encodeURIComponent(q));
-                if (serial === searchTicket && dialog.open) $('journalStockHints').innerHTML = results.map(s =>
-                    '<option value="' + safe(s.code + ' ' + s.name) + '"></option>').join('');
-            } catch { if (serial === searchTicket) $('journalError').textContent = '行情候选暂不可用，可手动填写。'; }
-        }, 200);
-    };
+    fields.oninput = fields.onchange = () => { changed = true; };
     $('journalForm').onsubmit = async e => {
         e.preventDefault();
         if (saving) return;
@@ -200,12 +129,6 @@ const reviewJournal = (() => {
                 if (target.phases) content.phases = target.phases();
                 await cycleBoundary.submit('archive?start=' + target.day,
                     {revision, boundary_version:data.boundary_version, ...content});
-            } else {
-                const groups = collect();
-                const state_additions = [...addedStates].filter(s => groups.some(g => g.state === s));
-                const result = await api('journal?day=' + target.day,
-                    {revision, ...reviewText.collect(fields,Object.keys(dayFields)), groups, state_additions});
-                if (data.day === target.day) rev = result.revision;
             }
             saving = false;
             close();
@@ -225,19 +148,8 @@ const reviewJournal = (() => {
     dialog.oncancel = e => {
         if (changed || saving) { e.preventDefault(); $('journalError').textContent = '编辑内容仍在这里，可保存或点击取消放弃。'; }
     };
-    $('journalVersions').onclick = async () => {
-        try {
-            const edit = target;
-            const rows = await api('journal/history?day=' + edit.day);
-            if (!dialog.open || target !== edit) return;
-            $('journalHistory').innerHTML = rows.map(r => '<details><summary>' + safe(r.stamp.slice(0,19).replace('T',' ')) +
-                ' · 第 ' + r.rev + ' 版</summary>' + summary(r.journal, 'history-' + target.day + '-' + r.rev) + '</details>').join('') || '尚无已保存的记录';
-            $('journalHistory').scrollIntoView({block:'nearest'});
-        } catch (e) { $('journalError').textContent = e.message; }
-    };
-    $('editDaily').onclick = e => run(() => editDay(data.day))(e);
     window.addEventListener('beforeunload', e => {
         if (dialog.open && (changed || saving)) { e.preventDefault(); e.returnValue = ''; }
     });
-    return {overview,summary,editDay,editDescription};
+    return {overview,summary,editDescription};
 })();

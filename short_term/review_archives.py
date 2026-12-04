@@ -111,6 +111,7 @@ def archive_detail(db, owner, start):
             d["forms"] = legacy.get("forms", [])
             d["leaders"] = legacy.get("leaders", "")
             d["legacy_draft"] = not legacy.get("confirmed")
+            d["node"] = legacy if legacy.get("confirmed") else {}
             d["journal"] = record.get("journal", {})
     return dict(
         **meta,

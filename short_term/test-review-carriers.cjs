@@ -6,7 +6,7 @@ const fs=require('node:fs');
 function setup(){
     const dom={}, $=id=>dom[id]??={addEventListener(){},querySelectorAll:()=>[]};
     const ctx={$,ResizeObserver:class{observe(){}},readOnly:false,safe:s=>String(s??''),num:n=>n??'—',
-        judgmentChoices:{values:()=>[],stateOptions:(_,s)=>s||''}};
+        dailyReview:{names:()=>[],mount(){}}, judgmentChoices:{values:()=>[],stateOptions:(_,s)=>s||''}};
     const editor=vm.runInNewContext(fs.readFileSync(__dirname+'/review_cycle.js','utf8')+'\ncycleTimeline.editor',ctx);
     const node={carriers:['数字经济','芯片','算力'],theme_states:{芯片:'回流',数字经济:'延续',手填:'分歧'}};
     const model={fact:{complete:true,strength:[{name:'数字经济',rank:1,strength:5520},{name:'芯片',rank:2,strength:4205}]},

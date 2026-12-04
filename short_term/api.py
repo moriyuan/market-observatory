@@ -18,6 +18,7 @@ from .live_broadcast import BroadcastService
 from .wind_core import WindService, WindStore
 from .sector_compare import SectorCompare
 from .index_compare import IndexCompare
+from .pulse_service import PulseMonitor
 
 
 class Dashboard:
@@ -43,7 +44,8 @@ class Dashboard:
         self.token = secrets.token_urlsafe(24)
         self.streams = threading.BoundedSemaphore(12)
         self.stop = threading.Event()
-        jobs = (self.engine.schedule, self.broadcast.schedule, self.track)
+        self.pulse = PulseMonitor(self, root / 'pulse-events.sqlite3')
+        jobs = (self.engine.schedule, self.broadcast.schedule, self.track, self.pulse.run)
         self.threads = [threading.Thread(target=job, daemon=True) for job in jobs]
         for thread in self.threads:
             thread.start()
@@ -67,7 +69,7 @@ class Dashboard:
             service.stop.set()
         for thread in self.threads:
             thread.join(timeout=10)
-        for service in (self.indices, self.sectors, self.broadcast, self.quotes, self.recent, self.engine):
+        for service in (self.pulse, self.indices, self.sectors, self.broadcast, self.quotes, self.recent, self.engine):
             service.close()
 
 
@@ -171,6 +173,12 @@ def index_trends(day: date, symbols: list[str] = Body(..., min_length=1, max_len
         return app.indices.read(day.isoformat(), symbols)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.get('/market-pulses')
+def market_pulses(day: date, event: str | None = None, rev: int | None = None, app=Depends(dashboard)):
+    return Response(encode(app.pulse.public(day.isoformat(),event,rev)),media_type="application/json",
+                    headers={"Cache-Control":"no-store"})
 
 
 @router.get('/storage')

@@ -72,6 +72,7 @@ let chartDay=D.date, focusSector=state.theme==='全市场'?null:state.theme;
 let chartCursor=null;
 const chart=$('[data-chart]'), legend=$('[data-trend-tabs]');
 function drawSectorChart() {
+ marketPulse.checkDay();
  if (chartDay!==D.date) { chartDay=D.date; focusSector=null; chartCursor=null; }
  const bars=D.boards.slice(0,3);
  const extra=D.boards.find(b=>b.name===focusSector);
@@ -161,7 +162,8 @@ function drawSectorChart() {
   ${times.filter((_,i)=>W>=400 || i%2===0).map(m=>`<text text-anchor="middle" x="${x(m)}" y="${H-5}">${end>120&&m===120?'11:30 / 13:00':sectorClock(m)}</text>`).join('')}
   ${active.map(s=>`<path d="${sectorLine(s.points,x,y)}" fill="none" stroke="${s.ink}" stroke-dasharray="${s.dash||'none'}" stroke-width="${s.dash?1.7:2}" stroke-linejoin="round"/>`).join('')}
   ${[...events.keys()].map(m=>`<polygon points="${x(m)-3},${B+9} ${x(m)},${B+3} ${x(m)+3},${B+9}" fill="var(--ui-up)" data-minute="${m}"/>`).join('')}
-  <g data-cursor></g></svg><div class="kt-event-tip" hidden></div>`;
+  ${marketPulse.markers(x,last,T,B)}
+  <g data-cursor pointer-events="none"></g></svg><div class="kt-event-tip" hidden></div>`;
  const cursor=chart.querySelector('[data-cursor]');
  const tip=chart.querySelector('.kt-event-tip');
  function inspect(index) {

@@ -38,10 +38,11 @@
         <div class="kt-carriers" data-carriers></div>
       </section>
       <section class="kt-panel kt-trend-panel">
-        <header class="kt-section-head"><h3>板块分时对照</h3><span><time data-chart-time>—</time></span><button data-compare aria-pressed="true">强度前三</button><button data-open-sectors aria-haspopup="dialog" aria-controls="sector-picker">选板块</button></header>
+        <header class="kt-section-head"><h3>板块分时对照</h3><button data-pulse-open aria-haspopup="dialog" aria-controls="pulse-sheet">异动</button><span><time data-chart-time>—</time></span><button data-compare aria-pressed="true">强度前三</button><button data-open-sectors aria-haspopup="dialog" aria-controls="sector-picker">选板块</button></header>
         <div class="kt-trend-tabs" data-trend-tabs role="group" aria-label="点板块单看，点指数显示或隐藏参考线"></div>
         <div class="kt-chart-caption" title="开盘啦板块 · 腾讯财经指数。仅比较已完成分钟，同一分钟内的先后无法判断。"><span>较昨收 / 1 分变化（百分点）</span><button data-common-time title="定位到所有显示曲线均有报价的最近一分钟"></button></div>
         <div class="kt-chart" data-chart tabindex="0" role="group" aria-label="指数与板块分时，左右键查看同一分钟的涨跌幅及一分钟变化"></div>
+        <button data-pulse-bar hidden aria-haspopup="dialog"></button>
         <div class="kt-sector-pool" data-sector-pool></div>
       </section>
       <section id="ladder" class="kt-panel kt-ladder-panel" tabindex="-1">
@@ -73,6 +74,12 @@
   </div>
   <details class="kt-notes"><summary>数据与展示口径</summary><p data-refresh-cadence></p><p data-source-note></p><p>市场涨跌家数来自无独立交易日期的市场概况接口，按本次观测展示。情绪、梯队、板块均核验来源日期；梯队同时核验总数。当前页面为单次真实快照，不自动更新。个股角色是按连板高度与时间选出的观察候选，未判定“龙头”，时间先后也不代表因果关系。</p></details>
   <footer class="kt-footer"><span data-footer></span><a href="#market-overview">返回概况 ↑</a></footer>
+  <div hidden role="status" data-pulse-alert><button aria-haspopup="dialog"></button></div>
+  <dialog id="pulse-sheet" aria-labelledby="pulse-title">
+    <header><h3 id="pulse-title">指数拉升异动</h3><span data-pulse-status></span><button data-pulse-close aria-label="关闭异动详情" autofocus>×</button></header>
+    <nav aria-label="当日异动，最新在前"></nav>
+    <div class="pulse-body"></div>
+  </dialog>
   <dialog id="sector-picker" aria-labelledby="sector-picker-title">
     <header><h3 id="sector-picker-title">选择对照板块</h3><span data-sector-count aria-live="polite"></span></header>
     <input type="search" data-sector-query placeholder="搜索板块名称或代码" aria-label="搜索板块名称或代码" autocomplete="off" autofocus>
@@ -186,6 +193,7 @@ function renderReading(){
 function renderTrend(){ drawSectorChart(); }
 /* INTRADAY_CHART */
 /* SECTOR_PICKER */
+/* MARKET_PULSE */
 function renderCore(){
  const rows=filtered().slice().sort((a,b)=>b.boards-a.boards||a.limit_timestamp-b.limit_timestamp).slice(0,8);
  $('[data-core]').innerHTML=rows.map(s=>`<tr class="${s.code===state.stock?'is-active':''}"><td><button data-stock="${s.code}">${esc(s.name)}<span>${s.code}</span></button></td><td>${s.boards}板</td><td class="${color(s.quote?.change)}">${pct(s.quote?.change)}</td><td>${money(s.quote?.amount)}</td></tr>`).join('')||'<tr><td colspan="4">本板块没有当前涨停股</td></tr>';

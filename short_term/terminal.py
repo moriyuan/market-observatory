@@ -626,7 +626,9 @@ metrics();renderLoss();render();''')
     template = template.replace('</style>', (ROOT/'terminal-layout.css').read_text(encoding='utf-8')+'\n</style>', 1)
     template = template.replace('/* INTRADAY_CHART */', (ROOT/'intraday-chart.js').read_text(encoding='utf-8'))
     template = template.replace('/* SECTOR_PICKER */', (ROOT/'sector-picker.js').read_text(encoding='utf-8'))
+    template = template.replace('/* MARKET_PULSE */', (ROOT/'market-pulse.js').read_text(encoding='utf-8'))
     template = template.replace('</style>', (ROOT/'sector-picker.css').read_text(encoding='utf-8')+'\n</style>', 1)
+    template = template.replace('</style>', (ROOT/'market-pulse.css').read_text(encoding='utf-8')+'\n</style>', 1)
     template = template.replace('__TODAY_DATA__', encode(seed).decode().replace('<','\\u003c'))
     # The standalone service is allowed to use same-origin APIs; the conversation fragment remains network-free.
     template = template.replace('<button data-notes>', '<span class="kt-refresh-status" data-refresh-status role="status">准备就绪</span>'

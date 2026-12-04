@@ -101,6 +101,36 @@ test('a submitted judgment opens for reading even if a draft exists; cancellatio
     assert.doesNotMatch($('judgmentDetail').innerHTML,/旧草稿/);
 });
 
+test('judgment combines submitted moods with node identity without changing saved tags',async () => {
+    const {env,view,$}=workspace();
+    await view.open(env.data.day);
+    env.data.note.published_node = {confirmed:true,tags:['主升','高潮'],assessment:'记录'};
+    env.data.archives = [];
+    view.render();
+    assert.match($('judgmentDetail').innerHTML,/周期节点/);
+    assert.match($('judgmentDetail').innerHTML,/主升 · 高潮/);
+    assert.doesNotMatch($('judgmentDetail').innerHTML,/当日情绪与事件|>普通日</);
+    env.data.archives = [{start:env.data.day,end:env.data.day,phase_nodes:[]}];
+    view.render();
+    assert.match($('judgmentDetail').innerHTML,/主升 · 高潮 · 节点日/);
+    assert.deepEqual(env.data.note.published_node.tags,['主升','高潮']);
+    env.data.archives = [{start:'2026-11-25',end:env.data.day,phase_nodes:[
+        {start:'2026-11-25',day:'2026-11-25'}, {start:env.data.day,day:env.data.day,name:'回流'}
+    ]}];
+    view.render();
+    assert.match($('judgmentDetail').innerHTML,/主升 · 高潮 · 小节点/);
+    assert.match($('judgmentDetail').innerHTML,/阶段起点.*回流/);
+    env.data.note.published_node.tags=[];
+    view.render();
+    assert.match($('judgmentDetail').innerHTML,/未填写 · 小节点/);
+    env.data.archives = [{start:env.data.day,end:env.data.day,phase_nodes:[]}];
+    view.render();
+    assert.match($('judgmentDetail').innerHTML,/未填写 · 节点日/);
+    env.data.archives=[];
+    view.render();
+    assert.match($('judgmentDetail').innerHTML,/未填写/);
+});
+
 test('a confirmed plan alone still opens for writing, including in embedded hosts with unusable PiP', async () => {
     const {env,view,$}=workspace(false);
     let calls=0;

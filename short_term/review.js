@@ -410,6 +410,7 @@ function drawCalendar() {
         const available = data.days.includes(d) || data.sessions.includes(d) && d <= today;
         const cycle = cycleFor(d), start = cycle?.start === d;
         const node = cycleBoundary.info(cycle,d);
+        const status = calendarStatus(entry?.tags);
         if (cycle) visibleCycles.add(cycle);
         const words = [...(entry?.tags || []), ...(entry?.carriers || [])];
         if (cycle) words.unshift(node.title);
@@ -421,7 +422,8 @@ function drawCalendar() {
             (d === data.day ? ' aria-current="date"' : '') + (available ? '' : ' disabled') +
             ' aria-label="' + safe(words.join(' · ')) + '" title="' + safe(words.join(' · ')) + '"><span class="cal-date"><span>' + i +
             (entry ? '<i>●</i>' : '') + '</span>' + cycleBoundary.badge(node,true) + '</span>' +
-            '<small>' + safe((entry?.carriers || []).slice(0, 2).join('、') || entry?.tags?.[0] || '') + ((entry?.carriers?.length || 0) > 2 ? ' +' + (entry.carriers.length - 2) : '') + '</small></button>');
+            '<small class="calendar-status"><span>' + safe(status.first) + '</span>' +
+            (status.remaining ? '<span class="calendar-status-more">+' + status.remaining + '</span>' : '') + '</small></button>');
     }
     $('calendar').innerHTML = '<div class="cal">' + cells.join('') + '</div>';
     $('calendarCycles').innerHTML = [...visibleCycles].map(cycle => {

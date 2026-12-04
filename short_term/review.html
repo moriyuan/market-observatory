@@ -97,7 +97,7 @@
 <p id="judgmentNotice" role="status"></p><div id="judgmentDetail"></div>
 <div id="judgmentEditor" hidden>
 <div class="boundary-editor">
-  <h3 id="boundaryTitle">节点层级</h3>
+  <h3 id="boundaryTitle">周期节点</h3>
   <div class="boundary-tabs" role="radiogroup" aria-labelledby="boundaryTitle" aria-describedby="boundaryHint">
     <label><input type="radio" name="boundary" id="ordinaryDay"><span>普通日</span></label>
     <label><input type="radio" name="boundary" id="start"><span>节点 <small>周期起点</small></span></label>
@@ -105,9 +105,9 @@
   </div>
   <label id="stageField" hidden>阶段名 <input id="stageName" maxlength="40" placeholder="选填"></label>
   <p id="boundaryHint" role="status"></p>
+  <div class="node-heading"><h4 id="nodeTagsTitle">当日状态</h4></div>
+  <div id="tags" class="pills" role="group" aria-labelledby="nodeTagsTitle"></div>
 </div>
-<div class="node-heading"><h3 id="nodeTagsTitle">当日情绪与事件</h3></div>
-<div id="tags" class="pills" role="group" aria-labelledby="nodeTagsTitle"></div>
 <div class="judgment-body">
   <div class="judgment-themes"><div class="node-heading"><h3 id="judgmentThemes">题材与载体</h3><small>收盘强度前五及补充题材</small></div>
     <table class="carrier-table" id="carriers" aria-labelledby="judgmentThemes"><thead><tr><th scope="col">题材</th><th scope="col">收盘强度</th><th scope="col">载体</th><th scope="col">当日状态</th></tr></thead><tbody id="themeStates"></tbody></table>

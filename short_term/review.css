@@ -471,6 +471,7 @@ section header>span,
 .judgment-facts { display:flex; flex-wrap:wrap; gap:8px 24px; margin:0; }
 .judgment-facts > div { flex:1 1 140px; min-width:0; }
 .judgment-facts > div:nth-child(3) { flex:2 1 220px; }
+.boundary-editor #nodeTagsTitle { margin:8px 0 0; font-size:13px; color:var(--soft); }
 .judgment-facts dd { margin:3px 0 0; font-weight:600; overflow-wrap:anywhere; }
 .judgment-facts + .judgment-summary { margin-top:12px; }
 .judgment-facts dt, .judgment-summary dt { font-size:13px; color:var(--soft); }
@@ -1052,6 +1053,9 @@ section > header:has(.trade-register-actions) { flex-wrap: wrap; }
     text-overflow: ellipsis;
     font-size: 10px
 }
+.cal button small.calendar-status { display:flex; align-items:baseline; gap:2px; min-width:0; }
+.calendar-status > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.calendar-status-more { flex:none; }
 
 @media (width > 990px) {
     .calendar-panel {

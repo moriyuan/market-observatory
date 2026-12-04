@@ -27,6 +27,17 @@ function calendarCycleLookup(archives, sessions, today) {
     };
 }
 
+function judgmentNodeText(tags, node) {
+    const labels = Array.isArray(tags) ? tags.filter(tag => typeof tag === 'string' && tag.trim()) : [];
+    const marker = node?.level === 1 ? '节点日' : node?.level === 2 ? '小节点' : '';
+    return [labels.length ? labels.join(' · ') : '未填写', marker].filter(Boolean).join(' · ');
+}
+
+function calendarStatus(tags) {
+    const labels = Array.isArray(tags) ? tags.filter(tag => typeof tag === 'string' && tag.trim()) : [];
+    return {first: labels[0] || '', remaining: Math.max(0, labels.length - 1)};
+}
+
 const judgmentView = (() => {
     const dialog = $('judgmentDialog'), panel = $('judgmentPanel'), choices = $('choiceDialog');
     const drafts = new Map();
@@ -37,8 +48,8 @@ const judgmentView = (() => {
 
     function summary() {
         const n = published();
-        const identity = cycleBoundary.current().title;
-        if (!n) return '<p>' + safe(identity) + '</p><p class="empty">当日判断未提交</p>';
+        const boundary = cycleBoundary.current();
+        if (!n) return '<p>' + safe(boundary.title) + '</p><p class="empty">当日判断未提交</p>';
         const pair = (title,html) => html ? '<dt>' + title + '</dt><dd>' + html + '</dd>' : '';
         const carriers = n.carriers || [], states = n.theme_states || {};
         const strength = new Map((data.fact.strength || []).map(r => [r.name,r.strength]));
@@ -48,10 +59,11 @@ const judgmentView = (() => {
             (carriers.includes(name) ? '' : ' · 非载体') +
             (strength.has(name) ? ' · 强度 ' + num(strength.get(name)) : '') + '</span>').join('');
         const links = (n.tags || []).filter(t => n.links?.[t]).map(t => safe(t + ' · ' + n.links[t])).join('<br>');
-        const tags = (n.tags || []).join(' · ');
+        const nodeText = judgmentNodeText(n.tags, boundary);
         const short = (title,value) => value ? '<div>' + pair(title,safe(value)) + '</div>' : '';
         const fields = pair('题材与状态',items) + pair('节点关联',links) + pair('判断依据',safe(n.assessment));
-        return '<dl class="judgment-facts">' + short('周期节点',identity) + short('当日情绪与事件',tags) +
+        const nodeField = '<div>' + pair('周期节点','<span title="' + safe(boundary.title) + '">' + safe(nodeText) + '</span>') + '</div>';
+        return '<dl class="judgment-facts">' + nodeField +
             short('赚钱形式',n.forms?.join('、')) + short('龙头与代表标的',n.leaders) + '</dl>' +
             (fields ? '<dl class="judgment-summary">' + fields + '</dl>' : '');
     }

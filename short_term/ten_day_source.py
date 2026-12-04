@@ -8,6 +8,38 @@ from .clock import TZ
 
 class PreviewSource(KaipanlaSource):
     @checked
+    def node_returns(self, start, end, codes):
+        """Historical interval board. Column 2 is not a dated close; use column 3 only."""
+        if date.fromisoformat(start) > date.fromisoformat(end):
+            raise SourceError("区间日期倒置")
+        packet = self._post(_HIS, {
+            'c': 'StockLineData', 'a': 'GetInterviewsByDateStock',
+            'DStart': start, 'DEnd': end, 'Order': 1, 'Type': 2,
+            'Index': 0, 'st': 6000, 'apiv': 'w41', 'VerSion': '5.20.0.8'})
+        for key, expected in (('DStart', start), ('DEnd', end), ('Date', end), ('Day', end)):
+            if key in packet:
+                source_date(packet[key], expected)
+        rows = packet['List']
+        if (not isinstance(rows, list) or not rows or
+                ('Count' in packet and int(packet['Count']) != len(rows))):
+            raise SourceError("开盘啦历史区间榜为空或数量不符")
+        seen, values = set(), {}
+        for row in rows:
+            code = code_value(row[0])
+            if code in seen:
+                raise SourceError("开盘啦历史区间榜代码重复")
+            seen.add(code)
+            if code not in codes or row[3] in (None, '', '-', '—'):
+                continue
+            change = number(row[3])
+            if isinstance(row[3], bool) or change <= -100:
+                raise SourceError("开盘啦历史区间涨幅异常")
+            values[code] = change
+        if not values:
+            raise SourceError("区间榜未匹配到节点池")
+        return values
+
+    @checked
     def review_members(self, day, plate):
         code_value(plate)
         host = _HQ if day == datetime.now(TZ).date().isoformat() else _HIS

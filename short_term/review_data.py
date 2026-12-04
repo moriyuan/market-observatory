@@ -110,12 +110,18 @@ def node_lookup(notes, day):
     return nodes
 
 
-def pool_members(original, prices):
+def cached_node_returns(db, start, day):
+    row = db.execute("SELECT body FROM kpl_node_returns WHERE start=? AND day=?", (start, day)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def pool_members(original, prices, interval=None):
     members = []
     for s in original.get("stocks", []):
         q = prices.get(s["code"], {})
         row = dict(code=s["code"], name=s["name"], theme=s["theme"], change=q.get("change"),
-                   return_10d=q.get("return_10d"), return_20d=q.get("return_20d"))
+                   return_10d=q.get("return_10d"), return_20d=q.get("return_20d"),
+                   return_node=(interval or {}).get(s["code"]))
         if q.get("tdx_fields"):
             row["tdx_fields"] = q["tdx_fields"]
         members.append(row)
@@ -303,9 +309,12 @@ def dashboard_data(db, owner, requested, include_track=True):
         )
         t["feedback"] = feedback(group, prices, f) if pf.get("complete") else None
     members = []
+    range_pending = False
     if nodes:
         original = ReviewStore.get(db, "facts", nodes[0][0], {})
-        members = pool_members(original, prices)
+        interval = cached_node_returns(db, nodes[0][0], day)
+        members = pool_members(original, prices, interval)
+        range_pending = bool(f) and any(r["code"] not in interval for r in members)
     tiers = defaultdict(list)
     for s in pf.get("stocks", []):
         if s.get("boards"):
@@ -347,6 +356,7 @@ def dashboard_data(db, owner, requested, include_track=True):
         score=ReviewStore.get(db, "scores", day, {}),
         **({"cycle": cycle_track(db, day, notes, nodes)} if include_track else {}),
         nodeDays=[d for d, _ in nodes],
+        nodeRangePending=range_pending,
         nodeComplete=bool(
             nodes and ReviewStore.get(db, "facts", nodes[0][0], {}).get("complete")
         ),

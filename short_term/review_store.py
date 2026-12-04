@@ -89,6 +89,8 @@ class ReviewStore:
                 CREATE TABLE IF NOT EXISTS pool_versions(day TEXT,revision INTEGER,stamp TEXT NOT NULL,
                     body TEXT NOT NULL,PRIMARY KEY(day,revision));
                 CREATE TABLE IF NOT EXISTS universe(day TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS kpl_node_returns(
+                    start TEXT,day TEXT,body TEXT NOT NULL,PRIMARY KEY(start,day));
                 CREATE TABLE IF NOT EXISTS scores(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS heights(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS cycle_summaries(day TEXT PRIMARY KEY,body TEXT NOT NULL);

@@ -1,5 +1,6 @@
 """Fetch only dated quotes for members of a confirmed node-day limit pool."""
 
+import json
 import os
 import math
 import sqlite3
@@ -8,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from threading import Lock
 
-from .review_data import node_lookup, pool_members, quotes
+from .review_data import cached_node_returns, node_lookup, pool_members, quotes
 from .review_store import Conflict
 from .sources.base import SourceError
 from .ten_day_source import PreviewSource
@@ -43,7 +44,7 @@ class NodeQuotes:
         self.lock = Lock()
         self.active = {}
 
-    def refill(self, owner, day, start):
+    def refill(self, owner, day, start, scope="quotes"):
         with self.store.connect() as db:
             nodes = node_lookup(self.store.notes(db, owner, day), day)
             if (
@@ -52,7 +53,13 @@ class NodeQuotes:
                 or not self.store.get(db, "facts", day)
             ):
                 raise ValueError("请先选择已归档的复盘日与已确认的周期起点")
-        key = (day, start)
+            if scope != "quotes":
+                verified = {r[0] for r in db.execute(
+                    "SELECT day FROM sessions WHERE day IN (?,?)", (start, day)
+                )}
+                if verified != {start, day}:
+                    raise ValueError("节点日或观察日未经交易日历核验")
+        key = (day, start, scope)
         with self.lock:
             pending = self.active.get(key)
             if pending is None:
@@ -62,7 +69,14 @@ class NodeQuotes:
         if pending is not None:
             return pending.result()
         try:
-            result = self._fetch(day, start)
+            warnings = []
+            if scope != "quotes":
+                values = self._range(day, start, warnings, refresh=scope == "all")
+            if scope == "range":
+                result = dict(day=day, start=start, values=values, warnings=warnings)
+            else:
+                result = self._fetch(day, start)
+                result["warnings"].extend(warnings)
             self.active[key].set_result(result)
             return result
         except Exception as exc:
@@ -71,6 +85,28 @@ class NodeQuotes:
         finally:
             with self.lock:
                 self.active.pop(key)
+
+    def _range(self, day, start, warnings, *, refresh):
+        with self.store.connect() as db:
+            codes = {s["code"] for s in self.store.get(db, "facts", start, {}).get("stocks", [])}
+            cached = cached_node_returns(db, start, day)
+        if not codes or (not refresh and codes <= cached.keys()):
+            return cached
+        try:
+            with closing(PreviewSource()) as source:
+                values = source.node_returns(start, day, codes)
+        except (SourceError, OSError, ValueError, TypeError, KeyError, IndexError):
+            warnings.append("开盘啦节点区间暂不可用，保留已有值，可稍后补取")
+            return cached
+        # Null distinguishes an absent code from an interval never requested.
+        result = {code: values.get(code) for code in codes}
+        with self.store.connect() as db:
+            db.execute(
+                "INSERT INTO kpl_node_returns VALUES(?,?,?) "
+                "ON CONFLICT(start,day) DO UPDATE SET body=excluded.body",
+                (start, day, json.dumps(result, allow_nan=False)),
+            )
+        return result
 
     def _fetch(self, day, start):
         store = self.store
@@ -166,6 +202,7 @@ class NodeQuotes:
             members = pool_members(
                 store.get(db, "facts", start, {}),
                 quotes(store.get(db, "facts", day, {}), universe),
+                cached_node_returns(db, start, day),
             )
         known = sum(s["change"] is not None for s in members)
         return dict(

@@ -474,14 +474,35 @@ function drawTagLinks() {
     $('tagLinks').innerHTML = n.tags.map(t => '<label>' + safe(t) + ' · 关联题材／形式／龙头<input data-tag-link="' + safe(t) + '" value="' + safe(n.links[t] || '') + '"></label>').join('');
 }
 
-const refillRequests = new Set();
+const refillRequests = new Map();
+let rangeTimer;
+function poolClosed() {
+    const now = new Date().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'});
+    return now >= data.day + ' 15:00:00' && Object.keys(data.fact).length > 0;
+}
+function scheduleNodeRange() {
+    clearTimeout(rangeTimer);
+    if (!data?.nodeRangePending || readOnly || !poolClosed() || refillRequests.size) return;
+    const model = data;
+    rangeTimer = setTimeout(() => {
+        const rect = $('nodePool').getBoundingClientRect();
+        if (data === model && data.nodeRangePending && !refillRequests.size &&
+            rect.top < innerHeight && rect.bottom > 0) refillPool(true);
+    },300);
+}
+new IntersectionObserver(scheduleNodeRange).observe($('nodePool'));
 function drawPool(status = '') {
-    const start = data.nodeDays[0], pending = refillRequests.has(data.day + '/' + start);
+    const start = data.nodeDays[0], pending = refillRequests.get(data.day + '/' + start);
     const meta = [start ? '节点日 ' + start : '尚无周期起点', '观察日 ' + data.day];
-    const fields = ['change','return_10d','return_20d'], labels = ['观察日涨幅','10日涨幅','20日涨幅'];
+    const fields = ['change','return_node','return_10d','return_20d'];
+    const labels = ['观察日涨幅','节点区间涨幅','10日涨幅','20日涨幅'];
+    const rangeHint = start + ' → ' + data.day + ' · 开盘啦区间榜原值，复权口径未披露';
+    const closed = poolClosed();
     if (data.members.length) {
         const count = fields.map(f => data.members.filter(r => Number.isFinite(r[f])).length);
-        meta.push('全池 ' + data.members.length + ' 只', '有报价　当日 ' + count[0] + ' · 10日 ' + count[1] + ' · 20日 ' + count[2]);
+        meta.push('全池 ' + data.members.length + ' 只', '有报价　当日 ' + count[0] + ' · 开盘啦区间 ' + count[1] +
+            ' · 10日 ' + count[2] + ' · 20日 ' + count[3]);
+        if (!closed) meta.push('区间待收盘归档');
     }
     if (start && !data.nodeComplete) meta.push('名单待补');
     $('poolMeta').innerHTML = meta.map(value => '<span>' + safe(value) + '</span>').join('');
@@ -494,39 +515,59 @@ function drawPool(status = '') {
         rows.map(r => [r.name, r.code, r.theme, ...fields.map(f =>
             Number.isFinite(r[f]) ? (r[f] > 0 ? '+' : '') + pct(r[f]) : '—')]),
         empty, Object.fromEntries(fields.map((f,i) => [labels[i],pool.header(f,labels[i])])));
+    const rangeButton = panel.querySelector('[data-sort-field="return_node"]');
+    if (rangeButton) rangeButton.title += ' · ' + rangeHint;
     panel.querySelectorAll('tbody tr').forEach((tr, i) => {
         const row = rows[i];
         fields.forEach((field, j) => {
             const cell = tr.cells[j+3];
+            if (field === 'return_node') {
+                cell.title = rangeHint + (Number.isFinite(row[field]) ? '' : ' · 暂无区间报价');
+                return;
+            }
             if (!Number.isFinite(row[field])) { cell.title = '该观察日暂无已核验数据'; return; }
             cell.className = cycleDirectionClass(row[field]);
-            if (j) cell.title = '截至 ' + data.day + '，近' + (10*j) + '个交易日 · ' +
+            if (j) cell.title = '截至 ' + data.day + '，近' + (field === 'return_10d' ? 10 : 20) + '个交易日 · ' +
                 (row.tdx_fields?.includes(field) ? '通达信日线' : '开盘啦区间榜，复权口径未披露');
         });
     });
     if (left && rows.length) panel.querySelector('.tablebox').scrollLeft = left;
-    $('fillQuotes').disabled = !data.members.length || pending;
-    $('poolStatus').textContent = pending ? '正在核对全池观察日行情…' : status;
+    $('fillQuotes').disabled = readOnly || !closed || !data.members.length || !!pending;
+    $('poolStatus').textContent = pending === 'range' ? '正在读取开盘啦区间涨幅…' :
+        pending ? '正在核对全池观察日行情…' : status;
 }
 $('nodePool').addEventListener('stockorderchange', () => drawPool($('poolStatus').textContent));
-$('fillQuotes').onclick = async () => {
+$('fillQuotes').onclick = () => refillPool(false);
+async function refillPool(rangeOnly) {
     const {day} = data, start = data.nodeDays[0], id = day + '/' + start, seq = loadSeq;
     if (!start || refillRequests.has(id)) return;
-    refillRequests.add(id);
+    const scope = rangeOnly ? 'range' : 'all';
+    data.nodeRangePending = false;
+    refillRequests.set(id,scope);
+    const top = () => $('nodePool').querySelector('.tablebox')?.scrollTop || 0;
+    const y = top();
     drawPool();
+    if (rangeOnly && y) $('nodePool').querySelector('.tablebox').scrollTop = y;
     let status = '';
     try {
-        const r = await api('node-quotes?day=' + day + '&start=' + start, {});
-        if (data.day === day && data.nodeDays[0] === start && seq === loadSeq) {
-            data.members = r.members;
-            status = '已核对三个区间，缺失项显示「—」。' + r.warnings.join('。');
+        const r = await api('node-quotes?day=' + day + '&start=' + start + '&scope=' + scope, {});
+        if (data.day === day && data.nodeDays[0] === start && seq === loadSeq && r.day === day && r.start === start) {
+            if (rangeOnly) {
+                for (const row of data.members) row.return_node = r.values[row.code] ?? null;
+            } else data.members = r.members;
+            status = (rangeOnly ? '' : '已核对四列涨幅，缺失项显示「—」。') + r.warnings.join('。');
         }
     } catch (err) { status = err.message; }
     finally {
         refillRequests.delete(id);
-        if (data.day === day && data.nodeDays[0] === start) drawPool(seq === loadSeq ? status : '');
+        if (data.day === day && data.nodeDays[0] === start) {
+            const offset = top();
+            drawPool(seq === loadSeq ? status : '');
+            if (rangeOnly && offset) $('nodePool').querySelector('.tablebox').scrollTop = offset;
+        }
+        if (seq !== loadSeq) scheduleNodeRange();
     }
-};
+}
 
 function drawJudgmentEditor() {
     const n = judgmentView.node;
@@ -543,6 +584,7 @@ function drawJudgmentEditor() {
 function drawEditor() {
     judgmentView.render();
     drawPool();
+    scheduleNodeRange();
     drawPlan();
     $('saveStatus').textContent = rev ? '已保存' : '';
     $('retryPlanSave').hidden = true;
@@ -1105,7 +1147,7 @@ watchReviewPublication(() => loading ? null : {
         finally {signal.removeEventListener('abort',release);release();}
     } else {
         // Leave the note, revision, journal form, and open private dialogs intact.
-        for(const field of ['fact','score','series','themes','allThemes','dropped','tiers','count','previous','next','days','sessions','members','nodeDays','nodeComplete']){
+        for(const field of ['fact','score','series','themes','allThemes','dropped','tiers','count','previous','next','days','sessions','members','nodeDays','nodeComplete','nodeRangePending']){
             data[field]=result[field];
         }
         paintMarket(true);
@@ -1114,6 +1156,7 @@ watchReviewPublication(() => loading ? null : {
         const box=$('nodePool').querySelector('.tablebox');
         const poolScroll=[box?.scrollLeft || 0,box?.scrollTop || 0];
         drawPool($('poolStatus').textContent);
+        scheduleNodeRange();
         $('nodePool').querySelector('.tablebox')?.scrollTo(...poolScroll);
         drawCalendar();
         if (pendingDetails===wanted.ticket) await restoreDayDetails(wanted.ticket,signal);

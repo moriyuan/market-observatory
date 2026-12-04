@@ -12,9 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .api import authenticated_write
 from .navigation import with_appearance, with_navigation
-from .review_data import chart_series, dashboard_data, detail, node_lookup
+from .review_data import chart_series, dashboard_data, detail, node_lookup, stock_identity
 from .review_store import Conflict, load_note, owner_id, plan_publication, plan_snapshot, plan_versions, restore_plan_publication
 from . import review_boundaries as boundaries
+from . import review_focus
 from .review_archives import (
     archive_detail,
     description_versions,
@@ -44,6 +45,15 @@ DEFAULT_CHOICES = {
     "states": ("启动", "延续", "主升", "分歧", "回流", "高潮", "退潮", "轮动"),
     "forms": ("连板接力", "高位抱团／绕异动", "300 弹性", "大容量趋势", "可转债"),
 }
+EmotionColor = Literal["neutral", "red", "deep-red", "bright-red", "light-green",
+                       "green", "deep-green", "pink", "light-pink"]
+DEFAULT_EMOTIONS = {
+    "拐点": "red", "拐点确认": "red", "主升": "deep-red", "高潮": "bright-red",
+    "主升中分化弱分歧": "light-green", "高位震荡": "light-pink", "分歧": "green",
+    "周期中修复回流": "pink", "退潮": "deep-green", "冰点": "deep-green",
+    "连续冰点": "deep-green", "大盘放量节点": "deep-red",
+}
+EMOTION_ALIASES = {"弱分歧": "light-green", "回流": "pink"}
 Money = Annotated[float, Field(gt=0, lt=1e12, allow_inf_nan=False)]
 Cost = Annotated[float, Field(ge=0, lt=1e12, allow_inf_nan=False)]
 
@@ -218,8 +228,11 @@ class DescriptionEdit(FormattedText):
     phases: list[CyclePhase] = Field(default_factory=list)
 
 
-class CarrierStock(Model):
-    leader: bool = False
+Identity = Annotated[str, Field(max_length=16, pattern=r"^[^\x00-\x1f\x7f]*$")]
+
+
+class RosterStock(Model):
+    identity: Identity = ""
     code: Annotated[str, Field(pattern=r"^([0-9]{6})?$")] = ""
     name: Short = ""
 
@@ -228,6 +241,20 @@ class CarrierStock(Model):
         if not (self.code or self.name):
             raise ValueError("请输入代表标的的代码或名称")
         return self
+
+
+class CarrierStock(RosterStock):
+    leader: bool = False
+
+
+class FocusEdit(Model):
+    version: str = Field(max_length=64)
+    start: Short
+    mainline: Text
+    alias: Short
+    roster: Annotated[list[RosterStock], Field(max_length=100)]
+    strongest: Text
+    source: Literal["rank", "manual", "none"]
 
 
 class ProfitGroup(FormattedText):
@@ -247,6 +274,7 @@ class ProfitGroup(FormattedText):
 
 class JournalEdit(FormattedText):
     text_fields = ("market", "profit")
+    focus: FocusEdit | None = None
     revision: int = Field(ge=0)
     market: Text = ""
     profit: Text = ""
@@ -274,6 +302,7 @@ def page(request: Request, day: date | None = None):
         ("REVIEW_CYCLE", "review_cycle.js"),
         ("REVIEW_CHOICES", "review_choices.js"),
         ("REVIEW_BOUNDARIES", "review_boundaries.js"),
+        ("REVIEW_FOCUS", "review_focus.js"),
         ("REVIEW_DAILY", "review_daily.js"),
         ("REVIEW_READING", "review_reading.js"),
         ("REVIEW_TEXT", "review_text.js"),
@@ -373,12 +402,19 @@ def data(
         if market_only:
             return {k: v for k, v in result.items() if k not in ("note", "calendar", "prevPlan")}
         result["judgment_choices"] = judgment_choices(db, user)
+        result["emotion_choices"] = dict(DEFAULT_EMOTIONS)
+        for name, color in db.execute(
+            "SELECT name,color FROM emotion_choices WHERE owner=? ORDER BY rowid", (user,)
+        ):
+            result["emotion_choices"].setdefault(name, EMOTION_ALIASES.get(name, color))
+        result["emotion_aliases"] = EMOTION_ALIASES
         result["plan_mode_library"] = [row[0] for row in db.execute(
             "SELECT name FROM plan_mode_library WHERE owner=? ORDER BY rowid", (user,)
         )]
         if overview:
             result["archives"] = directory(db, user)
             result["boundary_version"] = boundaries.version(result["archives"])
+            result["focus_context"] = review_focus.context(db, user, result["day"] or "", result["archives"])
         return result
 
 
@@ -421,10 +457,11 @@ def edit_archive(
             if body.boundary_version is not None:
                 before = boundaries.checked_directory(db, user, body.boundary_version)
             fields = body.model_fields_set - {"revision", "description", "boundary_version", "confirm_boundary"}
+            rename = review_focus.rename_preview(db, user, ds, body)
             revision = save_description(db, user, ds, body.revision, body.description,
                                         body.model_dump(mode="json", include=fields))
             if before is not None and not body.confirm_boundary:
-                changes = boundaries.impact(db, before, directory(db, user), ds)
+                changes = boundaries.impact(db, before, directory(db, user), ds) + rename
                 if changes:
                     db.rollback()
                     return dict(preview=changes)
@@ -499,38 +536,55 @@ def stock_choices(request: Request, day: date, q: Short = "", user=Depends(owner
 
 
 def direction_key(group):
-    stocks = tuple(sorted((s.get("code") or s["name"], bool(s.get("leader"))) for s in group["stocks"]))
+    stocks = tuple(sorted((s.get("code") or s["name"], stock_identity(s)) for s in group["stocks"]))
     return (group["theme"], group["form"], group.get("state", ""), group["evidence"].strip(), stocks)
 
 
-def prepare_journal(db, user, ds, body, old, revision, stamp):
-    value = body.model_dump(exclude={"revision", "state_additions"})
+def journal_prices(db, ds, old):
+    # Only this day's journal can fill a missing quote, e.g. when a
+    # representative is promoted after the local price pool was pruned.
+    prices = day_quotes(db, ds)
+    saved = defaultdict(set)
+    baskets = [g["stocks"] for g in old.get("groups", [])]
+    baskets.append(old.get("focus", {}).get("roster", []))
+    for rows in baskets:
+        for s in rows:
+            if s.get("code") and s.get("change") is not None:
+                saved[s["code"]].add((s.get("name"), s["change"]))
+    for code, values in saved.items():
+        quote = prices.get(code, {})
+        if quote.get("change") is None and len(values) == 1:
+            name, change = next(iter(values))
+            if not quote.get("name") or name == quote["name"]:
+                prices[code] = dict(quote, name=name, change=change)
+    return prices
+
+
+def prepare_journal(db, user, ds, body, old, revision, stamp, *, focus=None, prices=None):
+    value = body.model_dump(exclude={"revision", "state_additions", "focus"})
+    if focus is not None:
+        value["focus"] = focus
+    elif any("identity" in s for g in old.get("groups", []) for s in g["stocks"]):
+        raise Conflict("此日已保存标的身份，请在新版当日复盘中编辑")
     if value["groups"]:
-        attach_stock_quotes(value["groups"], day_quotes(db, ds))
+        attach_stock_quotes(value["groups"], prices if prices is not None else journal_prices(db, ds, old))
     keep_formats(value, old)
     previous_groups = defaultdict(list)
-    saved_quotes = defaultdict(set)
     for group in old.get("groups", []):
         previous_groups[group["theme"], group["form"], group["evidence"]].append(group)
-        for stock in group["stocks"]:
-            if stock.get("code") and stock.get("change") is not None:
-                saved_quotes[stock["code"], stock.get("name")].add(stock["change"])
     for submitted, group in zip(body.groups, value["groups"]):
         matches = previous_groups[group["theme"], group["form"], group["evidence"]]
         previous = matches.pop(0) if matches else {}
         prior_stocks = {(s.get("code"), s.get("name")): s for s in previous.get("stocks", [])}
-        for stock in group["stocks"]:
-            if not stock["leader"]:
+        for item, stock in zip(submitted.stocks, group["stocks"]):
+            if "identity" not in item.model_fields_set:
+                stock.pop("identity")
+            if "identity" in stock or not stock["leader"]:
                 stock.pop("leader")
             saved = prior_stocks.get((stock["code"], stock["name"]))
             if saved:
                 # Re-submitting an unchanged direction is not a quote refresh.
                 stock["change"] = saved.get("change")
-            elif stock["change"] is None:
-                # Editing the evidence must not erase an unambiguous quote from this day's journal.
-                quotes = saved_quotes.get((stock["code"], stock["name"]), ())
-                if len(quotes) == 1:
-                    stock["change"] = next(iter(quotes))
         keep_formats(group, previous)
         if "state" not in submitted.model_fields_set:
             group["state"] = previous.get("state", "")
@@ -568,6 +622,7 @@ class DailyEdit(Model):
     boundary: NodeBoundary
     confirm_boundary: bool = False
     additions: JudgmentAdditions = JudgmentAdditions()
+    emotion_additions: Annotated[dict[Choice, EmotionColor], Field(max_length=100)] | None = None
 
 
 @router.post("/daily")
@@ -589,8 +644,11 @@ def submit_daily(day: date, body: DailyEdit, user=Depends(owner), app=Depends(au
                 raise ValueError("请核对复盘日与节点层级")
             for key in ("tags", "forms", "carriers"):
                 node[key] = list(dict.fromkeys(filter(None, node[key])))
-            save_choices(db, user, node, record.get("node", {}), body.additions)
-            journal = prepare_journal(db, user, ds, body.journal, record.get("journal", {}), revision, stamp)
+            save_choices(db, user, node, record.get("node", {}), body.additions, body.emotion_additions)
+            old = record.get("journal", {})
+            prices = journal_prices(db, ds, old) if body.journal.groups or body.journal.focus else {}
+            focus, preview, initialize = review_focus.prepare(db, user, ds, before, body, old, prices)
+            journal = prepare_journal(db, user, ds, body.journal, old, revision, stamp, focus=focus, prices=prices)
             # Leave plan, origins and opportunities exactly as last saved.
             updated = dict(record, node=node, published_node=node, unified_daily=True)
             if journal:
@@ -598,9 +656,11 @@ def submit_daily(day: date, body: DailyEdit, user=Depends(owner), app=Depends(au
             if updated != record:
                 restore_plan_publication(db, user, ds, updated)
                 revision = store.write(db, user, ds, revision, updated)
+            if initialize:
+                review_focus.register_mainline(db, user, ds, initialize)
             boundaries.update_stage(db, user, ds, body.boundary)
             if not body.confirm_boundary:
-                changes = boundaries.impact(db, before, directory(db, user), ds)
+                changes = boundaries.impact(db, before, directory(db, user), ds) + preview
                 if changes:
                     db.rollback()
                     return dict(preview=changes)
@@ -628,7 +688,7 @@ def edit_journal(
         revision = record.pop("rev", 0)
         record.pop("stamp", None)
         try:
-            if record.get("unified_daily"):
+            if body.focus or record.get("unified_daily"):
                 raise Conflict("此日已使用当日复盘，请刷新页面后统一编辑")
             old = record.get("journal", {})
             value = prepare_journal(db, user, ds, body, old, revision, stamp)
@@ -795,7 +855,24 @@ def register_choices(db, user, additions):
     )
 
 
-def save_choices(db, user, node, old, additions):
+def save_choices(db, user, node, old, additions, emotions=None):
+    if emotions is None:
+        # The older editor only shows the original twelve moods.
+        for i, name in enumerate(old.get("tags", [])):
+            if name in DEFAULT_EMOTIONS:
+                continue
+            if name not in node["tags"]:
+                node["tags"].insert(i, name)
+            if name in old.get("links", {}):
+                node["links"].setdefault(name, old["links"][name])
+        if len(node["tags"]) > 100:
+            raise Conflict("此记录含其他当日状态，请刷新页面核对")
+    else:
+        db.executemany(
+            "INSERT OR IGNORE INTO emotion_choices(owner,name,color) VALUES(?,?,?)",
+            [(user, name, EMOTION_ALIASES.get(name, color))
+             for name, color in emotions.items() if name not in DEFAULT_EMOTIONS],
+        )
     if additions is None:
         # Older editors cannot render custom checkboxes or state options.
         for name in old.get("forms", []):
@@ -925,6 +1002,9 @@ def save(
             note["published_node"] = (
                 note["node"] if note["node"]["confirmed"] else published
             )
+            if (body.boundary is None
+                    and bool(published.get("start")) != bool(note["published_node"].get("start"))):
+                review_focus.guard_legacy_boundary(db, user, ds)
             notes[ds] = note
             nodes = dict(node_lookup(notes, ds))
             for name, d in note["origins"].items():

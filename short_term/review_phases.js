@@ -1,7 +1,7 @@
 const cyclePhases = (() => {
     const ordinal = i => '第' + ('一二三四五六七八九十'[i] || i + 1) + '阶段';
     const label = (phase,i) => ordinal(i) + (phase.name ? ' · ' + phase.name : '');
-    const tone = i => String(i % 6);
+    const tone = i => String([0,2,1,3,4,5][i % 6]);
     function previousDate(day) {
         const date = new Date(day + 'T00:00:00Z');
         date.setUTCDate(date.getUTCDate() - 1);
@@ -22,22 +22,22 @@ const cyclePhases = (() => {
         const date = d => (sameYear ? d.slice(5) : d).replaceAll('-','/');
         return '<span class="phase-legend">' + rows.map((p,i) => {
             const attrs = ' class="phase-line" data-phase-tone="' + tone(i) + '"';
-            const badge = i ? '<b class="boundary-badge secondary">小节点</b>' :
-                '<b class="boundary-badge primary">节点</b>';
-            const name = (interactive ? badge + ' ' : '') + safe(label(p,i));
+            const name = interactive && p.name ? String(i+1).padStart(2,'0')+'　'+safe(p.name) : safe(label(p,i));
             const dates = date(p.start) + (p.start === p.end ? '' : ' – ' + date(p.end));
             const text = '<span class="phase-name">' + name + '</span><span class="phase-dates">' + dates + '</span>';
             if (!interactive) return '<span' + attrs + '>' + text + '</span>';
             const days = archive.days.filter(d => d.day >= p.start && d.day <= p.end);
-            const weight = archive.days.length ? days.length / archive.days.length : 1 / rows.length;
+            if (!days.length) return '';
+            const column = archive.days.indexOf(days[0])+1;
             const target = archive.phase_nodes?.[i]?.day;
             const found = days.some(d => d.day === target);
             const hint = !target ? '起点交易日待核验' : !found ? date(target)+' 日卡待补' :
                 target !== p.start ? '首个交易日 '+date(target) : '';
             const action = found ? ' data-target-day="' + safe(target) + '" title="' +
                 (i ? '小节点 · 阶段起点' : '节点 · 周期起点') + ' · 定位到 ' + safe(target) + '"' : ' disabled="" title="' + hint + '"';
-            return '<button type="button"' + attrs + action + ' style="--weight:' + weight + '">' + text +
-                (hint ? '<small>'+hint+'</small>' : '') + '</button>';
+            return '<button type="button"' + attrs + action + ' style="grid-column:' + column +
+                ' / span '+days.length+'"><span class="phase-caption">' + text +
+                (hint ? '<small>'+hint+'</small>' : '') + '</span></button>';
         }).join('') + '</span>';
     }
     function paint(lane, archive) {
@@ -47,21 +47,13 @@ const cyclePhases = (() => {
             const anchor = card.querySelector('[data-cycle-day]');
             const day = anchor.dataset.cycleDay;
             card.querySelector('.boundary-badge')?.remove();
-            anchor.insertAdjacentHTML('afterend',cycleBoundary.badge(cycleBoundary.info(archive,day)));
-            let marker = card.querySelector('.phase-name');
+            anchor.querySelector('small').insertAdjacentHTML('beforeend',cycleBoundary.badge(cycleBoundary.info(archive,day),true));
             while (rows[i] && day > rows[i].end) i++;
             if (!rows[i] || day < rows[i].start) {
-                marker?.remove();
                 delete card.dataset.phaseTone;
                 continue;
             }
             card.dataset.phaseTone = tone(i);
-            if (!marker) {
-                marker = document.createElement('span');
-                marker.className = 'phase-name';
-                (card.querySelector('.boundary-badge') || anchor).after(marker);
-            }
-            marker.textContent = label(rows[i],i);
         }
     }
 

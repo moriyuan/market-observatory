@@ -27,12 +27,6 @@ function calendarCycleLookup(archives, sessions, today) {
     };
 }
 
-function judgmentNodeText(tags, node) {
-    const labels = Array.isArray(tags) ? tags.filter(tag => typeof tag === 'string' && tag.trim()) : [];
-    const marker = node?.level === 1 ? '节点日' : node?.level === 2 ? '小节点' : '';
-    return [labels.length ? labels.join(' · ') : '未填写', marker].filter(Boolean).join(' · ');
-}
-
 function calendarStatus(tags) {
     const labels = Array.isArray(tags) ? tags.filter(tag => typeof tag === 'string' && tag.trim()) : [];
     return {first: labels[0] || '', remaining: Math.max(0, labels.length - 1)};
@@ -51,11 +45,12 @@ const judgmentView = (() => {
     function summary(scope) {
         const n = published() || {}, boundary = cycleBoundary.current();
         if (!submitted()) return '<p class="empty">尚未提交当日复盘，点编辑开始填写。</p>';
-        const status = '<div class="daily-mood" title="'+safe(boundary.title)+'"><small>周期节点</small> '+
-            safe(judgmentNodeText(n.tags,boundary))+'</div>';
+        const marker = boundary.level === 1 ? ' · 节点日' : boundary.level === 2 ? ' · 小节点' : '';
+        const status = '<div class="daily-mood" title="'+safe(boundary.title)+'"><small>周期节点</small> <span>'+
+            judgmentChoices.emotions(n.tags,'未填写') + marker + '</span></div>';
         const reference = (data.themes || []).map(t =>
             '<span><b>'+safe(t.name)+'</b>　'+num(t.count)+' / '+num(t.previous)+' 只</span>').join('');
-        return status + reviewJournal.summary(data.note.journal || {},scope+'-'+data.day,n) +
+        return status + reviewJournal.summary(data.note.journal || {},scope+'-'+data.day,n,{cycleName:data.focus_context?.mainline}) +
             (reference ? '<details class="daily-more"><summary>行情参考</summary><div class="daily-watch"><small>主线涨停 / 昨日</small>'+
                 reference+'</div></details>' : '');
     }
@@ -100,7 +95,8 @@ const judgmentView = (() => {
     function begin() {
         if (readOnly || draft || day !== data.day || submitting) return;
         draft = drafts.get(day) || {day, node:structuredClone(note.node),
-            additions:{states:[],forms:[]}, base:base()};
+            additions:{states:[],forms:[]}, emotionAdditions:Object.create(null), base:base()};
+        draft.node.links = Object.assign(Object.create(null),draft.node.links);
         const changedBase = draft.base !== base();
         draft.base = base();
         $('judgmentNotice').textContent = changedBase ? '已恢复本页输入，提交后将更新刚才查看的记录。' : '';
@@ -116,6 +112,8 @@ const judgmentView = (() => {
             $('judgmentNotice').textContent = '当前记录为「' + cycleBoundary.current().title + '」。请核对层级和名称后再提交。';
         }
         cycleBoundary.edit(draft);
+        if (draft.ui?.original?.version !== data.focus_context?.version)
+            $('judgmentNotice').textContent = '周期或名单已更新。请先复制要保留的草稿，再点取消并重新编辑，以载入新名单。';
         $('custom').value = draft.custom || '';
     }
     function home() {
@@ -254,6 +252,10 @@ const judgmentView = (() => {
     $('custom').oninput = changed;
     $('confirmNode').onclick = async () => {
         if (!draft || submitting || readOnly || loading || day !== data.day) return;
+        if (draft.ui?.original?.version !== data.focus_context?.version) {
+            $('choiceStatus').textContent = $('judgmentNotice').textContent;
+            return;
+        }
         if ($('custom').value.trim()) {
             $('choiceStatus').textContent = '请先添加或清空输入的题材';
             $('custom').focus();
@@ -291,6 +293,7 @@ const judgmentView = (() => {
         open, render, changed, visible, summary, submitted,
         get node() { return draft?.node || note.node; },
         get additions() { return draft?.additions || {states:[],forms:[]}; },
+        get emotionAdditions() { return draft?.emotionAdditions || {}; },
         hasDraft: () => drafts.size > 0,
         switchDay(target) { if (day && day !== target) close(); }
     };

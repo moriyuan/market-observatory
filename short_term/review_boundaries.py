@@ -80,6 +80,8 @@ def impact(db, before, after, day):
                     lines.append(f"{verb} {p['start']} 阶段分界。")
     prior, current = parent(before, day), parent(after, day)
     origin = lambda row: row["start"] if row else "无起点"
+    if origin(prior) != origin(current):
+        lines.append(f"{day} 起新日评按所属周期读取主线、行情关联和前排，已提交日卡保留原快照。")
     lines.append("涨停股追踪与题材来源 " + (
         f"{origin(prior)} → {origin(current)}" if origin(prior) != origin(current)
         else f"仍为 {origin(current)}"))

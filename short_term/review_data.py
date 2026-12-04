@@ -6,18 +6,32 @@ from .review_cycle import cycle_track, ranked, theme_names
 from .review_store import ReviewStore, plan_publication
 
 
+def stock_identity(stock):
+    return stock.get("identity", "龙头" if stock.get("leader") else "")
+
+
 def calendar_node(record):
     node = record.get("published_node") or record.get("node", {})
     if not node.get("confirmed") and record.get("journal"):
         # A saved legacy journal has a calendar dot, but never publishes draft tags.
         node = dict(confirmed=True, start=False, tags=[], carriers=[], leaders="", forms=[], links={})
-    groups = record.get("journal", {}).get("groups", [])
-    if not groups or not node.get("confirmed"):
+    journal = record.get("journal", {})
+    groups = journal.get("groups", [])
+    focus = journal.get("focus", {})
+    roster = focus.get("roster", [])
+    if not (groups or roster) or not node.get("confirmed"):
         return node
-    leaders = [s.get("name") or s["code"] for g in groups for s in g["stocks"] if s.get("leader")]
+    tracked = {s["code"] for s in roster}
+    themes = {focus.get("mainline"), focus.get("alias")} - {""}
+    stocks = roster + [s for g in groups for s in g["stocks"]
+                       if g["theme"] not in themes or s.get("code") not in tracked]
+    explicit = {name for s in stocks if "identity" in s
+                for name in (s["code"], s["name"], f"{s['code']} {s['name']}")}
+    manual = [n for n in node.get("leaders", "").split("、") if n and n not in explicit]
+    leaders = [s.get("name") or s["code"] for s in stocks if stock_identity(s) == "龙头"]
     forms = [g["form"] for g in groups if g["form"]]
     return dict(node, forms=list(dict.fromkeys([*node.get("forms", []), *forms])),
-                leaders="、".join(dict.fromkeys(filter(None, [*node.get("leaders", "").split("、"), *leaders]))))
+                leaders="、".join(dict.fromkeys([*manual, *leaders])))
 
 
 def quotes(fact, universe):

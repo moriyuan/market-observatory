@@ -63,8 +63,7 @@
   <p id="cycleMeta" role="status"></p>
   <div id="archiveDetail" hidden>
     <div id="archiveDescription" role="region" aria-label="周期总览"></div>
-    <div class="phase-toolbar"><h3>周期阶段</h3><small id="descriptionStamp"></small><button id="editDescription" class="edit-link" aria-label="编辑周期">编辑周期</button><button id="descriptionHistory">修改记录</button></div>
-    <div id="phaseRail" aria-label="周期阶段划分" role="group"></div>
+    <div class="phase-toolbar"><small id="descriptionStamp"></small><button id="editDescription" class="edit-link" aria-label="编辑周期">编辑周期</button><button id="descriptionHistory">修改记录</button></div>
     <p id="archiveEmpty" hidden>暂无已归档的交易日卡片。</p>
     <div id="archiveTrack" data-reading="compare"><div class="archive-section-title"><h3>逐日演绎</h3><small id="cycleCount"></small><div class="cycle-controls">
       <div class="reading-modes" role="group" aria-label="日卡阅读方式">
@@ -72,7 +71,10 @@
         <button type="button" data-reading="full" aria-pressed="false">全文</button>
       </div>
       <button id="cycleBack" type="button" aria-label="向前浏览交易日">‹</button><button id="cycleForward" type="button" aria-label="向后浏览交易日">›</button></div></div>
-    <ol id="cycleDays" aria-label="逐日周期轨迹" tabindex="0"></ol></div>
+    <div id="cycleDays" role="region" aria-label="逐日周期轨迹" tabindex="0">
+      <div id="phaseRail" aria-label="周期阶段划分" role="group"></div>
+      <ol id="dayLane"></ol>
+    </div></div>
   </div>
 </section>
 <div class="twocol journal" id="judgment">
@@ -124,13 +126,16 @@
   </div>
   <label id="stageField" hidden>阶段名 <input id="stageName" maxlength="40" placeholder="选填"></label>
   <p id="boundaryHint" role="status"></p>
-  <div class="node-heading"><h4 id="nodeTagsTitle">当日状态</h4></div>
+  <div class="node-heading"><h4 id="nodeTagsTitle">当日状态 <small>可多选</small></h4>
+    <button type="button" id="addEmotion" aria-haspopup="dialog" aria-controls="choiceDialog">＋ 新增状态</button>
+  </div>
   <div id="tags" class="pills" role="group" aria-labelledby="nodeTagsTitle"></div>
   <details id="dailyExtra"><summary>节点关联与补充观点</summary><div id="tagLinks"></div>
   <label>补充观点<textarea id="assessment" rows="3" placeholder="选填，原有判断依据保留在这里"></textarea></label></details>
 </div>
 <div id="dailyWords" hidden></div>
 <div id="dailyThemesPane" hidden>
+  <section id="focusControls" aria-label="周期主线与最强题材"></section>
   <datalist id="journalStockHints"></datalist><datalist id="journalForms"></datalist><datalist id="dailyNames"></datalist>
   <div id="freeDirections"></div>
   <div class="judgment-themes"><div class="node-heading"><h3 id="judgmentThemes">题材与赚钱方向</h3><small id="carrierBasis"></small></div>
@@ -185,7 +190,15 @@
   <form id="choiceEditor">
     <h2 id="choiceTitle"></h2>
     <label><span id="choiceLabel"></span><input id="choiceName" autofocus autocomplete="off" aria-describedby="choiceHelp choiceError"></label>
-    <small id="choiceHelp">最多 24 字。保存后可在其他复盘日选用。</small>
+    <small id="choiceHelp">最多 24 字。提交复盘后可在其他日期选用。</small>
+    <label id="choicePalette" hidden><span id="choiceColorLabel">文字颜色</span>
+      <select id="choiceColor" class="emotion-word">
+        <option value="neutral">中性</option>
+        <option value="red">中红</option><option value="deep-red">深红</option><option value="bright-red">鲜红</option>
+        <option value="light-green">浅绿</option><option value="green">中绿</option><option value="deep-green">深绿</option>
+        <option value="pink">粉</option><option value="light-pink">浅粉</option>
+      </select>
+    </label>
     <small id="choiceError" role="alert"></small>
     <div class="actions"><button id="choiceCancel" type="button">取消</button><button id="choiceApply" class="accent" type="submit">添加并选用</button></div>
   </form>
@@ -206,6 +219,7 @@
 /* REVIEW_CHOICES */
 /* REVIEW_TEXT */
 /* REVIEW_PHASES */
+/* REVIEW_FOCUS */
 /* REVIEW_JOURNAL */
 /* REVIEW_OUTLOOK */
 /* REVIEW_BOUNDARIES */

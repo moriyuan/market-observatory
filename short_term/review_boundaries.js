@@ -57,6 +57,7 @@ const cycleBoundary = (() => {
             draft.boundaryEdited = true;
             choice.level = level;
             draw();
+            if (typeof dailyReview !== 'undefined') dailyReview.updateBoundary?.(draft);
             judgmentView.changed();
         });
         $('stageName').oninput = () => {
@@ -70,8 +71,8 @@ const cycleBoundary = (() => {
         return new Promise(resolve => {
             const box = doc.createElement('dialog');
             box.className = 'boundary-preview';
-            box.setAttribute('aria-label','核对节点变更');
-            box.innerHTML = '<h2>核对节点变更</h2><div>' +
+            box.setAttribute('aria-label','核对复盘变更');
+            box.innerHTML = '<h2>核对复盘变更</h2><div>' +
                 lines.map(s => '<p>'+safe(s)+'</p>').join('') +
                 '</div><form method="dialog"><button value="cancel" autofocus>返回编辑</button>' +
                 '<button value="apply" class="accent">确认提交</button></form>';

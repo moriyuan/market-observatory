@@ -14,7 +14,9 @@ test('missing boundary cards never move the node to a later quoted day', () => {
     assert.deepEqual([...html.matchAll(/data-target-day="([^"]+)"/g)].map(m=>m[1]),
         ['2026-11-27']);
     assert.match(html, /日卡待补/);
-    assert.ok(html.includes('--weight:' + 2/3));
+    assert.deepEqual([...html.matchAll(/grid-column:(\d+) \/ span (\d+)/g)].map(m=>m.slice(1)),
+        [['1','2'],['3','1']]);
+    assert.ok(!html.includes('span 0')); // A stage without dated cards has no visual width.
 });
 
 test('historical phase legends do not require cards or add interactive controls', () => {

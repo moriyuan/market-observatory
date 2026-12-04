@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const source = ['review_boundaries.js','review_reading.js'].map(file =>
+const source = ['review_choices.js','review_boundaries.js','review_reading.js'].map(file =>
     require('node:fs').readFileSync(require('node:path').join(__dirname,file),'utf8')).join('\n');
 
 function workspace(submitted=true) {
@@ -129,20 +129,23 @@ test('judgment combines submitted moods with node identity without changing save
     const {env,view,$}=workspace();
     await view.open(env.data.day);
     env.data.note.published_node = {confirmed:true,tags:['主升','高潮'],assessment:'记录'};
+    env.data.emotion_choices = {'主升':'deep-red','高潮':'bright-red'};
+    const text = () => $('judgmentDetail').innerHTML.replace(/<[^>]*>/g,'');
     env.data.archives = [];
     view.render();
     assert.match($('judgmentDetail').innerHTML,/周期节点/);
-    assert.match($('judgmentDetail').innerHTML,/主升 · 高潮/);
+    assert.match(text(),/主升 · 高潮/);
+    assert.match($('judgmentDetail').innerHTML,/data-emotion-color="deep-red">主升<\/span> · <span[^>]*data-emotion-color="bright-red">高潮/);
     assert.doesNotMatch($('judgmentDetail').innerHTML,/当日情绪与事件|>普通日</);
     env.data.archives = [{start:env.data.day,end:env.data.day,phase_nodes:[]}];
     view.render();
-    assert.match($('judgmentDetail').innerHTML,/主升 · 高潮 · 节点日/);
+    assert.match(text(),/主升 · 高潮 · 节点日/);
     assert.deepEqual(env.data.note.published_node.tags,['主升','高潮']);
     env.data.archives = [{start:'2026-11-25',end:env.data.day,phase_nodes:[
         {start:'2026-11-25',day:'2026-11-25'}, {start:env.data.day,day:env.data.day,name:'回流'}
     ]}];
     view.render();
-    assert.match($('judgmentDetail').innerHTML,/主升 · 高潮 · 小节点/);
+    assert.match(text(),/主升 · 高潮 · 小节点/);
     assert.match($('judgmentDetail').innerHTML,/阶段起点.*回流/);
     env.data.note.published_node.tags=[];
     view.render();

@@ -105,6 +105,8 @@ class ReviewStore:
                     PRIMARY KEY(owner,name));
                 CREATE TABLE IF NOT EXISTS judgment_choices(owner TEXT NOT NULL,kind TEXT NOT NULL,
                     name TEXT NOT NULL,PRIMARY KEY(owner,kind,name));
+                CREATE TABLE IF NOT EXISTS emotion_choices(owner TEXT NOT NULL,name TEXT NOT NULL,
+                    color TEXT NOT NULL,PRIMARY KEY(owner,name));
                 CREATE TABLE IF NOT EXISTS notes(owner TEXT NOT NULL,day TEXT NOT NULL,
                     rev INTEGER NOT NULL,stamp TEXT NOT NULL,body TEXT NOT NULL,
                     PRIMARY KEY(owner,day,rev));
@@ -115,6 +117,9 @@ class ReviewStore:
                     stamp TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(owner,start,rev));
                 CREATE TABLE IF NOT EXISTS cycle_overviews(owner TEXT, start TEXT, rev INTEGER,
                     fields TEXT NOT NULL, PRIMARY KEY(owner,start,rev));
+                CREATE TABLE IF NOT EXISTS cycle_focus_changes(
+                    owner TEXT NOT NULL, start TEXT NOT NULL, mainline TEXT NOT NULL, day TEXT NOT NULL,
+                    rev INTEGER NOT NULL, alias TEXT, roster TEXT, PRIMARY KEY(owner,start,mainline,day));
             """)
             db.execute("BEGIN IMMEDIATE")
             db.execute(

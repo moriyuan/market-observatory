@@ -192,9 +192,16 @@ def save_description(db, owner, start, revision, content, overview=None):
 
 
 def day_quotes(db, day):
-    return quotes(
-        ReviewStore.get(db, "facts", day, {}), ReviewStore.get(db, "universe", day, {})
-    )
+    def same_day(row):
+        return all(str(row[key]).replace("-", "") == day.replace("-", "")
+                   for key in ("day", "date", "trade_date") if row.get(key))
+
+    fact = ReviewStore.get(db, "facts", day, {})
+    universe = ReviewStore.get(db, "universe", day, {})
+    stocks = fact.get("stocks", []) if same_day(fact) else []
+    rows = universe.get("rows", {}) if same_day(universe) else {}
+    return quotes(dict(stocks=[s for s in stocks if same_day(s)]),
+                  dict(rows={c:r for c,r in rows.items() if same_day(r)}))
 
 
 def attach_stock_quotes(groups, prices):

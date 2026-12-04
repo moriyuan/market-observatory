@@ -1,7 +1,7 @@
 const cycleDirectionClass = value => value > 0 ? 'cycle-gain' : value < 0 ? 'cycle-loss' : '';
 
 const cycleTimeline = (() => {
-    const lane = $('cycleDays');
+    const lane = $('dayLane'), track = $('cycleDays');
     const indices = [['sh000001', '上证'], ['sz399001', '深成'], ['sz399006', '创业板'], ['sh000688', '科创50']];
     const breadth = [['up', '上涨家数'], ['down', '下跌家数'], ['limit_up', '涨停家数'], ['limit_down', '跌停家数']];
     const detailPanel = $('archiveDetail');
@@ -87,34 +87,34 @@ const cycleTimeline = (() => {
             countRow + scoreCell(d, 'ice', '冰点分', 8) + scoreCell(d, 'climax', '高潮分', 10) + '</dl></div>';
     }
 
-    function card(d, start, selected) {
+    function card(d, start, selected, cycleName) {
         const url = '?day=' + encodeURIComponent(d.day) + '&amp;cycle=' + encodeURIComponent(start) + '#dailyJournal';
         const date = d.day.slice(5).replace('-', '/');
         const weekday = '日一二三四五六'[new Date(d.day + 'T12:00:00Z').getUTCDay()];
         return '<li class="cycle-stop' + (d.day === selected ? ' is-current' : '') + (d.day === start ? ' is-start' : '') +
             '"><article><header><a data-cycle-day="' + d.day + '" href="' + url + '" aria-label="复盘 ' + d.day + '">' +
-            '<time datetime="' + d.day + '">' + date + '</time> <small>周' + weekday + '</small></a><span>' +
-            (d.day === selected ? '观察日' : '') +
-            '</span></header><div class="reading-title"><div class="day-mood' + (d.tags.length ? '' : ' unmarked') + '">' +
-            safe(d.tags.join(' · ') || '情绪待标注') + '</div>' +
-            (readOnly ? '' : '<button class="edit-link" aria-label="编辑 ' + d.day + ' 的盘面记录" data-edit-journal="' + d.day + '">编辑</button>') +
-            '</div><div class="day-body" tabindex="0" role="group" aria-label="' + d.day + ' 日评与题材">' +
-            reviewJournal.summary(d.journal || {}, 'cycle-' + start + '-' + d.day, d.node || {}) +
+            '<small>周' + weekday + '</small><time datetime="' + d.day + '">' + date + '</time></a>' +
+            '<div class="day-judgment"><small>当日情绪'+(d.day === selected ? ' · 观察日' : '')+'</small>' +
+            '<h4 class="day-mood' + (d.tags.length ? '' : ' unmarked') + '">' +
+            judgmentChoices.emotions(d.tags) + '</h4></div>' +
+            (readOnly ? '' : '<button class="edit-link" title="编辑当天复盘" aria-label="编辑 ' + d.day + ' 的盘面记录" data-edit-journal="' + d.day + '"></button>') +
+            '</header><div class="day-body" tabindex="0" role="group" aria-label="' + d.day + ' 日评与题材">' +
+            reviewJournal.summary(d.journal || {}, 'cycle-' + start + '-' + d.day, d.node || {}, {cycleName}) +
             '<details class="daily-more"><summary>行情参考</summary><ul class="day-themes">' +
             (d.themes.map(themeRow).join('') || '<li class="empty">当日题材待补</li>') + '</ul></details>' +
             '</div>' + marketRows(d) + '</article></li>';
     }
 
     function controls() {
-        $('cycleBack').disabled = lane.scrollLeft < 2;
-        $('cycleForward').disabled = lane.scrollLeft >= lane.scrollWidth - lane.clientWidth - 2;
+        $('cycleBack').disabled = track.scrollLeft < 2;
+        $('cycleForward').disabled = track.scrollLeft >= track.scrollWidth - track.clientWidth - 2;
     }
     function move(direction) {
         const step = lane.children.length > 1 ? lane.children[1].offsetLeft - lane.children[0].offsetLeft : lane.clientWidth;
-        lane.scrollBy({left: direction * step, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth'});
+        track.scrollBy({left: direction * step, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth'});
     }
-    lane.addEventListener('scroll', controls, {passive: true});
-    new ResizeObserver(controls).observe(lane);
+    track.addEventListener('scroll', controls, {passive: true});
+    new ResizeObserver(controls).observe(track);
     $('cycleBack').onclick = () => move(-1);
     $('cycleForward').onclick = () => move(1);
     $('phaseRail').onclick = e => {
@@ -124,7 +124,7 @@ const cycleTimeline = (() => {
         if (!link) return;
         link.focus({preventScroll:true});
         link.closest('li').scrollIntoView({block:'nearest',inline:'start',behavior:'instant'});
-        history.replaceState({...history.state,cycleLeft:lane.scrollLeft}, '', location.href);
+        history.replaceState({...history.state,cycleLeft:track.scrollLeft}, '', location.href);
     };
     const modes = $('archiveTrack').querySelectorAll('button[data-reading]');
     for (const mode of modes) mode.onclick = () => {
@@ -137,14 +137,14 @@ const cycleTimeline = (() => {
         if (score) return showScore(score.dataset.scoreDay);
         const edit = event.target.closest('[data-edit-journal]');
         if (edit) {
-            history.replaceState({...history.state,cycleLeft:lane.scrollLeft},'',location.href);
+            history.replaceState({...history.state,cycleLeft:track.scrollLeft},'',location.href);
             return judgmentView.open(edit.dataset.editJournal,true);
         }
         if (event.target.closest('details,button,.day-body') || getSelection()?.toString()) return;
         const anchor = event.target.closest('[data-cycle-day]');
         const link = anchor || event.target.closest('.cycle-stop')?.querySelector('[data-cycle-day]');
         if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        history.replaceState({...history.state, cycleLeft: lane.scrollLeft}, '', location.href);
+        history.replaceState({...history.state, cycleLeft: track.scrollLeft}, '', location.href);
         // Open in place so other dates' unsubmitted drafts survive. Modified
         // clicks still use the dated deep link in a separate tab.
         event.preventDefault();
@@ -167,6 +167,7 @@ const cycleTimeline = (() => {
         opened = null;
         detailPanel.hidden = true;
         lane.replaceChildren();
+        reviewJournal.observeCards(lane);
         toggle.setAttribute('aria-expanded','false');
         toggle.removeAttribute('aria-busy');
         toggle.textContent = '查看逐日演绎';
@@ -204,7 +205,10 @@ const cycleTimeline = (() => {
         const rail = $('phaseRail');
         const markup = cyclePhases.legend(result, true);
         if (rail.innerHTML !== markup) rail.innerHTML = markup;
+        rail.hidden = !rail.querySelector('button');
+        track.style.setProperty('--day-count',Math.max(1,result.days.length));
         cyclePhases.paint(lane, result);
+        reviewJournal.observeCards(lane);
     }
     async function open(signal) {
         if (!selected) return;
@@ -239,10 +243,9 @@ const cycleTimeline = (() => {
         $('editDescription').disabled = readOnly;
         $('archiveTrack').hidden = !result.days.length;
         $('archiveEmpty').hidden = !!result.days.length;
-        lane.innerHTML = result.days.map(d => card(d,start,data.day)).join('');
+        lane.innerHTML = result.days.map(d => card(d,start,data.day,result.mainline)).join('');
         paintPhases(result);
-        $('phaseRail').scrollLeft = 0;
-        lane.scrollLeft = history.state?.cycleLeft || 0;
+        track.scrollLeft = history.state?.cycleLeft || 0;
         controls();
     }
     picker.onchange = () => {
@@ -351,11 +354,16 @@ const cycleTimeline = (() => {
             }
             pendingCarrierRefresh = false;
             const strength = new Map((model.fact.strength || []).map(row => [row.name, row]));
-            const main = new Map(model.themes.map((theme, i) => [theme.name, {...theme, position:i+1}]));
+            const focus = dailyReview.focus || {};
+            const mapped = name => focus.alias && name===focus.alias ? focus.mainline : name;
+            const main = new Map();
+            model.themes.forEach((theme,i) => {
+                if (!main.has(mapped(theme.name))) main.set(mapped(theme.name),{...theme,position:i+1});
+            });
             const directions = new Set(dailyReview.names());
             const candidates = new Set(main.keys());
             const extra = new Set([...strength.keys(), ...node.carriers, ...(model.calendar[model.nodeDays[0]]?.carriers || []),
-                ...Object.keys(node.theme_states)]);
+                ...Object.keys(node.theme_states)].map(mapped));
             for (const name of main.keys()) extra.delete(name);
             for (const name of directions) {
                 candidates.delete(name);
@@ -366,7 +374,9 @@ const cycleTimeline = (() => {
             const disabled = readOnly ? ' disabled' : '';
             const states = judgmentChoices.values('states');
             const render = name => {
-                const text = safe(name), row = strength.get(name), theme = main.get(name);
+                const theme = main.get(name), linked = name === focus.mainline && focus.alias;
+                const carrier = linked && !node.carriers.includes(name) ? linked : name;
+                const text = safe(name), row = strength.get(theme?.name || linked || name);
                 const options = judgmentChoices.stateOptions(states, node.theme_states[name]);
                 const rank = theme ? '<span class="carrier-rank">' + String(theme.position).padStart(2,'0') + '</span>' :
                     row?.rank ? '<span class="strength-rank" title="收盘强度排名">#' + safe(row.rank) + '</span>' : '';
@@ -376,8 +386,8 @@ const cycleTimeline = (() => {
                     (directions.has(name) && row?.strength != null ? '强度 ' : '') + num(row?.strength);
                 return '<tr><th scope="row">' + rank + text + strengthNote +
                     '</th><td class="strength-value">' + value + '</td><td><label class="carrier-check">' +
-                    '<input type="checkbox" data-group="carriers" value="' + text + '" aria-label="' + text + '节点载体"' +
-                    (node.carriers.includes(name) ? ' checked' : '') + disabled + '></label></td><td>' +
+                    '<input type="checkbox" data-group="carriers" value="' + safe(carrier) + '" aria-label="' + text + '节点载体"' +
+                    (node.carriers.includes(carrier) ? ' checked' : '') + disabled + '></label></td><td>' +
                     '<select data-state-for="' + text + '" title="' + safe(node.theme_states[name]) +
                     '" aria-label="' + text + '当日状态"' + disabled +
                     '>' + options + '</select></td></tr>';

@@ -1,5 +1,4 @@
 'use strict';
-const tags = ['拐点', '拐点确认', '主升', '高潮', '主升中分化弱分歧', '高位震荡', '分歧', '周期中修复回流', '退潮', '冰点', '连续冰点', '大盘放量节点'];
 const holdings = {
     key: 'holdings', kind: 'holding', label: '持仓', rowsId: 'holdingRows', addId: 'addHolding',
     identity: [['stock', '股票名称', '名称或代码'], ['position', '当前仓位', '如 2 成']],
@@ -104,7 +103,8 @@ function modal(title, html) {
 function buttons(id, items, selected, group) {
     $(id).innerHTML = items.map(v => {
         const [value, label] = Array.isArray(v) ? v : [v, v];
-        return '<label><input type="checkbox" data-group="' + group + '" value="' + safe(value) + '" ' + (selected.includes(value) ? 'checked' : '') + '>' + safe(label) + '</label>';
+        const word = group === 'tags' ? judgmentChoices.emotionWord(label,true) : safe(label);
+        return '<label><input type="checkbox" data-group="' + group + '" value="' + safe(value) + '" ' + (selected.includes(value) ? 'checked' : '') + '>' + word + '</label>';
     }).join('');
 }
 
@@ -256,7 +256,8 @@ async function submitDaily(edit,node,journal) {
     await save(); // finish any separate plan draft before taking the shared revision
     if (loading || edit.day !== data.day) throw Error('日期已变化，请重新选择复盘日');
     inFlight = cycleBoundary.submit('daily?day='+edit.day, {
-        node, journal:{...journal,revision:rev}, boundary:edit.boundary, additions:edit.additions
+        node, journal:{...journal,revision:rev}, boundary:edit.boundary, additions:edit.additions,
+        emotion_additions:edit.emotionAdditions
     }).then(r => {
         rev = r.revision;
         note.node = data.note.node = data.note.published_node = r.node;
@@ -587,7 +588,7 @@ function drawJudgmentEditor() {
     const n = judgmentView.node;
     $('custom').value = '';
     $('start').checked = n.start;
-    buttons('tags', tags, n.tags, 'tags');
+    judgmentChoices.drawEmotions();
     judgmentChoices.drawForms();
     cycleTimeline.editor(data, n);
     drawTagLinks();
@@ -795,8 +796,15 @@ for (const list of planLists) {
 function refreshNode() {
     judgmentView.changed();
 }
-$('tags').onchange = () => {
-    judgmentView.node.tags = selected('tags');
+$('tags').onchange = event => {
+    if (event.target.checked && judgmentView.node.tags.length >= 100) {
+        event.target.checked = false;
+        $('choiceStatus').textContent = '每天最多勾选 100 种当日状态';
+        return;
+    }
+    const checked = new Set(selected('tags'));
+    const retained = judgmentView.node.tags.filter(name => checked.delete(name));
+    judgmentView.node.tags = [...retained, ...checked];
     drawTagLinks();
     refreshNode();
 };

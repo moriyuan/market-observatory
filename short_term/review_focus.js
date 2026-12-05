@@ -16,8 +16,8 @@ const reviewFocus = (() => {
             (f.strongest===name?'<span class="focus-label is-best" title="'+
             (f.source==='rank'?'收盘涨停池榜首':'作者选择')+'">◆ '+(cycle?'日内最强题材':'最强题材')+'</span>':'');
     }
-    function identity(s,manual) {
-        return s.identity ?? (s.leader || [s.name,s.code,s.code+' '+s.name].some(k=>k && manual.has(k))?'龙头':'');
+    function identity(s) {
+        return s.identity ?? (s.leader ? '龙头' : '');
     }
     function create(model, saved, context=model.focus_context || {}) {
         const f = {start:context.start || '',mainline:context.mainline || '',alias:context.alias || '',
@@ -37,8 +37,8 @@ const reviewFocus = (() => {
         return start === '2026-11-27' && mainline === '华为国产算力' &&
             day >= start && day <= '2026-12-04' ? '华为概念' : '';
     }
-    function stock(s={}, manual=new Set(), front=false) {
-        const who = identity(s,manual);
+    function stock(s={}, front=false) {
+        const who = identity(s);
         return '<div class="stock-row"'+(s.identity==null?' data-legacy="'+(s.leader?'star':'plain')+'"':'')+'>'+
             '<input data-stock list="journalStockHints" maxlength="165" aria-label="'+(front?'前排股':'代表股')+
             '" placeholder="代码或名称" value="'+safe([s.code,s.name].filter(Boolean).join(' '))+'">'+
@@ -46,14 +46,18 @@ const reviewFocus = (() => {
             (front?'':'<button type="button" data-promote title="加入周期主线前排">入前排</button>')+
             '<button type="button" data-remove-stock aria-label="移除个股">×</button></div>';
     }
+    function stockReference(input) {
+        const value = input.trim();
+        if (!value) return null;
+        const match = /^(\d{6})(?:\s+(.+))?$/.exec(value);
+        return {code:match?.[1] || '',name:match ? (match[2] || '') : value};
+    }
     function readStock(row,front=false) {
-        const value = row.querySelector('[data-stock]').value.trim();
-        if (!value) {
+        const result = stockReference(row.querySelector('[data-stock]').value);
+        if (!result) {
             if (row.querySelector('[data-identity]').value.trim()) throw Error('请填写身份对应的个股，或移除这一行。');
             return null;
         }
-        const match = /^(\d{6})(?:\s+(.+))?$/.exec(value);
-        const result = {code:match?.[1] || '',name:match?(match[2] || ''):value};
         const role = row.querySelector('[data-identity]').value.trim();
         if (front || !row.dataset.legacy) result.identity=role;
         else if (row.dataset.legacy==='star') result.leader=true;
@@ -66,8 +70,8 @@ const reviewFocus = (() => {
             '<p class="focus-help">名单和身份从 '+safe(day)+' 起沿用'+(ctx.next_roster?'至 '+safe(ctx.next_roster)+' 前':'')+
             '，已提交日卡不变。身份可自填或清空。</p>'+
             (ctx.leaders && !f.roster.length?'<p class="focus-help">周期龙头原文 · '+safe(ctx.leaders)+'　请核对后添加</p>':'')+
-            '<div class="stock-rows">'+f.roster.map(s=>stock(s,new Set(),true)).join('')+'</div>';
+            '<div class="stock-rows">'+f.roster.map(s=>stock(s,true)).join('')+'</div>';
         return panel;
     }
-    return {canonical,rank,badges,identity,create,bareDirection,archiveAlias,stock,readStock,rosterPanel};
+    return {canonical,rank,badges,identity,create,bareDirection,archiveAlias,stock,stockReference,readStock,rosterPanel};
 })();

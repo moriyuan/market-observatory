@@ -106,19 +106,19 @@ const reviewJournal = (() => {
                 strongest:focus.strongest === alias ? cycleName : focus.strongest};
         }
         const themes = dailyThemes(node,journal.groups || [],focus);
-        const leaders = new Set((node.leaders || '').split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean));
-        const extra = new Set(leaders);
+        const extra = new Set((node.leaders || '').split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean));
+        for (const s of [...(focus.roster || []),...(journal.groups || []).flatMap(g=>g.stocks || [])]) {
+            for (const key of [s.name,s.code,[s.code,s.name].join(' ')]) extra.delete(key);
+        }
         function identity(s) {
-            const names = [s.name,s.code,[s.code,s.name].join(' ')];
-            for (const key of names) extra.delete(key);
-            const role = reviewFocus.identity(s, leaders);
+            const role = reviewFocus.identity(s);
             return role ? ' <small class="stock-identity">'+safe(role)+'</small>' : '';
         }
         let index = 0;
-        function stockGroup(stocks, compact) {
+        function stockGroup(stocks, compact, label = '核心个股') {
             const pool = StockPoolSort.pool(scope + '-group-' + index++);
             const controls = stocks.length ? stockControls(pool) : '';
-            const listLabel = cycle ? ' role="group" aria-label="核心个股"' : '';
+            const listLabel = compact ? ' role="group" aria-label="' + label + '"' : '';
             const stockList = '<div data-journal-stocks' + (compact ? ' data-front-list' : '') + listLabel + '>' +
                 pool.rows(stocks.map((s,i)=>({...s,index:i}))).map(s => {
                     const notes = [s.cycleFront && '周期前排',s.quoteConflict && '历史报价不一致'].filter(Boolean).join(' · ');
@@ -140,7 +140,13 @@ const reviewJournal = (() => {
             return '<div class="daily-form" data-journal-group><b>' + safe(g.form) + '</b> ' +
                 state + ' ' + sort + '<p>' + reviewText.render(g,'evidence') + '</p>' + stockList + '</div>';
         }
-        function topicDetails(topic, roster) {
+        function topicStockSection(stocks, label) {
+            if (!stocks.length) return '';
+            const {sort,stockList} = stockGroup(stocks,true,label);
+            return '<div class="topic-stock-section" data-journal-group><div class="topic-form-name"><b>' +
+                label + '</b>' + sort + '</div>' + stockList + '</div>';
+        }
+        function topicDetails(topic, roster, isMain) {
             const rows = new Map();
             function add(stock, cycleFront = false) {
                 // An unidentified stock has no reliable key for deduplication.
@@ -165,14 +171,25 @@ const reviewJournal = (() => {
             const states = topic.name ? '' : [...new Set(topic.groups.map(g=>g.state).filter(Boolean))].join(' · ');
             const evidence = topic.groups.filter(g=>g.evidence?.trim()).map(g=>
                 '<p class="topic-evidence">' + reviewText.render(g,'evidence') + '</p>').join('');
-            if (!rows.size && !forms && !states && !evidence) return '<p class="topic-missing">暂无补充记录</p>';
-            const {sort,stockList} = stockGroup([...rows.values()],true);
-            const heading = forms || states || rows.size ? '<div class="topic-form-name">' +
+            const stocks = [...rows.values()];
+            let sort = '', stockList = '';
+            if (isMain) {
+                const front = stocks.filter(s=>s.cycleFront);
+                const representatives = stocks.filter(s=>!s.cycleFront);
+                const selected = cycle ? representatives.filter(s=>s.code && s.change>0)
+                    .sort((a,b)=>b.change-a.change).slice(0,3) : representatives;
+                stockList = topicStockSection(front,'主线前排') +
+                    topicStockSection(selected,cycle ? '当日强势' : '当日代表股');
+            } else if (stocks.length) {
+                ({sort,stockList} = stockGroup(stocks,true));
+            }
+            if (!stockList && !forms && !states && !evidence) return '<p class="topic-missing">暂无补充记录</p>';
+            const heading = forms || states || sort ? '<div class="topic-form-name">' +
                 (forms ? '<b>' + safe(forms) + '</b>' : '') +
                 (states ? '<span class="profit-state">' + safe(states) + '</span>' : '') +
-                (rows.size ? sort : '') + '</div>' : '';
+                sort + '</div>' : '';
             return '<div class="daily-form topic-form" data-journal-group>' +
-                heading + evidence + (rows.size ? stockList : '') + '</div>';
+                heading + evidence + stockList + '</div>';
         }
         const groups = [], watch = [];
         for (const t of themes.values()) {
@@ -183,13 +200,14 @@ const reviewJournal = (() => {
                 (!t.name ? '' : t.conflict ? '<span class="daily-conflict">待核对 · ' + safe(t.conflict) + '</span>' :
                     t.state ? '<span class="profit-state">' + safe(t.state) + '</span>' :
                         badge || cycle ? '<small class="profit-state">待判断</small>' : '');
-            const roster = t.name && t.name===focus.mainline ? (focus.roster || []) : [];
+            const isMain = !!t.name && t.name===focus.mainline;
+            const roster = isMain ? (focus.roster || []) : [];
             if (badge || t.groups.length) {
                 const codes = new Set(roster.map(s=>s.code));
-                const details = cycle ? topicDetails(t,roster) :
-                    t.groups.map(g=>direction(g,codes,Boolean(t.name && t.name===focus.mainline && !roster.length))).join('') +
+                const details = !showTracked ? topicDetails(t,roster,isMain) :
+                    t.groups.map(g=>direction(g,codes,isMain && !roster.length)).join('') +
                     (roster.length ? direction({theme:t.name,form:'主线前排',stocks:roster},undefined,true) : '');
-                groups.push('<li' + (cycle ? ' data-topic-card' : '') + '><div class="direction-title">' + title + '</div>' +
+                groups.push('<li' + (showTracked ? '' : ' data-topic-card') + '><div class="direction-title">' + title + '</div>' +
                     details + '</li>');
             }
             else watch.push('<span>' + title + '</span>');

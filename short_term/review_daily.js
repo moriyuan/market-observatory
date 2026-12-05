@@ -55,6 +55,22 @@ function reviewCarrierChange(carriers, focus, name, checked) {
     return [...remaining, linked && !carriers.includes(name) ? linked : name];
 }
 
+function reviewTopicStocks(topic, front) {
+    const frontRows = [...(front?.querySelectorAll('.stock-row') || [])];
+    const representatives = topic.groups.flatMap(g=>[...g.row.querySelectorAll('.stock-row')]);
+    const entries = new Map();
+    for (const row of [...frontRows,...representatives]) {
+        const stock = reviewFocus.stockReference(row.querySelector('[data-stock]').value);
+        if (!stock) continue;
+        const key = stock.code || stock.name;
+        if (!entries.has(key)) entries.set(key,{stock,front:frontRows.includes(row),rows:[]});
+        const entry = entries.get(key);
+        entry.stock.name ||= stock.name;
+        entry.rows.push(row);
+    }
+    return entries;
+}
+
 const dailyReview = (() => {
     const editor = $('judgmentEditor'), history = $('dailyHistory');
     let ui, ticket = 0, timer;
@@ -79,7 +95,6 @@ const dailyReview = (() => {
         tools.hidden = ui.tab !== 'dailyWords';
     }
     const manual = () => new Set((judgmentView.node.leaders || '').split(/[、,，;；\n]+/).map(x=>x.trim()).filter(Boolean));
-    const stock = s => reviewFocus.stock(s,manual());
     function displayFocus() {
         const f = ui.focus;
         const alias = !ui.aliasCleared && reviewFocus.archiveAlias(f.start,f.mainline,data.day);
@@ -138,6 +153,40 @@ const dailyReview = (() => {
                 }
             }
         }
+        paintCoreStocks();
+    }
+    function coreStocks() {
+        const topic = topics().get(ui.active);
+        const isMain = !!topic?.name && topic.name===ui.focus.mainline;
+        return topic ? reviewTopicStocks(topic,isMain ? ui.front : null) : new Map();
+    }
+    function paintCoreStocks() {
+        const list = $('topicStockList');
+        if (!list) return;
+        const entries = coreStocks();
+        $('topicStockCount').textContent = entries.size;
+        list.innerHTML = [...entries].map(([key,{stock,front}]) =>
+            '<li><span><b>'+safe(stock.name || stock.code)+'</b>' +
+            (stock.name && stock.code ? '<small>'+safe(stock.code)+'</small>' : '') +
+            (front ? '<small>主线前排</small>' : '')+'</span>' +
+            '<button type="button" data-remove-core="'+safe(key)+'" aria-label="移除 '+safe(stock.name || stock.code)+
+            '" title="从此题材的代表股和前排移除"'+(front && ui.lock ? ' disabled' : '')+'>移除</button></li>'
+        ).join('') || '<li class="theme-empty">暂无个股</li>';
+    }
+    function removeCoreStock(key) {
+        const entry = coreStocks().get(key);
+        if (!entry || entry.front && ui.lock) return false;
+        const theme = ui.active, activeRow = ui.activeRow;
+        const positions = entry.rows.map(row=>({row,parent:row.parentElement,next:row.nextElementSibling}));
+        for (const {row} of positions) row.remove();
+        ui.undo = {message:'已移除「'+(entry.stock.name || entry.stock.code)+'」',restore() {
+            for (const {row,parent,next} of positions.toReversed())
+                parent.insertBefore(row,next?.parentElement===parent ? next : null);
+            ui.active = theme;
+            ui.activeRow = activeRow;
+            ui.coreOpen = true;
+        }};
+        return true;
     }
     function group(g) {
         const row = document.createElement('fieldset');
@@ -148,7 +197,7 @@ const dailyReview = (() => {
             safe(g.form)+'"></label>'+
             '<label data-free-state>今日状态<select></select></label>'+
             dailyText.editor(g,'evidence','表现依据')+'<div class="daily-stock-title">代表股 <small>身份选填</small></div>'+
-            '<div class="stock-rows">'+(g.stocks || []).map(stock).join('')+'</div>'+
+            '<div class="stock-rows">'+(g.stocks || []).map(s=>reviewFocus.stock(s)).join('')+'</div>'+
             '<div class="direction-actions"><button type="button" data-add-stock>＋ 添加代表股</button><button type="button" data-remove-group>移除这条记录</button></div>';
         return row;
     }
@@ -277,7 +326,10 @@ const dailyReview = (() => {
             (choices?'<div class="theme-form-list" aria-label="已记赚钱形式">'+choices+'</div>':'')+formPicker+
             '<div id="activeThemeForm"></div>'+
             (isMain ? '<details id="themeRoster"><summary>主线前排</summary></details>' : '')+
+            '<details id="themeCoreStocks"><summary>核心个股 <span id="topicStockCount"></span></summary>' +
+            '<ul id="topicStockList"></ul></details>'+
             (extra ? '<details id="themeSettings"><summary>题材设置</summary>'+extra+'</details>' : '');
+        $('themeCoreStocks').open = !!ui.coreOpen;
         if (conflict) box.querySelector('[data-state-for]').selectedIndex = 0;
         $('focusMarketNames').innerHTML = options(new Set([
             ...data.themes.map(t=>t.name),...(data.fact.strength || []).map(t=>t.name)]));
@@ -399,7 +451,7 @@ const dailyReview = (() => {
             const s='promote' in d?reviewFocus.readStock(b.closest('.stock-row'),true):{};
             if ($('themeRoster')) $('themeRoster').open = true;
             const list=ui.front.querySelector('.stock-rows');
-            list.insertAdjacentHTML('beforeend',reviewFocus.stock(s,manual(),true));
+            list.insertAdjacentHTML('beforeend',reviewFocus.stock(s,true));
             list.lastElementChild.querySelector(s.code?'[data-identity]':'[data-stock]').focus();
             syncRoles();
             judgmentView.changed();
@@ -414,10 +466,16 @@ const dailyReview = (() => {
             ui.rows.splice(index,1);
         } else if ('removeTheme' in d) {
             removeTopic(topics().get(ui.active));
+        } else if ('removeCore' in d) {
+            if (!removeCoreStock(d.removeCore)) return;
+            redraw();
+            $('themeCoreStocks').querySelector('summary').focus();
+            judgmentView.changed();
+            return;
         } else if ('addStock' in d || 'removeStock' in d) {
             if ('addStock' in d) {
                 const list = row.querySelector('.stock-rows');
-                list.insertAdjacentHTML('beforeend',stock());
+                list.insertAdjacentHTML('beforeend',reviewFocus.stock());
                 list.lastElementChild.querySelector('input').focus();
             } else b.closest('.stock-row').remove();
             syncRoles();
@@ -431,6 +489,7 @@ const dailyReview = (() => {
     editor.addEventListener('toggle', e => {
         if (!ui || !e.target.isConnected) return;
         if (e.target.id==='themeRoster') ui.rosterOpen = e.target.open;
+        if (e.target.id==='themeCoreStocks') ui.coreOpen = e.target.open;
         if (e.target.id==='themeSettings') ui.settingsOpen = e.target.open ? ui.active : null;
     },true);
     editor.addEventListener('keydown',e => {

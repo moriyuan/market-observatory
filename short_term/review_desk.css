@@ -162,28 +162,31 @@ section h2 { font-size:17px; font-weight:750; }
 #cycleDays [data-topic-card] .daily-conflict { flex-basis:100%; }
 #cycleDays .profit-state { background:none; border:0; padding:0; }
 #cycleDays .profit-state { margin-left:auto; color:var(--soft); }
-#cycleDays .topic-form-name { display:flex; align-items:baseline; flex-wrap:wrap; gap:3px 8px; margin-bottom:3px; }
-#cycleDays .topic-form-name b { color:var(--ui-accent); font-size:14px; }
-#cycleDays .topic-form-name [data-journal-order] { margin-left:auto; white-space:nowrap; }
-#cycleDays .topic-evidence + .topic-evidence { margin-top:3px; }
-#cycleDays .topic-missing { font-size:12px; color:var(--soft); }
-#cycleDays .carrier-stock { display:flex; gap:5px; flex-wrap:wrap; align-items:center; padding:3px 0; }
-#cycleDays .carrier-stock>span { margin-left:auto; font-variant-numeric:tabular-nums; }
-#cycleDays [data-front-list] {
-    display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,max(100px,calc((100% - 36px) / 4))),1fr));
+.topic-form-name { display:flex; align-items:baseline; flex-wrap:wrap; gap:3px 8px; margin-bottom:3px; }
+.topic-form-name b { color:var(--ui-accent); font-size:14px; }
+.topic-form-name [data-journal-order] { margin-left:auto; white-space:nowrap; }
+.topic-stock-section { margin-top:8px; }
+.topic-stock-section + .topic-stock-section { border-top:1px solid var(--line); padding-top:8px; }
+.topic-evidence + .topic-evidence { margin-top:3px; }
+.topic-missing { font-size:12px; color:var(--soft); }
+[data-topic-card] [data-front-list] {
+    display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,max(108px,calc((100% - 36px) / 4))),1fr));
     gap:8px 12px; margin-top:4px;
 }
-#cycleDays [data-front-list] .carrier-stock {
-    display:grid; grid-template-rows:1fr auto; align-items:start; min-width:0;
+[data-topic-card] [data-front-list] .carrier-stock {
+    display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:1fr auto; align-items:start; min-width:0;
     gap:2px; padding:0; line-height:1.4;
 }
-#cycleDays [data-front-list] .carrier-stock>span {
-    display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 4px; margin:0; min-width:0;
+[data-topic-card] .front-title {
+    display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 4px;
+    font-size:14px; font-weight:600; overflow-wrap:anywhere;
 }
-#cycleDays .front-title { font-size:14px; font-weight:600; overflow-wrap:anywhere; }
-#cycleDays .front-title .stock-identity { padding:0 3px; max-width:100%; }
-#cycleDays .front-quote { font-size:13px; white-space:nowrap; }
-#cycleDays .front-quote small { color:var(--soft); }
+[data-topic-card] .front-title .stock-identity { padding:0 3px; max-width:100%; }
+[data-topic-card] .front-quote {
+    display:flex; justify-content:space-between; align-items:baseline; gap:4px;
+    font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+[data-topic-card] .front-quote small { color:var(--soft); }
 .day-body .journal-read small, .day-theme span { font-size:12px; }
 #archiveTrack[data-reading=compare] .day-body {
     height:clamp(390px,45vh,560px); overflow:auto; scrollbar-gutter:stable;
@@ -722,6 +725,12 @@ dialog::backdrop { background:rgba(9,25,36,.55); }
 #themeOptions button:hover { background:var(--ui-active); }
 #themeOptions button span { color:var(--ui-accent); }
 .theme-undo { margin-bottom:10px; padding:6px 10px; border-radius:6px; background:var(--ui-active); }
+#topicStockCount { margin-left:5px; color:var(--soft); font-size:12px; }
+#topicStockList { list-style:none; padding:0; margin:0; }
+#topicStockList li { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0; border-top:1px solid var(--line); }
+#topicStockList li span { display:flex; flex-wrap:wrap; align-items:baseline; gap:3px 7px; }
+#topicStockList small { color:var(--soft); }
+#topicStockList button { flex:none; min-height:30px; padding:3px 9px; }
 @media(max-width:660px) {
     .theme-workspace { grid-template-columns:minmax(0,1fr); gap:8px; }
     #themeList { display:flex; gap:4px; max-height:none; padding:4px; }

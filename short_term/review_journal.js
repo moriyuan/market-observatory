@@ -87,7 +87,7 @@ const reviewJournal = (() => {
         else states.delete(note.dataset.noteKey);
         note.querySelector(open ? 'h4 .note-toggle' : '.note-preview .note-toggle').focus({preventScroll:open});
     });
-    function summary(journal, scope, node, {showTracked = false, cycleName = '', cycleStart = '', day = '', strengths = {}} = {}) {
+    function summary(journal, scope, node, {showTracked = false, cycleName = '', cycleStart = '', day = ''} = {}) {
         const cycle = scope.startsWith('cycle-');
         const paragraphs = Object.entries(dayFields).filter(([key]) => journal[key]).map(([key,title]) => {
             if (cycle) return cycleNote(journal,scope,key,title);
@@ -178,15 +178,8 @@ const reviewJournal = (() => {
         for (const t of themes.values()) {
             const badge = reviewFocus.badges(focus,t.name,cycle);
             if (!showTracked && !badge && !t.groups.length) continue;
-            const alias = t.name === focus.mainline ? focus.alias : '';
-            const matched = alias && Number.isFinite(strengths[alias]) ? alias : t.name;
-            const value = strengths[matched];
-            const strength = cycle && t.name ? '<small class="topic-strength" data-topic-strength="'+safe(t.name)+'" title="'+
-                safe(Number.isFinite(value) ? day+' · '+matched : '当日强度未归档')+'">强度 <b>'+
-                (Number.isFinite(value) ? num(value) : '—')+'</b></small>' : '';
             const title = '<b>' + safe(t.name || (cycle ? '独立形式' : '未关联题材')) + '</b>' +
                 badge + (t.carrier && !badge ? '<small class="daily-carrier">载体</small>' : '') +
-                strength +
                 (!t.name ? '' : t.conflict ? '<span class="daily-conflict">待核对 · ' + safe(t.conflict) + '</span>' :
                     t.state ? '<span class="profit-state">' + safe(t.state) + '</span>' :
                         badge || cycle ? '<small class="profit-state">待判断</small>' : '');

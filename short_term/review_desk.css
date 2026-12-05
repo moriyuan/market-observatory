@@ -159,8 +159,6 @@ section h2 { font-size:17px; font-weight:750; }
     border-color:color-mix(in srgb,var(--ui-accent) 26%,var(--line));
 }
 #cycleDays [data-topic-card] .direction-title { margin-bottom:7px; }
-#cycleDays .topic-strength { color:var(--soft); white-space:nowrap; font-variant-numeric:tabular-nums; }
-#cycleDays .topic-strength b { color:var(--text); font-weight:650; }
 #cycleDays [data-topic-card] .daily-conflict { flex-basis:100%; }
 #cycleDays .profit-state { background:none; border:0; padding:0; }
 #cycleDays .profit-state { margin-left:auto; color:var(--soft); }

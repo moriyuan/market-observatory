@@ -121,12 +121,10 @@ test('daily and cycle summaries show only directions, history keeps tracked them
     }).split('data-topic-card');
     assert.equal(modules.length,5);
     assert.match(modules[1],/华为国产算力.*周期主线.*大容量趋势 · 300 弹性.*主线原依据.*第二种形式的依据.*常山北明.*-4.5%/);
-    assert.match(modules[1],/>强度 <b>18356</);
-    assert.match(modules[2],/日内最强题材.*>强度 <b>0</);
-    assert.match(modules[3],/>强度 <b>-235</);
-    assert.doesNotMatch(modules[4],/>强度 <b>/);
+    assert.match(modules[2],/日内最强题材/);
+    assert.doesNotMatch(modules.join(''),/data-topic-strength|>强度 <b>/);
     assert.doesNotMatch(modules.join(''),/开盘啦/);
-    assert.match(summary(multi,'cycle-new',{}),/>强度 <b>—</);
+    assert.doesNotMatch(summary(multi,'cycle-new',{}),/data-topic-strength|>强度 <b>/);
     assert.equal((modules[1].match(/data-journal-order/g)||[]).length,1);
     assert.equal((modules[1].match(/data-front-list/g)||[]).length,1);
     assert.match(modules[1],/周期前排.*华胜天成.*中军/);

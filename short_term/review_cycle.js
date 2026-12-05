@@ -101,7 +101,7 @@ const cycleTimeline = (() => {
             (readOnly ? '' : '<button class="edit-link" title="编辑当天复盘" aria-label="编辑 ' + d.day + ' 的盘面记录" data-edit-journal="' + d.day + '"></button>') +
             '</header><div class="day-body" tabindex="0" role="group" aria-label="' + d.day + ' 日评与题材">' +
             reviewJournal.summary(d.journal || {}, 'cycle-' + start + '-' + d.day, d.node || {},
-                {cycleName, cycleStart:start, day:d.day, strengths:d.theme_strengths}) +
+                {cycleName, cycleStart:start, day:d.day}) +
             '<details class="daily-more"><summary>行情参考</summary><ul class="day-themes">' +
             (d.themes.map(themeRow).join('') || '<li class="empty">当日题材待补</li>') + '</ul></details>' +
             '</div>' + marketRows(d) + '</article></li>';
@@ -289,11 +289,6 @@ const cycleTimeline = (() => {
                 if (!existing) {
                     lane.insertBefore(fresh,lane.children[index] || null);
                     continue;
-                }
-                const strengths = new Map([...fresh.querySelectorAll('[data-topic-strength]')].map(el=>[el.dataset.topicStrength,el]));
-                for (const prior of existing.querySelectorAll('[data-topic-strength]')) {
-                    const updated = strengths.get(prior.dataset.topicStrength);
-                    if (updated && prior.outerHTML!==updated.outerHTML) prior.replaceWith(updated);
                 }
                 for (const selector of ['.day-themes','.cycle-market']) {
                     const prior=existing.querySelector(selector), updated=fresh.querySelector(selector);

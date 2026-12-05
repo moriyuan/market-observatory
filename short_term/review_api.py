@@ -443,6 +443,14 @@ def read_archive(request: Request, start: date, user=Depends(owner)):
         result = archive_detail(db, user, start.isoformat())
         if result is None:
             raise HTTPException(404, "该空间没有这份周期档案")
+        for card in result["days"]:
+            journal = card["journal"]
+            if not journal or journal.get("focus"):
+                continue
+            inherited = review_focus.timeline(
+                db, user, card["day"], result["start"], result["end"], result["mainline"])
+            if inherited["roster"]:
+                card["inherited_focus"] = {key: inherited[key] for key in ("start", "mainline", "alias", "roster")}
         return result
 
 

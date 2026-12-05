@@ -112,6 +112,38 @@ def test_alias_only_preview_and_stale_other_day(client):
     assert overview(client,b)["note"]["journal"]["focus"]["roster"]
 
 
+def test_archive_projects_dated_roster_for_legacy_journals_without_touching_snapshots(client):
+    first_day, recorded_day, legacy_day, saved_day, clear_day, after_clear = DAYS[:6]
+    write(client, first_day, dict(node=dict(confirmed=True, start=True)), confirm_boundary=True).raise_for_status()
+    client.post(ROOT+"/archive?start="+first_day, json=dict(
+        revision=0, description="", mainline="国产半导体")).raise_for_status()
+    legacy = {}
+    for day in (first_day, legacy_day, after_clear):
+        r = client.post(ROOT+"/journal?day="+day, json=dict(
+            revision=overview(client, day)["note"].get("rev", 0), market="已提交的旧日评",
+            groups=[dict(theme="芯片", stocks=[dict(code="600111")])]))
+        assert r.is_success, r.text
+        legacy[day] = r.json()["journal"]
+    submit(client, recorded_day, edit(client, recorded_day, alias="芯片", roster=[
+        dict(code="600111", identity="龙头"), dict(code="600113", name="仅20日", identity="容量")])).raise_for_status()
+    snapshot = submit(client, saved_day, edit(client, saved_day)).json()["journal"]
+    assert snapshot["focus"]["roster"]
+    submit(client, clear_day, edit(client, clear_day, roster=[])).raise_for_status()
+
+    archive = client.get(ROOT+"/archive?start="+first_day).json()
+    cards = {card["day"]: card for card in archive["days"]}
+    inherited = cards[legacy_day]["inherited_focus"]
+    ctx = overview(client, legacy_day)["focus_context"]
+    assert inherited == {key: ctx[key] for key in ("start", "mainline", "alias", "roster")}
+    assert [row["identity"] for row in inherited["roster"]] == ["龙头", "容量"]
+    assert cards[legacy_day]["journal"] == legacy[legacy_day]
+    assert overview(client, legacy_day)["note"]["journal"] == legacy[legacy_day]
+    assert cards[saved_day]["journal"] == snapshot
+    for day in (first_day, saved_day, clear_day, after_clear):
+        assert "inherited_focus" not in cards[day]
+    assert cards[clear_day]["journal"]["focus"]["roster"] == []
+
+
 def test_legacy_star_explicit_empty_and_legacy_writers(client):
     day = DAYS[5]
     stock = dict(code="600113",leader=True)

@@ -206,3 +206,26 @@ test('cycle keeps every front stock first and picks three distinct gaining repre
     assert.equal(codes(daily).length,11);
     assert.match(daily,/报价冲突.*—/);
 });
+
+test('legacy day cards and daily review show the effective front roster, but saved empty wins', () => {
+    const summary = mountSummary();
+    const journal = {market:'旧记录。',groups:[{theme:'华为概念',form:'容量趋势',stocks:[
+        {code:'000158',name:'常山北明',change:2.5}
+    ]}]};
+    const roster = Array.from({length:7},(_,i)=>({code:'60010'+i,name:'前排'+i,identity:'容量'}));
+    const inheritedFocus = {start:'2026-11-27', mainline:'华为国产算力', alias:'华为概念', roster};
+    const context = {cycleStart:inheritedFocus.start,cycleName:inheritedFocus.mainline,day:'2026-12-04',inheritedFocus};
+    for (const scope of ['cycle-2026-11-27-2026-12-04','judgment-2026-12-04']) {
+        const card = summary(journal,scope,{},context);
+        assert.equal((card.match(/title="周期前排"/g) || []).length,7);
+        assert.match(card,/前排0.*前排6.*(当日强势|当日代表股).*常山北明/);
+        const cleared = summary({...journal,focus:{...inheritedFocus,roster:[]}},scope,{},context);
+        assert.doesNotMatch(cleared,/前排0/);
+    }
+    assert.doesNotMatch(summary(journal,'cycle-other',{},{
+        ...context,inheritedFocus:{...inheritedFocus,start:'2026-11-23'}
+    }),/前排0/);
+    assert.doesNotMatch(summary(journal,'version-day',{},{
+        ...context,showTracked:true
+    }),/前排0/);
+});

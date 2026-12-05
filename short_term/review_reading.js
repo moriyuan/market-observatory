@@ -51,7 +51,8 @@ const judgmentView = (() => {
         const reference = (data.themes || []).map(t =>
             '<span><b>'+safe(t.name)+'</b>　'+num(t.count)+' / '+num(t.previous)+' 只</span>').join('');
         return status + reviewJournal.summary(data.note.journal || {},scope+'-'+data.day,n,
-            {cycleName:data.focus_context?.mainline,cycleStart:data.focus_context?.start,day:data.day}) +
+            {cycleName:data.focus_context?.mainline,cycleStart:data.focus_context?.start,
+                day:data.day,inheritedFocus:data.focus_context}) +
             (reference ? '<details class="daily-more"><summary>行情参考</summary><div class="daily-watch"><small>主线涨停 / 昨日</small>'+
                 reference+'</div></details>' : '');
     }

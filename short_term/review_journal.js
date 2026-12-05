@@ -87,7 +87,8 @@ const reviewJournal = (() => {
         else states.delete(note.dataset.noteKey);
         note.querySelector(open ? 'h4 .note-toggle' : '.note-preview .note-toggle').focus({preventScroll:open});
     });
-    function summary(journal, scope, node, {showTracked = false, cycleName = '', cycleStart = '', day = ''} = {}) {
+    function summary(journal, scope, node, {showTracked = false, cycleName = '', cycleStart = '',
+        day = '', inheritedFocus} = {}) {
         const cycle = scope.startsWith('cycle-');
         const paragraphs = Object.entries(dayFields).filter(([key]) => journal[key]).map(([key,title]) => {
             if (cycle) return cycleNote(journal,scope,key,title);
@@ -98,9 +99,11 @@ const reviewJournal = (() => {
         // Author-confirmed alias for this archive's original six sessions.
         const alias = !showTracked && cycleStart && reviewFocus.archiveAlias(cycleStart,cycleName,day);
         const legacyMatch = !showTracked && cycleName && journal.groups?.some(g=>g.theme===cycleName);
-        let focus = saved || (legacyMatch ? {mainline:cycleName} : {});
-        if (alias && (!saved?.start || saved.start === cycleStart) &&
-            (!saved?.mainline || saved.mainline === cycleName) && (!saved?.alias || saved.alias === alias) &&
+        const inherited = !showTracked && inheritedFocus?.roster?.length && Object.keys(journal).length &&
+            inheritedFocus.start === cycleStart && inheritedFocus.mainline === cycleName;
+        let focus = saved || (inherited ? inheritedFocus : legacyMatch ? {mainline:cycleName} : {});
+        if (alias && (!focus.start || focus.start === cycleStart) &&
+            (!focus.mainline || focus.mainline === cycleName) && (!focus.alias || focus.alias === alias) &&
             (focus.mainline === cycleName || journal.groups?.some(g=>g.theme===alias))) {
             focus = {...focus, mainline:cycleName, alias,
                 strongest:focus.strongest === alias ? cycleName : focus.strongest};

@@ -20,6 +20,8 @@ function sectorPoints(raw) {
 }
 function completedPoints(raw,code) {
  if(!raw)return new Map();
+ if(D.history)return new Map(Object.entries(raw.points).map(([t,v])=>[sessionIndex(t),v])
+   .filter(([i,v])=>i!==null&&Number.isFinite(v)).sort(([a],[b])=>a-b));
  if(raw.day && String(raw.day).replaceAll('-','')!==D.date.replaceAll('-',''))return new Map();
  let cutoff=raw.source_time;
  if(!cutoff && /^[0-9]{10}$/.test(raw.time)){
@@ -49,10 +51,10 @@ function sectorClock(index) {
  const m=index+(index<=120?570:659);
  return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 }
-function sectorLine(points,x,y) {
+function sectorLine(points,x,y,step=1) {
  let previous=-2, path='';
  for (const [index,value] of points) {
-  path+=(index===previous+1 && index!==121?'L':'M')+x(index).toFixed(2)+' '+y(value).toFixed(2);
+  path+=(path && index===previous+step && !(previous<=120&&index>=121)?'L':'M')+x(index).toFixed(2)+' '+y(value).toFixed(2);
   previous=index;
  }
  return path;
@@ -112,7 +114,7 @@ function drawSectorChart() {
  if(legend.dataset.names!==key){
   legend.dataset.names=key;
   legend.innerHTML=series.map(s=>'<button '+(s.dash?'data-benchmark':'data-trend')+'="'+esc(s.id)+
-   '" style="--series:'+s.ink+'" title="'+(s.dash?'腾讯财经 · 点击显示或隐藏':'板块分时 · 单看')+
+   '" style="--series:'+s.ink+'" title="'+(s.dash?(D.indexSource||'腾讯财经')+' · 点击显示或隐藏':'板块分时 · 单看')+
    esc(s.name)+'"><span>'+esc(s.name)+'</span><b></b><small></small></button>').join('');
  }
  const buttons=Array.from(legend.children);
@@ -160,7 +162,7 @@ function drawSectorChart() {
  chart.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(active.map(s=>s.name).join('、'))} 相对昨收涨幅">
   ${tick.map(t=>`<line x1="${L}" x2="${R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--ui-${t?'line':'edge'})" stroke-dasharray="4 4"/><text x="${L-7}" y="${y(t)+4}" text-anchor="end">${t.toFixed(1)}%</text>`).join('')}
   ${times.filter((_,i)=>W>=400 || i%2===0).map(m=>`<text text-anchor="middle" x="${x(m)}" y="${H-5}">${end>120&&m===120?'11:30 / 13:00':sectorClock(m)}</text>`).join('')}
-  ${active.map(s=>`<path d="${sectorLine(s.points,x,y)}" fill="none" stroke="${s.ink}" stroke-dasharray="${s.dash||'none'}" stroke-width="${s.dash?1.7:2}" stroke-linejoin="round"/>`).join('')}
+  ${active.map(s=>`<path d="${sectorLine(s.points,x,y,s.step)}" fill="none" stroke="${s.ink}" stroke-dasharray="${s.dash||'none'}" stroke-width="${s.dash?1.7:2}" stroke-linejoin="round"/>`).join('')}
   ${[...events.keys()].map(m=>`<polygon points="${x(m)-3},${B+9} ${x(m)},${B+3} ${x(m)+3},${B+9}" fill="var(--ui-up)" data-minute="${m}"/>`).join('')}
   ${marketPulse.markers(x,last,T,B)}
   <g data-cursor pointer-events="none"></g></svg><div class="kt-event-tip" hidden></div>`;

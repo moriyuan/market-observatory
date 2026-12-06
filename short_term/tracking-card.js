@@ -26,6 +26,7 @@ function trackSelect(code){
  tracking.notice='';trackPaint(true);trackPriority();
 }
 function trackPriority(){
+ if(D.history)return;
  clearTimeout(tracking.priorityTimer);const row=trackingRow();if(!row||tracking.temporary)return;
  tracking.priorityTimer=setTimeout(()=>(window.observatoryWake?.write||fetch)('./tracking/select',{method:'POST',headers:{'Content-Type':'application/json','X-Preview-Token':'__REFRESH_TOKEN__'},body:JSON.stringify({code:row.code})}).catch(()=>{}),160);
 }
@@ -52,7 +53,7 @@ function trackHTML(row){
   q.reason?`供应商说明（${trackStamp(q.reason)}）：\n${String(q.reason.value).replace(/\\r\\n/g,'\n')}`:'供应商个股说明未取得',
   '— 表示未取得；各指标保留各自日期与来源时点。'].join('\n');
  const tags=row.sources.map(s=>`<span class="kt-track-tag ${s.kind==='intraday'?'is-day':''}" title="${esc(s.day||s.at?.slice(0,10)||'日期未提供')}">${esc(s.label)}${s.rank?' #'+s.rank:''}</span>`).join('');
- return `<div class="kt-track-identity"><div><div class="kt-track-name">${esc(row.name)}</div><span class="kt-track-code">${TM.market(row)} ${esc(row.code)}</span></div><div class="kt-track-price ${color(p?.value===undefined?null:c?.value)}">${n(p?.value)}<small class="${color(c?.value)}">${pct(c?.value)}</small></div></div><div class="kt-track-tags">${tags}</div><div class="kt-track-meta">${esc(meta)} · 价格 ${esc(p?.stamp?.slice(11,19)||'时点未提供')} · 涨幅 ${esc(trackStamp(c))}<br>名单日期 ${esc(D.date)} · ${tracking.recent?'近期核心已接入':'近期核心读取中'}${stale?' · '+stale+'路名单待更新/旧快照':''} · 全市场追踪</div><div class="kt-track-grid">${field('成交额',money(q.amount?.value),q.amount)}${field('换手率',pct(q.turnover?.value),q.turnover)}${field('最高',n(q.high?.value),q.high)}${field('最低',n(q.low?.value),q.low)}</div><div class="kt-track-notes" tabindex="0" aria-label="个股说明，可滚动阅读">${esc(notes)}</div>`;
+ return `<div class="kt-track-identity"><div><div class="kt-track-name">${esc(row.name)}</div><span class="kt-track-code">${TM.market(row)} ${esc(row.code)}</span></div><div class="kt-track-price ${color(p?.value===undefined?null:c?.value)}">${n(p?.value)}<small class="${color(c?.value)}">${pct(c?.value)}</small></div></div><div class="kt-track-tags">${tags}</div><div class="kt-track-meta">${esc(meta)} · 价格 ${esc(p?.stamp?.slice(11,19)||'时点未提供')} · 涨幅 ${esc(trackStamp(c))}<br>名单日期 ${esc(D.date)} · ${tracking.recent?'近期核心已接入':D.history?'近期核心未留档':'近期核心读取中'}${stale?' · '+stale+'路名单待更新/旧快照':''} · 全市场追踪</div><div class="kt-track-grid">${field('成交额',money(q.amount?.value),q.amount)}${field('换手率',pct(q.turnover?.value),q.turnover)}${field('最高',n(q.high?.value),q.high)}${field('最低',n(q.low?.value),q.low)}</div><div class="kt-track-notes" tabindex="0" aria-label="个股说明，可滚动阅读">${esc(notes)}</div>`;
 }
 function trackPaint(animate=false,direction=1){
  const row=trackingRow(),k=row?TM.key(row):'',changed=k!==tracking.painted;
@@ -68,7 +69,7 @@ function trackPaint(animate=false,direction=1){
   tracking.painted=current?TM.key(current):'';state.stock=current?.code;
   const index=tracking.queue.indexOf(tracking.current);
   $('[data-track-count]').textContent=tracking.temporary?`临时 / ${tracking.queue.length}`:`${index<0?0:index+1} / ${tracking.queue.length}`;
-  $('[data-track-notice]').textContent=tracking.notice|| (tracking.temporary?'临时查看 · 下一只返回核心池':tracking.recent?`${tracking.queue.length}只去重核心 · 手动切换`:'正在连接近期核心池');
+  $('[data-track-notice]').textContent=tracking.notice|| (tracking.temporary?'临时查看 · 下一只返回核心池':tracking.recent?`${tracking.queue.length}只去重核心 · 手动切换`:D.history?'近期核心未留档':'正在连接近期核心池');
   const disabled=tracking.busy||(!tracking.temporary&&tracking.queue.length<2)||!tracking.queue.length;
   $('[data-track-prev]').disabled=disabled;$('[data-track-next]').disabled=disabled;
   trackStage.setAttribute('aria-busy',String(tracking.busy));

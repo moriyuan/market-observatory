@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>历史全景 · 短线观察台</title>
+<style>
+/* OBSERVATORY_NAV_CSS */
+body{margin:auto;max-width:1440px;padding:20px;background:var(--ui-base,#101619);color:var(--ui-ink,#eef2f3);font:15px/1.6 system-ui}
+section,header{background:var(--ui-raised,#182125);padding:16px;border:1px solid var(--ui-edge,#405059);border-radius:12px;margin-bottom:14px;min-width:0}
+h1,h2,p{margin:0 0 8px}h1{font-size:23px}h2{font-size:18px}p,small{color:var(--ui-muted,#acbec4)}
+a{color:inherit}select,input,button{font:inherit;color:inherit;background:var(--ui-base,#101619);padding:5px 9px;border:1px solid var(--ui-edge,#405059);border-radius:6px}
+.bar,.stats{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.stats{margin-top:12px;justify-content:space-between}
+strong{display:block;font-size:22px}.grid{display:grid;grid-template-columns:1fr 1.5fr;gap:14px}
+.scroll{max-height:420px;overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{text-align:left;padding:7px;border-bottom:1px solid var(--ui-edge,#405059);white-space:nowrap}
+th{position:sticky;top:0;background:var(--ui-raised,#182125)}summary,button,select{cursor:pointer}
+details div{white-space:pre-wrap;max-width:380px}article{padding:8px 0;border-bottom:1px solid var(--ui-edge)}
+#chart{height:370px}@media(max-width:850px){.grid{display:block}body{padding:8px}}
+</style></head><body>
+<header><!-- OBSERVATORY_NAV --></header>
+<section>
+<div class="bar"><h1>历史全景</h1><label>交易日 <select id="day"></select></label><a id="review">查看当日复盘</a></div>
+<p>盘后回补 · 概况、板块排名和梯队为收盘结果。分时与首次涨停时间来自历史行情，无法还原当时的核心池、异动提醒和逐分钟排名。</p>
+<div id="stats" class="stats"></div></section>
+<section><h2>板块与指数分时</h2><p id="basis"></p><div id="chart"></div></section>
+<div class="grid">
+<section><h2>收盘板块强度</h2><div id="boards" class="scroll"></div></section>
+<section><div class="bar"><h2>涨停时间流与梯队</h2><select id="tier" aria-label="板数"></select><input id="search" aria-label="筛选股票" placeholder="名称、代码或题材"></div>
+<p id="coverage"></p><div id="stocks" class="scroll"></div></section>
+<section><h2>冲高回落</h2><div id="draw" class="scroll"></div></section>
+<section><h2>市场直播</h2><div id="messages" class="scroll"></div></section>
+</div>
+<script id="data" type="application/json">__PANORAMA__</script>
+<script src="./review/assets/echarts-5.6.0.min.js"></script>
+<script>
+const {days,record:r}=JSON.parse(document.getElementById('data').textContent);
+const el=id=>document.getElementById(id);
+const live=document.querySelector('nav a[href="./"]');
+if(live){live.href='./?live=1';live.textContent='实时全景'}
+if(new URLSearchParams(location.search).get('from')==='weekend'){
+ const note=document.createElement('p');
+ note.textContent='周末休市，当前显示最近已回补的交易日 '+r.day+'。可切换日期，或点击顶部「实时全景」。';
+ document.querySelector('.bar').after(note);
+}
+function add(parent,tag,value){const n=document.createElement(tag);if(value!=null)n.textContent=value;parent.append(n);return n}
+function table(id,labels,rows){
+ const box=el(id);box.replaceChildren();
+ const t=add(box,'table'),head=add(t,'tr');labels.forEach(x=>add(head,'th',x));
+ for(const row of rows){const tr=add(t,'tr');for(const x of row){
+  const td=add(tr,'td');if(x instanceof Node)td.append(x);else td.textContent=x??'—';
+ }}
+}
+const pct=x=>x==null?'—':Number(x).toFixed(2)+'%';
+for(const d of days.slice().reverse())el('day').add(new Option(d,d,false,d===r.day));
+el('day').onchange=()=>location.assign('?day='+el('day').value);
+el('review').href='./review?day='+r.day;
+const m=r.market;
+for(const [label,v] of Object.entries({'情绪温度':r.emotion.temperature,'上涨':m.up,'下跌':m.down,'涨停':m.limit_up,'跌停':m.limit_down,'炸板':m.broken,'炸板率':pct(r.rise.break_rate),'最高连板':m.highest})){
+ const box=add(el('stats'),'div');add(box,'small',label);add(box,'strong',v??'—');
+}
+table('boards',['排名','板块','强度','涨幅'],r.boards.map(x=>[x.rank,x.name,x.strength,pct(x.change)]));
+el('tier').add(new Option('全部梯队',''));
+for(const n of [...new Set(r.stocks.map(x=>x.boards))].sort((a,b)=>b-a))el('tier').add(new Option(n+' 板',n));
+function stocks(){
+ const tier=el('tier').value,q=el('search').value.trim();
+ const rows=r.stocks.filter(x=>(!tier||String(x.boards)===tier)&&[x.name,x.code,x.theme,...(x.dated_themes||[])].join(' ').includes(q));
+ el('coverage').textContent='显示 '+rows.length+' 只 · 收盘名单 '+r.stocks.length+' 只 · 点击名称查看题材说明';
+ table('stocks',['首次涨停','股票','板数','涨幅','题材'],rows.map(x=>{
+  const info=document.createElement('details');add(info,'summary',x.name);add(info,'div',x.code+' '+(x.reason||''));
+  return [x.time,info,x.boards,pct(x.change),x.theme];
+ }));
+}
+el('tier').onchange=el('search').oninput=stocks;stocks();
+if(r.draw?.length)table('draw',['代码','股票','回落幅度','涨幅'],r.draw.map(([c,n,a,b])=>[c,n,pct(a),pct(b)]));
+else el('draw').textContent=r.draw?'当日榜单为空':'未取得当日榜单';
+if(!r.messages.length)el('messages').textContent='未取得日期匹配的直播记录';
+for(const x of r.messages.slice().sort((a,b)=>b.published_at.localeCompare(a.published_at))){
+ const a=add(el('messages'),'article');add(a,'small',x.published_at.slice(11,19)+' '+x.plate);add(a,'div',x.text);
+}
+el('basis').textContent='相对昨收涨幅 · 开盘啦收盘强度前 '+r.lines.length+' 个板块 · 指数 '+r.indices[0].source+' · 点击图例切换，虚线连接指数报价点';
+const lines=[...r.indices,...r.lines],times=[...new Set(lines.flatMap(x=>Object.keys(x.points)))].sort();
+const chart=echarts.init(el('chart'));
+function render(){
+ const color=getComputedStyle(document.body).color;
+ chart.setOption({animation:false,textStyle:{color},tooltip:{trigger:'axis',renderMode:'richText',valueFormatter:pct},
+  legend:{type:'scroll',textStyle:{color},pageTextStyle:{color}},
+  grid:{left:58,right:30,top:48,bottom:32},xAxis:{type:'category',data:times,boundaryGap:false,axisLabel:{color,showMaxLabel:true}},
+  yAxis:{type:'value',axisLabel:{color,formatter:'{value}%'},splitLine:{lineStyle:{opacity:.2}}},
+  series:lines.map((x,i)=>({name:x.name,type:'line',showSymbol:false,connectNulls:i<2,
+   lineStyle:{type:i<2?'dashed':'solid'},data:times.map(t=>x.points[t]??null)}))});
+}
+render();
+chart.setOption({legend:{selected:Object.fromEntries(lines.map((x,i)=>[x.name,i<5]))}});
+new ResizeObserver(()=>chart.resize()).observe(el('chart'));
+new MutationObserver(render).observe(document.documentElement,{attributes:true});
+</script></body></html>

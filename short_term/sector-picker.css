@@ -36,6 +36,7 @@
 }
 @container (min-width:520px) {
   #kpl-today .kt-chart-caption>span:first-child::after {content:"　板块 开盘啦 · 指数 腾讯财经"}
+  #kpl-today .kt-chart-caption>span[data-index-source]::after {content:"　指数 " attr(data-index-source)}
 }
 @container (max-width:509px) {
   #kpl-today .kt-trend-tabs {flex-wrap:wrap;padding:0 3px}

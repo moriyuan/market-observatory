@@ -636,6 +636,8 @@ metrics();renderLoss();render();''')
     bridge = (ROOT/'refresh-bridge.js').read_text(encoding='utf-8')
     recent_css = (ROOT/'recent-core.css').read_text(encoding='utf-8')
     recent_js = (ROOT/'wind-ui.js').read_text(encoding='utf-8')
+    if seed.get('history'):
+        bridge = recent_js = ''
     return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>短线观察台</title><style>body{margin:0;background:var(--ui-base,#0a0e10)}'

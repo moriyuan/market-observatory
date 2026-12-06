@@ -156,6 +156,14 @@ toast.querySelector('[data-toast-open]').onclick=()=>{const r=queue.shift();if(r
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden){wasHidden=true;}else if(wasHidden){notifyAfter=Date.now();wasHidden=false;queue=[];showToast();}
 });
+const archive=root.archivedBroadcast;
+if(archive){
+ day=archive.date;
+ $('[popovertarget="live-options"]').hidden=true;
+ receive({day,rows:archive.messages,revision:0,status:{state:'ready',message:'盘后回补'}});
+ if(!rows.length)$('[data-bc-text]').textContent='未取得该交易日的直播原文';
+ return;
+}
 window.observatoryWake?.subscribe(reason=>{
  if(['resume','pageshow','online','clockjump'].includes(reason)){notifyAfter=Date.now();queue=[];showToast();}
  const current=today();

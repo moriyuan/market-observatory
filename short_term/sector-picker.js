@@ -3,7 +3,7 @@ const sectorPicker=(()=>{
  const storageKey='observatory.sectorComparison.v1', ink=slot=>'var(--series-'+slot+')';
  let picks=[], draft=[], listRevision;
  try {
-  const saved=JSON.parse(localStorage.getItem(storageKey));
+  const saved=D.history?null:JSON.parse(localStorage.getItem(storageKey));
   if(Array.isArray(saved) && saved.length<=3 &&
     saved.every(p=>typeof p?.code==='string' && /^\d{6}$/.test(p.code) && typeof p.name==='string' && [0,1,2].includes(p.slot)) &&
     new Set(saved.map(p=>p.code)).size===saved.length &&
@@ -48,7 +48,7 @@ const sectorPicker=(()=>{
  $('[data-sector-cancel]').onclick=()=>dialog.close();
  function apply(selection){
   picks=selection;
-  try{localStorage.setItem(storageKey,JSON.stringify(picks));}catch{}
+  try{if(!D.history)localStorage.setItem(storageKey,JSON.stringify(picks));}catch{}
   focusSector=chartCursor=null;
   feed.reset();dialog.close();renderTrend();
  }
@@ -111,6 +111,11 @@ function minuteFeed(path){
  });
  const labels={absent:'未上榜',delayed:'延迟',missing:'无分时',limited:'限流',loading:'补取中',offline:'连接失败',archived:'存档'};
  function read(selected,extra=''){
+  if(D.history)return code=>{
+   const raw=D.trends[code],points=completedPoints(raw,code);
+   return {points,last:points.size?Math.max(...points.keys()):null,
+    step:raw?.source?.includes('5分钟')?5:1,hint:points.size?'':'未回补分时'};
+  };
   if(day!==D.date)reset();
   codes=selected;
   const revision=day+'/'+D.capturedAt.slice(0,16)+'/'+D.archiveRevision+'/'+codes.join(',')+'/'+extra;

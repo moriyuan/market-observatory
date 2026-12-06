@@ -1,4 +1,9 @@
 const marketPulse=(()=>{
+ if(D.history){
+  $('[data-pulse-open]').disabled=true;
+  $('[data-pulse-open]').textContent='异动未留档';
+  return {checkDay(){},markers(){return ''}};
+ }
  const sheet=$('#pulse-sheet'),body=sheet.querySelector('.pulse-body'), nav=sheet.querySelector('nav');
  const button=$('[data-pulse-open]'),bar=$('[data-pulse-bar]');
  const groups={early:'先动',near:'同步附近',late:'跟涨',prior:'此前已走强',faded:'提前冲高回落',quiet:'未达门槛',pending:'待核实'};

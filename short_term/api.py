@@ -141,9 +141,68 @@ def auction_paths(request: Request, response: Response, day: date):
     return read_path_observation(request.app.state.data_dir, day.isoformat())
 
 
+def archived_panorama(folder, day):
+    from datetime import datetime
+    from .clock import TZ
+
+    record = json.loads((folder / (day + '.json')).read_text(encoding='utf-8'))
+    if record['day'] != day:
+        raise HTTPException(409, '历史全景日期不符')
+    detail = folder / (day + '.detail.json')
+    extra = json.loads(detail.read_text(encoding='utf-8')) if detail.exists() else {}
+    stocks = []
+    for row in record['stocks']:
+        stamp = datetime.fromisoformat(day+'T'+row['time']).replace(tzinfo=TZ)
+        stocks.append(dict(code=row['code'], name=row['name'], theme=row['theme'],
+            boards=extra.get('tiers', {}).get(row['code'], row['boards']),
+            limit_time=row['time'], limit_timestamp=int(stamp.timestamp()),
+            quote={k:row.get(k) for k in ('price','amount','change','reason')}))
+    market = record['market']
+    return dict(date=day, capturedAt=day+'T15:00:00+08:00', source='盘后回补',
+        history=True, hasMarketData=True, noData=False, sectionStatus={},
+        market=dict(SZJS=market['up'], XDJS=market['down']),
+        emotion=record['emotion'], riseFall=record['rise'], boards=record['boards'],
+        stocks=stocks, ladderComplete=len(stocks)==market['limit_up'] and all(x['boards'] for x in stocks),
+        drawdowns=[dict(code=c,name=n,drawdown=a,change=b) for c,n,a,b in record['draw'] or []],
+        trends={x['code']:x for x in record['lines']+record['indices']},
+        indexSource=record['indices'][0]['source'], messages=record['messages'],
+        tenDay=extra.get('tenDay'))
+
+
 @router.get('/', response_class=HTMLResponse)
-def page(app=Depends(dashboard)):
-    return HTMLResponse(build_page(app.view()).replace(b'__REFRESH_TOKEN__', app.token.encode()),
+def page(app=Depends(dashboard), day: date | None = None, live: bool = False):
+    folder = app.review.path.parent / 'panorama'
+    days = sorted(p.stem for p in folder.glob('????-??-??.json'))
+    selected = day.isoformat() if day else None
+    if selected and selected not in days:
+        raise HTTPException(404, '该日期没有历史全景')
+    view = app.view()
+    if not selected and not live and days and now().weekday() >= 5 and not view.get('stocks'):
+        selected = days[-1]
+    if selected:
+        view = archived_panorama(folder, selected)
+    html = build_page(dict(view, historyDays=days)).replace(b'__REFRESH_TOKEN__', app.token.encode())
+    if days:
+        html = html.replace(b'</nav>', '<a href="./history">历史全景</a></nav>'.encode(), 1)
+    return HTMLResponse(html,
+                        headers={'Cache-Control': 'no-store'})
+
+
+@router.get('/history', response_class=HTMLResponse)
+def panorama_history(request: Request, day: date | None = None):
+    from .navigation import with_navigation
+
+    folder = request.app.state.data_dir / 'panorama'
+    days = sorted(p.stem for p in folder.glob('????-??-??.json'))
+    selected = day.isoformat() if day else (days[-1] if days else None)
+    if selected not in days:
+        raise HTTPException(404, '该日期没有历史全景')
+    record = json.loads((folder / (selected + '.json')).read_text(encoding='utf-8'))
+    if record['day'] != selected:
+        raise HTTPException(409, '历史全景日期不符')
+    data = json.dumps(dict(days=days, record=record), ensure_ascii=False).replace('<', r'\u003c')
+    template = Path(__file__).with_name('panorama.html').read_text(encoding='utf-8')
+    return HTMLResponse(with_navigation(template, 'history').replace('__PANORAMA__', data),
                         headers={'Cache-Control': 'no-store'})
 
 

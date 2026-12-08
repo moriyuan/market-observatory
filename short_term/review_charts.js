@@ -129,6 +129,7 @@ const reviewCharts = (() => {
         ]
     };
     const instances = new Map();
+    const tipsByPlot = new WeakMap();
     let model, expanded, pageKind, lastRange;
     const base = new URL('../', $('chartLibrary').src);
     const isScore = kind => kind === 'scorechart';
@@ -276,7 +277,34 @@ const reviewCharts = (() => {
         }));
     }
 
-    function option(kind, rows, range, large, tooltipParent) {
+    function placeCurveTip(plot, point, params, tip) {
+        tipsByPlot.set(plot,tip);
+        const doc = plot.ownerDocument;
+        const viewport = doc.defaultView.visualViewport;
+        const left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0;
+        const right = left + (viewport?.width || doc.documentElement.clientWidth);
+        const bottom = top + (viewport?.height || doc.documentElement.clientHeight);
+        const frame = plot.closest('dialog[open]')?.getBoundingClientRect();
+        const xMin = Math.max(left, frame?.left ?? left) + 8;
+        const yMin = Math.max(top, frame?.top ?? top) + 8;
+        const xEnd = Math.min(right, frame?.right ?? right) - 8;
+        const yEnd = Math.min(bottom, frame?.bottom ?? bottom) - 8;
+        tip.style.maxWidth = Math.max(1,Math.min(420,xEnd-xMin)) + 'px';
+        tip.style.maxHeight = Math.max(1,Math.min(400,(yEnd-yMin)*0.60)) + 'px';
+        const date = params[0]?.axisValue;
+        if (date != null && date !== tip.dataset.day) {
+            tip.dataset.day = date;
+            tip.scrollTop = 0;
+        }
+        const box = plot.getBoundingClientRect();
+        const x = box.left + point[0], y = box.top + point[1];
+        const w = tip.offsetWidth, h = tip.offsetHeight;
+        const nextX = x + 8 + w <= xEnd ? x + 8 : x - 8 - w;
+        return [Math.max(xMin,Math.min(nextX,xEnd-w))-box.left,
+                Math.max(yMin,Math.min(y-18,yEnd-h))-box.top];
+    }
+
+    function option(kind, rows, range, large, plot, tooltipParent) {
         const palette = colors();
         const scores = isScore(kind);
         // Rescale market height to the dates in view. Scores keep their historical scale.
@@ -397,11 +425,12 @@ const reviewCharts = (() => {
                 triggerOn: 'mousemove|click',
                 confine: false,
                 appendTo: tooltipParent || 'body',
+                position: (point, params, tip) => placeCurveTip(plot,point,params,tip),
                 backgroundColor: palette.tip,
                 borderColor: palette.grid,
                 textStyle: {color:palette.ink},
                 transitionDuration: 0,
-                enterable: large,
+                enterable: true,
                 hideDelay: 150,
                 className: 'curve-tip',
                 formatter: ps => {
@@ -431,6 +460,27 @@ const reviewCharts = (() => {
         $('pointDetails').innerHTML = scoreDetail(row.day, row);
     }
 
+    function observeCurve(chart) {
+        const plot = chart.getDom(), doc = plot.ownerDocument;
+        const resize = new doc.defaultView.ResizeObserver(() => {
+            if (!chart.isDisposed() && plot.clientWidth) chart.resize();
+        });
+        resize.observe(plot);
+        const onScroll = event => {
+            const tip = tipsByPlot.get(plot);
+            if (tip && event.target.contains?.(plot)) {
+                // ECharts keeps an enterable tip open while the pointer is inside it.
+                tip.style.visibility = 'hidden';
+                chart.dispatchAction({type:'hideTip'});
+            }
+        };
+        doc.addEventListener('scroll',onScroll,{capture:true,passive:true});
+        return () => {
+            resize.disconnect();
+            doc.removeEventListener('scroll',onScroll,true);
+        };
+    }
+
     function makeChart(host, kind, range) {
         const rows = model.series;
         const element = $(host);
@@ -440,17 +490,14 @@ const reviewCharts = (() => {
                 renderer: 'canvas'
             });
             instances.set(host, chart);
-            const observer = new ResizeObserver(() => {
-                if (!chart.isDisposed() && element.clientWidth) chart.resize();
-            });
-            observer.observe(element);
+            observeCurve(chart);
             if (host !== 'largeCurve') chart.on('datazoom', () => {
                 const other = instances.get(host === 'scorechart' ? 'heightchart' : 'scorechart');
                 const zoom = chart.getOption().dataZoom[0];
                 other?.dispatchAction({type:'dataZoom',start:zoom.start,end:zoom.end}, {silent:true});
             });
         }
-        renderOption(chart,option(kind, rows, range, host === 'largeCurve'));
+        renderOption(chart,option(kind, rows, range, host === 'largeCurve',element));
         if (host === 'largeCurve') {
             const zr = chart.getZr();
             if (chart._reviewClick) zr.off('click', chart._reviewClick);
@@ -513,7 +560,7 @@ const reviewCharts = (() => {
     function paintExpanded(view, range, point) {
         const rows = model.series;
         view.root.querySelector('[data-curve-title]').textContent = isScore(view.kind) ? '冰点分 × 高潮分' : '市场高度';
-        renderOption(view.chart,option(view.kind,rows,dateRange(range,rows),true,view.root));
+        renderOption(view.chart,option(view.kind,rows,dateRange(range,rows),true,view.chart.getDom(),view.root));
         updatePoint(view, rows.find(r=>r.day===point) || rows.at(-1));
     }
 
@@ -524,10 +571,7 @@ const reviewCharts = (() => {
         const find = selector => view.root.querySelector(selector);
         const plot = find('[data-expanded-plot]');
         view.chart = lib.init(plot);
-        view.observer = new doc.defaultView.ResizeObserver(() => {
-            if (!view.chart.isDisposed() && plot.clientWidth) view.chart.resize();
-        });
-        view.observer.observe(plot);
+        view.stopObserving = observeCurve(view.chart);
         view.chart.getZr().on('click',e => {
             const row = rowAt(view.chart,model.series,e.offsetX,e.offsetY);
             if (row) {
@@ -555,7 +599,7 @@ const reviewCharts = (() => {
     }
 
     function release(view) {
-        view.observer?.disconnect();
+        view.stopObserving?.();
         view.chart?.dispose();
         view.root?.remove();
     }

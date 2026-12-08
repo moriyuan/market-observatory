@@ -581,14 +581,13 @@ dialog.choice-dialog { width:min(390px,92vw); padding:20px; }
 }
 .curve-card .numbers { min-height: 54px; }
 .charts { grid-template-columns: repeat(2,minmax(0,1fr)); }
-.score-tip { min-width: 205px; max-width: min(360px,76vw); font: 13px/1.55 system-ui,sans-serif; }
+.score-tip { max-width: 360px; font: 13px/1.55 system-ui,sans-serif; overflow-wrap:anywhere; }
 .score-tip h4 { margin: 7px 0 2px; }
 .score-tip h4.ice { color:#4a7a9a; }
 .score-tip h4.climax { color:#a76b1d; }
 .score-tip b { font-variant-numeric:tabular-nums; }
 .column-sort { color:inherit; font:inherit; background:transparent; border:0; padding:2px 4px; }
 .curve-plot { display:block; text-decoration:none; cursor:zoom-in; }
-.curve-plot .curve-tip { pointer-events:none !important; }
 .curve-link, .full-chart a { color:var(--mint); text-underline-offset:3px; }
 .curve-link { display:inline-flex; align-items:center; min-height:34px; padding:4px 8px; white-space:nowrap; }
 .full-chart { max-width:none; padding:12px clamp(10px,1.5vw,24px) 32px; }
@@ -620,7 +619,7 @@ html:has(#curveDialog[open]) { overflow:hidden; scrollbar-gutter:stable; }
 .curve-readout dl > div { display: grid; grid-template-columns: 1fr auto; gap: 0 6px; padding: 3px 0; border-bottom: 1px solid #8a948938; }
 .curve-readout dd { margin: 0; font-weight: 650; }
 .curve-readout small { grid-column: 1 / -1; opacity: .78; }
-.curve-tip { max-width: min(480px, 95%); max-height: 88%; overflow: auto; white-space: normal !important; }
+.curve-tip { box-sizing:border-box; max-width:min(420px,calc(100vw - 16px)); max-height:min(400px,60dvh); overflow:auto; overscroll-behavior:contain; white-space:normal !important; }
 .curve-tip .curve-readout { min-width: min(310px,65vw); font-size: 12px; line-height: 1.35; }
 @media(max-width:800px) {
     .full-chart #largeCurve { height:max(320px,72dvh); }

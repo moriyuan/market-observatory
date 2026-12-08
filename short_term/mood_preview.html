@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>六维市场情绪 · 短线观察台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf3f5;color:#173246;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1120px;padding:20px;margin:auto}header,nav,.line,.picks{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,nav,.line{justify-content:space-between}header{border-bottom:1px solid #cfdae0;padding-bottom:12px}
+a,summary{color:#086873}a{text-decoration:none}a:hover{text-decoration:underline}header strong{background:#086873;color:white;border-radius:6px;padding:4px 8px;margin-right:8px}h1{font-size:26px;margin:0}small,.muted,footer{color:#516778;font-size:13px}h1 small{background:#dae8ed;padding:4px 9px;border-radius:5px;vertical-align:middle}
+nav{margin:20px 0 10px}select,button{font:inherit;color:inherit;border:1px solid #bccfd6;border-radius:7px;padding:6px 10px;background:white;cursor:pointer}button:hover,button[aria-pressed=true]{background:#d8eeed;border-color:#12727b}button:disabled{opacity:.45;cursor:default}select{font-weight:bold}.picks{font-size:13px;gap:6px}
+section{background:white;border:1px solid #d5e1e6;border-radius:12px;margin-top:14px;overflow:hidden}
+.hero{background:#183448;color:white;display:grid;grid-template-columns:1fr 1fr 2.3fr;border:0}.hero>div{padding:16px 24px}.hero>div+div{border-left:1px solid #385365}.hero strong{font-size:34px;line-height:1.25}.hero .ice{color:#72e2bd}.hero .hot{color:#ffaaa3}.hero small{color:#c8dae5}.hero h2{font-size:19px;margin:2px 0 6px}.row{display:grid;grid-template-columns:1.25fr .75fr 1.2fr 2.45fr;gap:10px;align-items:center;padding:12px 22px;border-top:1px solid #e2eaef}section>.row:first-child{border:none;background:#f7fafb}.badge{justify-self:start;font-weight:600;font-size:13px;padding:3px 10px;border-radius:6px;background:#edf2f5;color:#526878}.cold{background:#ddf6ed;color:#076347}.warm{background:#ffe9e7;color:#ab2527}.missing{background:#fff1d9;color:#805018}
+details{padding:13px 22px;border-top:1px solid #dae5eb}summary{cursor:pointer;font-weight:bold}details p{font-size:14px;margin:9px 0}
+.chart{padding:14px 22px}.bars{display:flex;overflow:auto;gap:3px;margin-top:9px}.bars button{flex:1;min-width:38px;border-color:transparent;padding:4px 1px;font-size:12px}.bars button[aria-pressed=true]{border-color:#086873}.bar{height:62px;display:block;position:relative;margin:auto;background:linear-gradient(transparent 49%,#aabfc9 49% 51%,transparent 51%)}.bar i{position:absolute;left:30%;width:40%;background:#ce4147;bottom:51%}.bar i+i{background:#188566;top:51%;bottom:auto}footer{margin:12px 0}
+@media(max-width:780px){main{padding:12px}.hero{grid-template-columns:1fr 1fr}.hero>div{padding:12px 16px}.hero>div:last-child{grid-column:span 2;border:0;border-top:1px solid #385365}.row{grid-template-columns:1fr auto;gap:5px;padding:12px 16px}section>.row:first-child{display:none}.row span:last-child{grid-column:span 2;font-size:13px}.chart{padding:12px}nav{margin-top:12px}}
+</style>
+<main>
+<header><b><strong>盘</strong>短线观察台</b><a id="review">查看当日正式复盘 ↗</a></header>
+<nav><h1>六维市场情绪 <small>收盘试算</small></h1><div><button id="prev">前一日</button> <select id="date" aria-label="选择交易日"></select> <button id="next">后一日</button></div></nav>
+<div class="line"><small id="range"></small><div class="picks" id="picks"></div></div>
+<section class="hero" aria-live="polite">
+<div>冰点分<br><strong class="ice" id="cold"></strong> <small>个维度偏冷</small></div>
+<div>高潮分<br><strong class="hot" id="hot"></strong> <small>个维度偏热</small></div>
+<div><h2 id="state"></h2><small id="coverage"></small><br><small id="old"></small></div>
+</section>
+<section>
+<div class="row muted"><span>观察维度</span><span>计分</span><span>当日读数</span><span>样本与辅助指标</span></div>
+<div id="items" style="display:contents"></div>
+<details><summary>查看六维计分规则与数据口径</summary>
+<p>每维最多记 1 分。冷、热分别累加，互不抵消。未达阈值记中性，缺项不算中性，也不折算成满分。分化表示同一天同时出现冷、热信号。维度间仍可能相关。</p>
+<p><b>市场广度</b>　沪深样本中上涨占比 ≥ 65% 且涨幅中位数 ≥ +0.5% 记热。下跌占比 ≥ 65% 且中位数 ≤ −0.5% 记冷。平盘计入分母。</p>
+<p><b>容量股表现</b>　按前一交易日沪深成交额选前 20 只，计算今天的等权平均涨幅。均涨 ≥ +1% 且至少 12 只上涨记热，均涨 ≤ −1% 且至少 12 只下跌记冷。缺报价不递补。相对市场取两组均值之差。这是自行重建的组合，未使用通达信指数点位。</p>
+<p><b>趋势延续</b>　昨天收盘突破此前 20 个交易日最高收盘价的股票，今天涨幅中位数 ≥ +1% 且至少 70% 守住突破位记热，中位数 ≤ −1% 且至多 50% 守住记冷。以连续日涨幅复合近似还原价格，突破容差为 0.001%，舍入或除权可能影响入选。要求至少 20 只有效报价，覆盖入选样本的 95%。</p>
+<p><b>连板接力</b>　昨日沪深二连板及以上股票，今天涨幅中位数 ≥ +2% 记热，≤ −2% 记冷。昨日名单须完整，至少 3 只且今日报价齐全。晋级只作参考。</p>
+<p><b>龙头表现</b>　开盘啦当天风向标成分等权平均涨幅 ≤ −3% 记冷，≥ +3% 记热。当天名单可能随行情变化，只用于收盘描述。</p>
+<p><b>极端涨跌</b>　跌停 ≥ 30 只、大面 ≥ 20 只或炸板率 ≥ 40%，任一触发记冷。未触发冷项且涨停 ≥ 80 只、炸板率 ≤ 20% 记热。炸板率为炸板数除以涨停与炸板合计。大面取开盘啦大幅回撤数量。</p>
+<p>前四维用开盘啦历史沪深行情中有成交的股票，后两维沿用本地复盘源数据口径。除风向标冷阈值外，规则均为试设，未经样本外验证。计算用未取整值。分数描述当天行情，不预测次日涨跌。</p>
+</details>
+<details><summary>查看各维度在整个样本期的触发频率</summary>
+<p>百分比以各维度的有效交易日为分母。即使每项只计 1 分，触发频繁的维度也更常影响总分。</p>
+<div id="frequency"></div>
+</details>
+</section>
+<section class="chart"><div class="line"><b>相邻交易日</b><small>向上红柱为高潮分 · 向下绿柱为冰点分 · * 有缺项 · 点击切换</small></div><div id="bars" class="bars"></div></section>
+<footer id="foot"></footer>
+</main>
+<script id="data" type="application/json">__MOOD_DATA__</script>
+<script>
+const el=id=>document.getElementById(id);
+const data=JSON.parse(el('data').textContent);
+const names=['市场广度','容量股表现','趋势延续','连板接力','龙头表现','极端涨跌'];
+const signed=x=>(x>0?'+':'')+x.toFixed(2);
+const pct=x=>signed(x)+'%';
+const share=(n,total)=>(100*n/total).toFixed(1)+'%';
+function assess(d){
+ const {market:m,cap:c,trend:t,relay:r,wind:w,lu,ld,broken,dd}=d;
+ const vote=(cold,hot,value,note)=>({v:cold?-1:hot?1:0,value,note});
+ const skip=note=>({v:null,value:'—',note});
+ const rate=broken/(lu+broken);
+ const rows=[
+ m?vote(m.neg/m.n>=.65&&m.med<=-.5,m.pos/m.n>=.65&&m.med>=.5,'中位 '+pct(m.med),'上涨 '+share(m.pos,m.n)+' · 下跌 '+share(m.neg,m.n)+' · 沪深 '+m.n+' 只'):skip('缺少沪深行情'),
+ c?vote(c.avg<=-1&&c.neg>=12,c.avg>=1&&c.pos>=12,'均涨 '+pct(c.avg),'昨成交前 20 · '+c.pos+' 涨 '+c.neg+' 跌'+(m?' · 相对沪深 '+signed(c.avg-m.avg)+' 个百分点':'')):skip('昨日成交前 20 名或今日报价不齐'),
+ t?vote(t.med<=-1&&t.held/t.n<=.5,t.med>=1&&t.held/t.n>=.7,'中位 '+pct(t.med),'昨日突破 · '+t.held+'/'+t.n+' 只守住突破位（'+share(t.held,t.n)+'）'):skip('突破样本或连续报价不足'),
+ r?vote(r.med<=-2,r.med>=2,'中位 '+pct(r.med),'昨日连板 '+r.n+' 只 · '+(r.promoted==null?'晋级待核验':'晋级 '+r.promoted+' 只')+' · 均涨 '+pct(r.avg)):skip('不足 3 只，或名单、报价未齐'),
+ w?vote(w.avg<=-3,w.avg>=3,'均涨 '+pct(w.avg),'风向标 '+w.n+' 只 · 下跌 '+share(w.neg,w.n)+' · 中位 '+pct(w.med)):skip('缺少风向标名单'),
+ [lu,ld,dd,broken,rate].every(Number.isFinite)?vote(ld>=30||dd>=20||rate>=.4,lu>=80&&rate<=.2,'涨停 '+lu+' / 跌停 '+ld,'大面 '+dd+' 只 · 炸板 '+broken+' 只 · 炸板率 '+share(broken,lu+broken)):skip('极端涨跌数据不齐')
+ ];
+ const count=v=>rows.filter(x=>x.v===v).length;
+ return {rows,cold:count(-1),hot:count(1),missing:count(null),neutral:count(0)};
+}
+const scores=data.map(assess);
+el('frequency').innerHTML=names.map((name,k)=>{
+ const votes=scores.map(s=>s.rows[k].v).filter(v=>v!==null);
+ const freq=v=>{
+   const n=votes.filter(x=>x===v).length;
+   return n+' 天（'+share(n,votes.length)+'）';
+ };
+ return '<p><b>'+name+'</b>　有效 '+votes.length+' 天 · 冷 '+freq(-1)+' · 热 '+freq(1)+'</p>';
+}).join('');
+const last=data.length-1;
+const focus=data.findIndex(x=>x.day==='2026-11-18');
+const complete=scores.map((s,i)=>i).filter(i=>scores[i].missing===0);
+const peak=key=>complete.reduce((a,b)=>scores[a][key]>scores[b][key]?a:b);
+const examples=[['容量分化',focus],['偏热样例',peak('hot')],['偏冷样例',peak('cold')],['最新收盘',last]];
+el('range').textContent=data[0].day+' 至 '+data[last].day+' · '+data.length+' 个交易日';
+el('foot').textContent='本地历史快照 · '+complete.length+' 天六维齐全 · 未自动更新 · 试算不影响正式复盘';
+for(let i=last;i>=0;i--)el('date').add(new Option(data[i].day,i));
+function draw(i){
+ const d=data[i],s=scores[i],{cold,hot,neutral,missing,rows}=s;
+ el('date').value=i;
+ history.replaceState(null,'','?day='+d.day);
+ el('review').href='/api/short-term/review?day='+d.day;
+ el('prev').disabled=i===0;
+ el('next').disabled=i===last;
+ el('prev').onclick=()=>draw(i-1);
+ el('next').onclick=()=>draw(i+1);
+ el('cold').textContent=cold;
+ el('hot').textContent=hot;
+ const first=v=>names[rows.findIndex(x=>x.v===v)];
+ el('state').textContent=cold&&hot?'分化 · '+first(1)+'偏热，'+first(-1)+'偏冷':cold?'仅见偏冷信号':hot?'仅见偏热信号':'已知维度均为中性';
+ el('coverage').textContent='有效 '+(6-missing)+'/6 · 中性 '+neutral+(missing?' · 缺 '+missing+' 项，慎与完整日比较':' · 每维最多 1 分');
+ el('old').textContent='正式旧分 · 冰点 '+(d.old[0]??'—')+' / 高潮 '+(d.old[1]??'—')+'（计分尺度不同）';
+ el('items').innerHTML=rows.map(({v,value,note},j)=>{
+   const [css,label]=v===null?['missing','缺项']:v<0?['cold','冰点 +1']:v>0?['warm','高潮 +1']:['','中性 0'];
+   return '<div class="row"><b>'+names[j]+'</b><span class="badge '+css+'">'+label+'</span><b>'+value+'</b><span>'+note+'</span></div>';
+ }).join('');
+ function button(box,index,label){
+   const b=document.createElement('button');
+   b.textContent=label;
+   b.onclick=()=>draw(index);
+   b.setAttribute('aria-pressed',index===i);
+   box.append(b);
+   return b;
+ }
+ const picks=el('picks');
+ picks.replaceChildren();
+ for(const [label,j] of examples)button(picks,j,label);
+ const bars=el('bars'),start=Math.max(0,Math.min(i-10,last-19));
+ bars.replaceChildren();
+ for(let j=start;j<start+20;j++){
+   const a=scores[j],day=data[j].day;
+   const b=button(bars,j,day.slice(5).replace('-','/')+(a.missing?'*':''));
+   b.title=day+' 冰点 '+a.cold+' 高潮 '+a.hot+' 缺项 '+a.missing;
+   b.setAttribute('aria-label',b.title);
+   b.insertAdjacentHTML('afterbegin','<span class="bar"><i style="height:'+a.hot*5+'px"></i><i style="height:'+a.cold*5+'px"></i></span>');
+ }
+ const active=bars.children[i-start];
+ bars.scrollLeft=active.offsetLeft-bars.offsetLeft-bars.clientWidth/2+active.clientWidth/2;
+}
+el('date').onchange=e=>draw(Number(e.target.value));
+const selected=data.findIndex(x=>x.day===new URLSearchParams(location.search).get('day'));
+draw(selected<0?focus:selected);
+</script></html>

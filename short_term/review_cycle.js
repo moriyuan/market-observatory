@@ -6,7 +6,7 @@ const cycleTimeline = (() => {
     const breadth = [['up', '上涨家数'], ['down', '下跌家数'], ['limit_up', '涨停家数'], ['limit_down', '跌停家数']];
     const detailPanel = $('archiveDetail');
     const picker = $('archivePicker'), toggle = $('archiveToggle'), status = $('cycleMeta');
-    let selected = null, current = null, opened = null, request = null, ticket = 0;
+    let selected = null, current = null, opened = null, request = null, ticket = 0, refreshId = 0;
 
     function signed(value) {
         return value == null ? '待补' : (value > 0 ? '+' : '') + Number(value).toFixed(2) + '%';
@@ -83,7 +83,7 @@ const cycleTimeline = (() => {
         return '<div class="cycle-market">' +
             '<dl class="cycle-indices" aria-label="指数收盘涨跌幅" title="上证指数、深证成指、创业板指、科创50 · 收盘相对昨收">' + indexRow + '</dl>' +
             '<dl class="cycle-breadth" aria-label="全市场收盘家数与情绪评分" title="全市场 · 当日收盘归档">' +
-            countRow + scoreCell(d, 'ice', '冰点分', 8) + scoreCell(d, 'climax', '高潮分', 10) + '</dl></div>';
+            countRow + scoreCell(d, 'ice', '冰点分', 10) + scoreCell(d, 'climax', '高潮分', 10) + '</dl></div>';
     }
 
     function card(d, start, selected, cycleName) {
@@ -101,7 +101,7 @@ const cycleTimeline = (() => {
             (readOnly ? '' : '<button class="edit-link" title="编辑当天复盘" aria-label="编辑 ' + d.day + ' 的盘面记录" data-edit-journal="' + d.day + '"></button>') +
             '</header><div class="day-body" tabindex="0" role="group" aria-label="' + d.day + ' 日评与题材">' +
             reviewJournal.summary(d.journal || {}, 'cycle-' + start + '-' + d.day, d.node || {},
-                {cycleName, cycleStart:start, day:d.day, inheritedFocus:d.inherited_focus}) +
+                {cycleName, cycleStart:start, day:d.day, inheritedFocus:d.inherited_focus, cycleLines:d.cycle_lines}) +
             '<details class="daily-more"><summary>行情参考</summary><ul class="day-themes">' +
             (d.themes.map(themeRow).join('') || '<li class="empty">当日题材待补</li>') + '</ul></details>' +
             '</div>' + marketRows(d) + '</article></li>';
@@ -160,7 +160,7 @@ const cycleTimeline = (() => {
         if (pinned && !expanded) url.searchParams.set('cycleView','summary');
         else url.searchParams.delete('cycleView');
         url.hash = 'cycleTrail';
-        history.replaceState({...history.state,cycleLeft:0}, '', url);
+        history.replaceState({...history.state,cycleLeft:null}, '', url);
     }
     function collapse() {
         ++ticket;
@@ -247,7 +247,13 @@ const cycleTimeline = (() => {
         $('archiveEmpty').hidden = !!result.days.length;
         lane.innerHTML = result.days.map(d => card(d,start,data.day,result.mainline)).join('');
         paintPhases(result);
-        track.scrollLeft = history.state?.cycleLeft || 0;
+        const left = history.state?.cycleLeft;
+        track.scrollLeft = left ?? 0;
+        const currentCard = lane.querySelector('.is-current');
+        if (left == null && currentCard) {
+            const viewport = track.getBoundingClientRect(), cardRect = currentCard.getBoundingClientRect();
+            if (cardRect.right > viewport.right) track.scrollLeft += cardRect.right - viewport.right;
+        }
         controls();
     }
     picker.onchange = () => {
@@ -275,11 +281,15 @@ const cycleTimeline = (() => {
             reviewJournal.overview({...v, description:v.body}) + '</details>').join('') || '尚无修改记录');
     })(e);
     return {
-        async refreshMarkets(signal) {
-            if (!opened) return;
-            const start=opened.start, serial=ticket;
+        async refreshArchive(signal) {
+            if (!opened) {
+                if (request && !signal) await open();
+                return;
+            }
+            const start=opened.start, serial=ticket, refresh=++refreshId;
             const result=await api('archive?start='+encodeURIComponent(start),null,signal);
-            if (signal.aborted || serial!==ticket || opened?.start!==start) return;
+            if (signal?.aborted || serial!==ticket || refresh!==refreshId || opened?.start!==start) return;
+            const previousDays = new Map(opened.days.map(d=>[d.day,d]));
             for (const [index,day] of result.days.entries()) {
                 const anchor=lane.querySelector('[data-cycle-day="'+CSS.escape(day.day)+'"]');
                 const existing=anchor?.closest('.cycle-stop');
@@ -289,6 +299,18 @@ const cycleTimeline = (() => {
                 if (!existing) {
                     lane.insertBefore(fresh,lane.children[index] || null);
                     continue;
+                }
+                const priorDay = previousDays.get(day.day);
+                // Compare the saved inputs, since the visible markup also reflects sorting and disclosure state.
+                if (result.mainline!==opened.mainline || !priorDay ||
+                    ['node','tags','journal','cycle_lines','inherited_focus'].some(key=>
+                        JSON.stringify(priorDay[key])!==JSON.stringify(day[key]))) {
+                    existing.querySelector('header').replaceWith(fresh.querySelector('header'));
+                    const body = existing.querySelector('.day-body'), updated = fresh.querySelector('.day-body');
+                    const scroll = body.scrollTop;
+                    body.replaceChildren(...Array.from(updated.children).filter(el=>!el.matches('.daily-more')),
+                        body.querySelector('.daily-more'));
+                    body.scrollTop = scroll;
                 }
                 for (const selector of ['.day-themes','.cycle-market']) {
                     const prior=existing.querySelector(selector), updated=fresh.querySelector(selector);

@@ -10,11 +10,11 @@ const reviewFocus = (() => {
         return {reason,first:reason?'':canonical(f,a.name),
             other:rows.filter(t=>canonical(f,t.name)!==f.mainline).slice(0,2)};
     }
-    function badges(f,name,cycle = false) {
+    function badges(f,name) {
         if (!name) return '';
-        return (f.mainline===name?'<span class="focus-label is-main">周期主线</span>':'')+
+        return ((f.cycle_lines ? f.cycle_lines.some(line=>line.name===name) : f.mainline===name)?'<span class="focus-label is-main">周期主线</span>':'')+
             (f.strongest===name?'<span class="focus-label is-best" title="'+
-            (f.source==='rank'?'收盘涨停池榜首':'作者选择')+'">◆ '+(cycle?'日内最强题材':'最强题材')+'</span>':'');
+            (f.source==='rank'?'收盘涨停池榜首':'作者选择')+'">◆ 日内最强题材</span>':'');
     }
     function identity(s) {
         return s.identity ?? (s.leader ? '龙头' : '');
@@ -37,41 +37,78 @@ const reviewFocus = (() => {
         return start === '2026-11-27' && mainline === '华为国产算力' &&
             day >= start && day <= '2026-12-04' ? '华为概念' : '';
     }
-    function stock(s={}, front=false) {
-        const who = identity(s);
-        return '<div class="stock-row"'+(s.identity==null?' data-legacy="'+(s.leader?'star':'plain')+'"':'')+'>'+
-            '<input data-stock list="journalStockHints" maxlength="165" aria-label="'+(front?'前排股':'代表股')+
-            '" placeholder="代码或名称" value="'+safe([s.code,s.name].filter(Boolean).join(' '))+'">'+
-            '<input data-identity maxlength="16" aria-label="身份" placeholder="身份" value="'+safe(who)+'">'+
-            (front?'':'<button type="button" data-promote title="加入周期主线前排">入前排</button>')+
-            '<button type="button" data-remove-stock aria-label="移除个股">×</button></div>';
-    }
     function stockReference(input) {
         const value = input.trim();
         if (!value) return null;
         const match = /^(\d{6})(?:\s+(.+))?$/.exec(value);
         return {code:match?.[1] || '',name:match ? (match[2] || '') : value};
     }
-    function readStock(row,front=false) {
-        const result = stockReference(row.querySelector('[data-stock]').value);
-        if (!result) {
-            if (row.querySelector('[data-identity]').value.trim()) throw Error('请填写身份对应的个股，或移除这一行。');
+    return {canonical,rank,badges,identity,create,bareDirection,archiveAlias,stockReference};
+})();
+
+// The edit text belongs to the stock object so switching themes keeps incomplete rows.
+const reviewStockRow = (() => {
+    const drafts = new WeakMap();
+    let sequence = 0;
+    const label = s => [s.code,s.name].filter(Boolean).join(' ');
+    const value = s => drafts.get(s) ?? label(s);
+    const setValue = (s,text) => drafts.set(s,text);
+    const reference = s => reviewFocus.stockReference(value(s));
+    const lookup = (day,q) => api('journal/stocks?day='+day+'&q='+encodeURIComponent(q));
+
+    async function resolve(stock, day) {
+        const raw = value(stock).trim();
+        if (raw && raw===label(stock)) return {code:stock.code,name:stock.name};
+        if (!raw) {
+            if (stock.code || stock.name || stock.identity?.trim() || stock.leader)
+                throw Error('请填写股票代码或名称，或点击 × 移除这一行');
             return null;
         }
-        const role = row.querySelector('[data-identity]').value.trim();
-        if (front || !row.dataset.legacy) result.identity=role;
-        else if (row.dataset.legacy==='star') result.leader=true;
-        return result;
+        const parsed = reviewFocus.stockReference(raw);
+        if (parsed.code && parsed.name) return parsed;
+        const matches = await lookup(day,raw);
+        const hits = matches.filter(s=>s.code===raw || s.name===raw);
+        if (hits.length!==1) throw Error('「'+raw+'」无法唯一匹配，请从候选中选择或填写完整代码和名称');
+        return {code:hits[0].code,name:hits[0].name};
     }
-    function rosterPanel(f,ctx,day) {
-        const panel=document.createElement('section');
-        panel.className='front-panel';
-        panel.innerHTML='<header><strong>主线前排</strong><button type="button" data-front-add>＋ 添加前排</button></header>'+
-            '<p class="focus-help">名单和身份从 '+safe(day)+' 起沿用'+(ctx.next_roster?'至 '+safe(ctx.next_roster)+' 前':'')+
-            '，已提交日卡不变。身份可自填或清空。</p>'+
-            (ctx.leaders && !f.roster.length?'<p class="focus-help">周期龙头原文 · '+safe(ctx.leaders)+'　请核对后添加</p>':'')+
-            '<div class="stock-rows">'+f.roster.map(s=>stock(s,true)).join('')+'</div>';
-        return panel;
+
+    function create(stock, day, {identity, hint, onIdentity, onEdit, onRemove}) {
+        const item = document.createElement('li');
+        item.className = 'review-stock-row';
+        item.innerHTML = '<input data-stock-value aria-label="股票代码或名称" placeholder="股票代码或名称" autocomplete="off" maxlength="165">'+
+            '<datalist></datalist><input data-stock-identity maxlength="16" aria-label="股票身份（选填）" placeholder="身份">'+
+            '<button type="button" data-stock-action hidden></button><button type="button" data-stock-remove aria-label="移除个股">×</button>';
+        const field = item.querySelector('[data-stock-value]'), choices = item.querySelector('datalist');
+        const role = item.querySelector('[data-stock-identity]');
+        choices.id = 'review-stock-options-'+(++sequence);
+        field.setAttribute('list',choices.id);
+        field.value = value(stock);
+        role.value = identity || '';
+        if (hint) role.placeholder = hint;
+        role.oninput = () => onIdentity(role.value);
+        item.querySelector('[data-stock-remove]').onclick = onRemove;
+        let timer;
+        field.oninput = () => {
+            setValue(stock,field.value);
+            onEdit(field.value);
+            clearTimeout(timer);
+            choices.replaceChildren();
+            const q = field.value.trim();
+            const ref = reference(stock);
+            if (!q || ref.code && ref.name) return;
+            timer = setTimeout(async () => {
+                if (!field.isConnected) return;
+                try {
+                    const rows = await lookup(day,q);
+                    if (field.value.trim()!==q || !field.isConnected) return;
+                    choices.replaceChildren(...rows.map(s=>new Option(label(s),label(s))));
+                } catch { /* Saving retries the lookup for an incomplete reference. */ }
+            },160);
+        };
+        field.addEventListener('keydown',e=>{
+            if (e.key==='Enter' && !e.isComposing) e.preventDefault();
+        });
+        return item;
     }
-    return {canonical,rank,badges,identity,create,bareDirection,archiveAlias,stock,stockReference,readStock,rosterPanel};
+    return {create,resolve,value,setValue,reference,edited:s=>drafts.has(s)};
 })();

@@ -44,7 +44,8 @@ const judgmentView = (() => {
     const base = () => JSON.stringify([note.node,data.note.journal]);
     function summary(scope) {
         const n = published() || {}, boundary = cycleBoundary.current();
-        if (!submitted()) return '<p class="empty">尚未提交当日复盘，点编辑开始填写。</p>';
+        if (!submitted()) return '<p class="empty">尚未提交当日复盘，点编辑开始填写。</p>' +
+            (data.focus_context?.cycle_lines?.length ? reviewJournal.summary({},scope+'-'+data.day,{}, {cycleLines:data.focus_context.cycle_lines}) : '');
         const marker = boundary.level === 1 ? ' · 节点日' : boundary.level === 2 ? ' · 小节点' : '';
         const status = '<div class="daily-mood" title="'+safe(boundary.title)+'"><small>周期节点</small> <span>'+
             judgmentChoices.emotions(n.tags,'未填写') + marker + '</span></div>';
@@ -52,7 +53,7 @@ const judgmentView = (() => {
             '<span><b>'+safe(t.name)+'</b>　'+num(t.count)+' / '+num(t.previous)+' 只</span>').join('');
         return status + reviewJournal.summary(data.note.journal || {},scope+'-'+data.day,n,
             {cycleName:data.focus_context?.mainline,cycleStart:data.focus_context?.start,
-                day:data.day,inheritedFocus:data.focus_context}) +
+                day:data.day,inheritedFocus:data.focus_context,cycleLines:data.focus_context?.cycle_lines}) +
             (reference ? '<details class="daily-more"><summary>行情参考</summary><div class="daily-watch"><small>主线涨停 / 昨日</small>'+
                 reference+'</div></details>' : '');
     }
@@ -114,6 +115,9 @@ const judgmentView = (() => {
             $('judgmentNotice').textContent = '当前记录为「' + cycleBoundary.current().title + '」。请核对层级和名称后再提交。';
         }
         cycleBoundary.edit(draft);
+        const nextButton = $('saveNextReview'), next = nextReviewDay();
+        nextButton.hidden = !next;
+        nextButton.textContent = next ? '保存并填写 '+next.slice(5).replace('-','/')+' →' : '';
         if (draft.ui?.original?.version !== data.focus_context?.version)
             $('judgmentNotice').textContent = '周期或名单已更新。请先复制要保留的草稿，再点取消并重新编辑，以载入新名单。';
     }
@@ -249,7 +253,14 @@ const judgmentView = (() => {
         $('judgmentDraftHint').hidden = false;
         $('choiceStatus').textContent = '未提交';
     }
-    $('confirmNode').onclick = async () => {
+    function nextReviewDay() {
+        const next = data.next;
+        const today = new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+        return next && next <= today && data.focus_context?.start && next <= data.focus_context.end ? next : null;
+    }
+    $('confirmNode').onclick = () => submitAndContinue(false);
+    $('saveNextReview').onclick = () => submitAndContinue(true);
+    async function submitAndContinue(advance) {
         if (!draft || submitting || readOnly || loading || day !== data.day) return;
         if (draft.ui?.original?.version !== data.focus_context?.version) {
             $('choiceStatus').textContent = $('judgmentNotice').textContent;
@@ -261,19 +272,21 @@ const judgmentView = (() => {
             $('judgmentNotice').textContent = '当日复盘有更新，请核对后再点编辑。';
             return;
         }
-        const edit = draft;
+        const edit = draft, pane = edit.ui.tab;
+        let next;
         const editor = $('judgmentEditor');
         submitting = editor.inert = true;
         $('choiceStatus').textContent = '提交中…';
         try {
             const node = {...edit.node,confirmed:true,carriers_ready:true};
-            const journal = dailyReview.collect(node);
-            await submitDaily(edit,node,journal);
+            const journal = await dailyReview.collect(node);
+            await submitDaily(edit,node,journal,dailyReview.promotionCodes());
             drafts.delete(edit.day);
             if (edit.day === day) leaveEditor();
             if (edit.day === data.day) {
                 render();
                 if (!loading) await load(data.day,true,followLatest);
+                if (advance) next = nextReviewDay();
             }
         } catch (error) {
             if (draft === edit) {
@@ -282,7 +295,11 @@ const judgmentView = (() => {
                     : marketLabel(error.message);
             } else message(error.message);
         } finally { submitting = editor.inert = false; }
-    };
+        if (next && day===edit.day) {
+            await open(next,false,true);
+            if (draft?.day===next) dailyReview.selectPane(pane);
+        }
+    }
     return {
         open, render, changed, visible, summary, submitted,
         get node() { return draft?.node || note.node; },

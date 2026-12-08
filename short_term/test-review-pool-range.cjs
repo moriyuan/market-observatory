@@ -84,3 +84,18 @@ test('both endpoints can predate the node; refreshed limits keep the draft intac
     assert.equal(data.nodeDays[0],days[1]);
     assert.match($('rangePrior').textContent,/节点前回看.*2026-11-27/);
 });
+
+test('historical observation can track its node pool through a later archived close', () => {
+    const {ui,$,days,data,calls} = controls();
+    data.day = days[2];
+    ui.render();
+    $('rangeCustom').onclick();
+    assert.equal($('rangeEnd').max,days[3]);
+    $('rangeEnd').value = days[3];
+    $('rangeEditor').onsubmit({preventDefault(){}});
+    assert.equal(calls.length,1);
+    assert.equal(ui.current.mode,'Custom');
+    assert.equal(ui.current.end,days[3]);
+    assert.equal(data.day,days[2]);
+    assert.match($('rangePrior').textContent,/其余涨幅截至 2026-11-30/);
+});

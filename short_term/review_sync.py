@@ -11,12 +11,14 @@ from datetime import datetime
 from pathlib import Path
 
 from .clock import TZ
-from .review_score import _ice_dims, _climax_dims, _sum
+from .official_scores import compute_scores, collect_score_inputs
 from .review_store import ReviewStore, valid_day
 from .review_quotes import enrich_turnover
 from .review_indices import archive_indices
 from .sources.base import SourceError
+from .sources.kaipanla import code_value, number
 from .ten_day_source import PreviewSource
+from .wind_source import WindSource
 from .review_tdx import SOURCE as TDX_SOURCE, apply_day
 from .review_themes import enrich_themes
 
@@ -28,11 +30,11 @@ def save_scores(store, rows, *, fill_only=False):
             day = valid_day(row["date"])
             if not isinstance(row.get("subs"), dict):
                 raise ValueError("旧日分缺少分项")
-            if fill_only and store.get(db, "scores", day, {}).get("published"):
+            if fill_only and store.get(db, "legacy_scores", day, {}).get("published"):
                 continue
             store.put(
                 db,
-                "scores",
+                "legacy_scores",
                 day,
                 {**row, "version": "legacy-2026-11-10", "published": True},
             )
@@ -107,7 +109,13 @@ def close_facts(view):
         )
     market = view.get("market", {})
     stats = view.get("riseFall", {})
+    emotion_status = view.get("sectionStatus", {}).get("emotion", {})
+    count = view.get("emotion", {}).get("drawdown_count")
+    observed = emotion_status.get("last_success_at") or emotion_status.get("received_at") or ""
+    verified = (type(count) is int and count >= 0 and emotion_status.get("ok")
+                and observed[:10] == day and observed[11:16] >= "15:00")
     return dict(
+        **({"kpl_drawdown": count} if verified else {}),
         date=day,
         at=view["capturedAt"],
         source=view.get("source", "开盘啦"),
@@ -141,7 +149,7 @@ def ingest(store, fact, ranking=None, *, fill_only=False, partial_frame=False):
             new_codes = {s["code"] for s in fact["stocks"]}
             if not prior_codes < new_codes:
                 return
-        fact = {**{k: v for k, v in old.items() if k.startswith(("legacy_", "kline_", "leaders_")) or k == "emotion_pool"}, **fact}
+        fact = {**{k: v for k, v in old.items() if k.startswith(("legacy_", "kline_", "leaders_")) or k in ("emotion_pool", "kpl_drawdown")}, **fact}
         store.put(db, "facts", day, fact)
         store.calendar(db, fact.get("calendar", []))
         h = store.get(db, "heights", day, {})
@@ -289,7 +297,7 @@ def fetch_market(store, source, day):
 
 
 def history_close(store, source, day):
-    packet = source.fetch_resumption(day)
+    packet = source.fetch_resumption(day, allow_partial=True)
     grouped = {}
     for theme in packet["themes"]:
         for s in theme["stocks"]:
@@ -325,103 +333,63 @@ def history_close(store, source, day):
         limit_down=stats["limit_down"],
         broken=rise["failed_limit"],
     )
+    if type(mood.get("drawdown_count")) is int and mood["drawdown_count"] >= 0:
+        fact["kpl_drawdown"] = mood["drawdown_count"]
+    with store.connect() as db:
+        old = store.get(db, "facts", day, {})
+    if (old.get("complete") and not fact["complete"] and old.get("limit_up") == fact["limit_up"]
+            and len(old.get("stocks", [])) == fact["limit_up"]):
+        fact.update(complete=True, stocks=old["stocks"])
     ingest(store, fact)
 
 
-def compute_scores(store):
+def import_popular_core(store, day, packet):
+    """Import a dated full close roster, never today's membership for a past date."""
+    valid_day(day)
+    if (packet.get("day") != day or packet.get("source") != "开盘啦人气核心"
+            or packet.get("complete") is not True or packet.get("session") != "close"):
+        raise ValueError("人气核心需要同日完整收盘名单")
+    members = {}
+    for row in packet["rows"]:
+        code = code_value(row["code"])
+        change = number(row["change"])
+        if (isinstance(row["change"], bool) or change <= -100 or row.get("day", day) != day
+                or code in members and members[code] != change):
+            raise ValueError("人气核心报价冲突或无效")
+        members[code] = change
+    if type(packet.get("total")) is not int or len(members) != packet["total"] or len(members) < 3:
+        raise ValueError("人气核心去重数量不符或不足三只")
     with store.connect() as db:
-        for (day,) in db.execute("""SELECT day FROM score_pending UNION
-                SELECT day FROM facts WHERE day NOT IN (SELECT day FROM scores) ORDER BY day""").fetchall():
-            db.execute("DELETE FROM score_pending WHERE day=?", (day,))
-            existing = store.get(db, "scores", day, {})
-            if (
-                existing.get("published")
-                or existing.get("version") == "legacy-snapshots-v1"
-            ):
-                continue
-            f = store.get(db, "facts", day)
-            prior = []
-            cursor = day
-            for _ in range(5):
-                cursor, _following = store.neighbors(db, cursor)
-                if not cursor:
-                    break
-                prior.append(cursor)
-            past = [store.get(db, "facts", d) for d in prior]
-            prev = past[0] if past else None
-            up, down = f.get("up"), f.get("down")
-            breadth = (up, down) if up is not None and down is not None else None
-            boards = None
-            if all(f.get(k) is not None for k in ("limit_up", "limit_down", "broken")):
-                boards = {k: f[k] for k in ("limit_up", "limit_down", "broken")}
-                boards.update(
-                    drawdown=f.get("kline_drawdown"), lu_amount=f.get("kline_lu_amount")
-                )
-            u = store.get(db, "universe", day, {}).get("rows", {})
-            yesterday = {}
-            promote = None
-            if prev and prev["complete"]:
-                for group, min_tier in [("lu", 1), ("streak", 2)]:
-                    names = [
-                        s["code"]
-                        for s in prev["stocks"]
-                        if (s.get("boards") or 0) >= min_tier
-                    ]
-                    changes = [
-                        u[c]["change"]
-                        for c in names
-                        if u.get(c, {}).get("change") is not None
-                    ]
-                    if changes:
-                        yesterday[group] = (
-                            round(sum(changes) / len(changes), 2),
-                            len(changes),
-                        )
-                    if group == "streak" and len(names) >= 2 and f["complete"]:
-                        active = {s["code"] for s in f["stocks"]}
-                        promote = (
-                            100 * len(active.intersection(names)) / len(names),
-                            len(names),
-                        )
+        db.execute("BEGIN IMMEDIATE")
+        fact = store.get(db, "facts", day)
+        if not fact:
+            raise ValueError("缺当日收盘行情")
+        fact["leaders_popular_core"] = members
+        store.put(db, "facts", day, fact)
 
-            def series(key):
-                return [p[key] for p in past if p and p.get(key) is not None]
 
-            leaders, basis = f.get("leaders_close"), f.get("leaders_basis")
-            ice = _ice_dims(breadth, boards, leaders, basis, series("limit_down"), yesterday)
-            high = _climax_dims(
-                breadth,
-                boards,
-                leaders,
-                basis,
-                f.get("highest"),
-                promote,
-                series("limit_up"),
-                series("kline_lu_amount"),
-                yesterday,
-                None,
-                sum((s.get("boards") or 0) >= 3 for s in f["stocks"])
-                if f["complete"]
-                else None,
-            )
-            store.put(
-                db,
-                "scores",
-                day,
-                dict(
-                    date=day,
-                    ice=_sum(ice),
-                    climax=_sum(high),
-                    subs=dict(ice=ice, climax=high),
-                    source="开盘啦收盘池 + 原系统收盘行情" if f.get("legacy_close_revision") else "开盘啦收盘池 · 已取得分项",
-                    missing_reasons={
-                        "leaders": "当日核心池名单未留档" if "emotion_pool" not in f else "有效龙头不足三只或缺昨日梯队",
-                        "drawdown": "缺完整沪深非 ST 的当日最高价、收盘价及涨跌幅",
-                    },
-                    version="close-pool-legacy-quotes-v1" if f.get("legacy_close_revision") else "close-pool-v1",
-                    published=False,
-                ),
-            )
+def import_wind_close(store, day, packet):
+    valid_day(day)
+    if (packet.get("day") != day or packet.get("source") != "开盘啦801225"
+            or packet.get("complete") is not True or packet.get("verified") is not True):
+        raise ValueError("缺同日完整风向标名单")
+    members = {}
+    for row in packet["rows"]:
+        code = code_value(row["code"])
+        change = number(row["change"])
+        if (code in members or row["quote_day"] != day or isinstance(row["change"], bool)
+                or change <= -100):
+            raise ValueError("风向标名单重复或报价无效")
+        members[code] = change
+    if len(members) != packet["total"] or len(members) < 3:
+        raise ValueError("风向标数量不符或不足三只")
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        fact = store.get(db, "facts", day)
+        if not fact:
+            raise ValueError("缺当日收盘行情")
+        fact["leaders_wind"] = members
+        store.put(db, "facts", day, fact)
 
 
 def import_legacy(store, path):
@@ -473,7 +441,7 @@ def import_legacy(store, path):
             with store.connect() as db:
                 store.put(
                     db,
-                    "scores",
+                    "legacy_scores",
                     day,
                     dict(
                         date=day,
@@ -553,7 +521,7 @@ def run(
         try:
             with store.connect() as db:
                 exists = store.get(db, "facts", day)
-            if not exists:
+            if not exists or (market and (not exists.get("complete") or exists.get("kpl_drawdown") is None)):
                 history_close(store, source, day)
             if market:
                 fallback = apply_day(store, archive, day)
@@ -615,7 +583,28 @@ def run(
                 h[key] = packet["rows"][0]
                 with store.connect() as db:
                     store.put(db, "heights", d, h)
-    compute_scores(store)
+    for day in days:
+        snapshot = root / "popular-core" / (valid_day(day) + ".json")
+        if snapshot.is_file():
+            try:
+                import_popular_core(store, day, json.loads(snapshot.read_text(encoding="utf-8-sig")))
+            except (OSError, ValueError, KeyError, TypeError, SourceError) as exc:
+                errors.append(f"{day} 人气核心: {exc}")
+        clock = datetime.now(TZ)
+        if market and day + " 15:10" <= clock.strftime("%Y-%m-%d %H:%M"):
+            with store.connect() as db:
+                fact = store.get(db, "facts", day, {})
+            if fact and not fact.get("leaders_wind"):
+                try:
+                    packet = WindSource().wind(day, historical=day < clock.date().isoformat())
+                    import_wind_close(store, day, packet)
+                except (OSError, ValueError, KeyError, TypeError, SourceError) as exc:
+                    errors.append(f"{day} 风向标: {exc}")
+    if market:
+        for day in days:
+            if day + " 15:10" <= datetime.now(TZ).strftime("%Y-%m-%d %H:%M"):
+                errors.extend(collect_score_inputs(store, source, day))
+    compute_scores(store, refresh=days)
     # Upgrade existing archives once. Subsequent fact and quote writes refresh their own summary.
     with store.connect() as db:
         pending = db.execute("""SELECT day FROM (SELECT day FROM facts UNION SELECT day FROM universe)
@@ -634,7 +623,7 @@ def run(
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="盘后整理复盘快照及原版历史评分")
+    parser = argparse.ArgumentParser(description="盘后整理复盘快照及十项正式评分")
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--scores", type=Path)
     parser.add_argument("--calendar", type=Path)

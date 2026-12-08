@@ -6,7 +6,7 @@ import threading
 from datetime import date
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 
 from .sources.base import SourceError
 from .terminal import RefreshEngine, SnapshotArchive, build_page, encode, now
@@ -26,6 +26,8 @@ class Dashboard:
         root.mkdir(exist_ok=True, parents=True)
         from .review_store import ReviewStore
         self.review = ReviewStore(root)
+        from .official_scores import compute_scores
+        compute_scores(self.review)
         from .review_node_quotes import NodeQuotes
         self.node_quotes = NodeQuotes(self.review)
         self.archive = SnapshotArchive(root / 'refresh-history.sqlite3')
@@ -182,28 +184,16 @@ def page(app=Depends(dashboard), day: date | None = None, live: bool = False):
     if selected:
         view = archived_panorama(folder, selected)
     html = build_page(dict(view, historyDays=days)).replace(b'__REFRESH_TOKEN__', app.token.encode())
-    if days:
-        html = html.replace(b'</nav>', '<a href="./history">历史全景</a></nav>'.encode(), 1)
     return HTMLResponse(html,
                         headers={'Cache-Control': 'no-store'})
 
 
-@router.get('/history', response_class=HTMLResponse)
+@router.get('/history', include_in_schema=False)
 def panorama_history(request: Request, day: date | None = None):
-    from .navigation import with_navigation
-
     folder = request.app.state.data_dir / 'panorama'
-    days = sorted(p.stem for p in folder.glob('????-??-??.json'))
-    selected = day.isoformat() if day else (days[-1] if days else None)
-    if selected not in days:
-        raise HTTPException(404, '该日期没有历史全景')
-    record = json.loads((folder / (selected + '.json')).read_text(encoding='utf-8'))
-    if record['day'] != selected:
-        raise HTTPException(409, '历史全景日期不符')
-    data = json.dumps(dict(days=days, record=record), ensure_ascii=False).replace('<', r'\u003c')
-    template = Path(__file__).with_name('panorama.html').read_text(encoding='utf-8')
-    return HTMLResponse(with_navigation(template, 'history').replace('__PANORAMA__', data),
-                        headers={'Cache-Control': 'no-store'})
+    selected = day.isoformat() if day else max(
+        (p.stem for p in folder.glob('????-??-??.json')), default=None)
+    return RedirectResponse('./?day=' + selected if selected else './')
 
 
 @router.get('/status')

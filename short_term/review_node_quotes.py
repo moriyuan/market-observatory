@@ -65,8 +65,8 @@ class NodeQuotes:
                 if verified != {start, day}:
                     raise ValueError("节点日或观察日未经交易日历核验")
                 if interval:
-                    if not begin <= end <= day:
-                        raise ValueError("开始日不能晚于结束日，结束日不能晚于观察日")
+                    if begin > end:
+                        raise ValueError("开始日不能晚于结束日")
                     archived = {r[0] for r in db.execute(
                         "SELECT day FROM sessions JOIN facts USING(day) WHERE day IN (?,?)",
                         (begin, end)

@@ -1,17 +1,21 @@
 """Verified 801225 membership. Array positions apply only to the W8 schema."""
 from datetime import date
-from .sources.kaipanla import code_value, number
+from .sources.kaipanla import _HIS, code_value, number
 from .ten_day_source import PreviewSource
 
 
 class WindSource(PreviewSource):
-    def wind(self, expected=None):
+    def wind(self, expected=None, *, historical=False):
+        if historical and not expected:
+            raise ValueError('查询历史风向标需要交易日')
         rows, seen, day, total, stocks = [], set(), None, None, None
         for offset in range(0, 1001, 60):
-            p = self._app('ZhiShuRanking', 'ZhiShuStockList_W8', PlateID='801225',
-                Date='', RStart='0925', REnd='1500', Index=offset, st=60, Type=6,
+            params = dict(PlateID='801225',
+                Date=expected if historical else '', RStart='0925', REnd='1500', Index=offset, st=60, Type=6,
                 Order=1, TSZB=0, old=1, IsZZ=0, IsKZZType=0, TSZB_Type=0,
                 filterType=0, apiv='w42', VerSion='5.21.0.2')
+            p = (self._post(_HIS, dict(c='ZhiShuRanking', a='ZhiShuStockList_W8', **params))
+                 if historical else self._app('ZhiShuRanking', 'ZhiShuStockList_W8', **params))
             days = p.get('Day')
             if not isinstance(days, list) or len(days) != 1:
                 raise ValueError('风向标交易日缺失')
@@ -39,7 +43,7 @@ class WindSource(PreviewSource):
                 if code in seen or not isinstance(r[1], str) or not r[1].strip():
                     raise ValueError('风向标重复证券或名称缺失')
                 price, change = number(r[5]), number(r[6])
-                if price <= 0 or change <= -100:
+                if isinstance(r[6], bool) or price <= 0 or change <= -100:
                     raise ValueError('风向标价格异常')
                 seen.add(code)
                 rows.append(dict(code=code, name=r[1], theme=str(r[4]), price=price,

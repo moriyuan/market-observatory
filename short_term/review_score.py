@@ -24,7 +24,8 @@ def _surge(today, prev5):
     return today / base, base
 
 
-def _ice_dims(breadth, boards, leaders, leaders_note, prev5_ld=None, yday=None):
+def _ice_dims(breadth, boards, leaders, leaders_note, prev5_ld=None, yday=None, *,
+              kpl_drawdown=None, wind=False):
     dims = []
     if breadth and breadth[1] is not None:
         up_n, down_n = breadth
@@ -77,7 +78,10 @@ def _ice_dims(breadth, boards, leaders, leaders_note, prev5_ld=None, yday=None):
         changes = leaders
         if len(changes) >= 3:  # 样本太小不记分，防单股噪声
             avg = sum(c for c, _ in changes) / len(changes)
-            s1 = 0 if avg > -5 else _lerp(-avg, [(5, 1), (8, 2)])
+            threshold = 3 if wind else 5
+            if wind:
+                avg = round(avg, 12)  # Remove summation noise, not the displayed 2-decimal rounding.
+            s1 = 0 if avg > -threshold else _lerp(-avg, [(threshold, 1), (8, 2)])
             s2 = 2 if any(dn for _, dn in changes) else 0
             dims.append(
                 {
@@ -89,10 +93,12 @@ def _ice_dims(breadth, boards, leaders, leaders_note, prev5_ld=None, yday=None):
                     "note": leaders_note,
                 }
             )
-    if boards and boards.get("drawdown") is not None:
-        dd = boards["drawdown"]
+    dd = kpl_drawdown if kpl_drawdown is not None else (boards or {}).get("drawdown")
+    if dd is not None:
         s = 0 if dd <= 10 else _lerp(dd, [(10, 1), (20, 2), (40, 3)])
         dims.append({"key": "drawdown", "name": "大面个数", "score": s, "input": dd})
+        if kpl_drawdown is not None:
+            dims[-1]["note"] = "开盘啦大幅回撤"
     if yday:
         if yday.get("lu"):
             avg, n = yday["lu"]

@@ -44,18 +44,36 @@ test('selecting a linked mainline carrier retains the exact market theme for fut
     assert.equal(carrierChange(['算力'],focus,'芯片',true).join('、'),'算力、芯片');
 });
 
-test('core-stock management finds the same code in the front and every form', () => {
-    const stock = value => ({querySelector:()=>({value})});
-    const box = (...rows) => ({querySelectorAll:()=>rows});
-    const front = stock('600410 华胜天成');
-    const trend = stock('600410 旧称');
-    const rally = stock('600410');
-    const other = stock('000158 常山北明');
-    const topic = {groups:[{row:box(trend,other,stock(''))},{row:box(rally)}]};
-    const stocks = topicStocks(topic,box(front));
+test('representatives are deduplicated across daily forms only', () => {
+    const trend = {code:'600410',name:'旧称',identity:'龙头'};
+    const rally = {code:'600410',name:'',identity:'中军'};
+    const other = {code:'000158',name:'常山北明'};
+    const topic = {groups:[{row:{stocks:[trend,other]}},{row:{stocks:[rally]}}]};
+    const stocks = topicStocks(topic);
     assert.equal(stocks.size,2);
-    assert.equal(stocks.get('600410').stock.name,'华胜天成');
-    assert.equal(stocks.get('600410').front,true);
-    assert.deepEqual(Array.from(stocks.get('600410').rows),[front,trend,rally]);
-    assert.deepEqual(Array.from(stocks.get('000158').rows),[other]);
+    assert.equal(stocks.get('600410').stock.name,'旧称');
+    assert.deepEqual(Array.from(stocks.get('600410').members,m=>m.stock),[trend,rally]);
+    assert.deepEqual(Array.from(stocks.get('000158').members,m=>m.stock),[other]);
+});
+
+test('blank inline rows stay distinct and a stock cannot be saved with only an identity', async () => {
+    const rows = runInNewContext(read('review_focus.js')+'\nreviewStockRow');
+    const first = {code:'',name:''}, second = {code:'',name:''};
+    assert.equal(topicStocks({groups:[{row:{stocks:[first,second]}}]}).size,2);
+    assert.equal(await rows.resolve(first,'2026-12-01'),null);
+    second.identity = '容量核心';
+    await assert.rejects(rows.resolve(second,'2026-12-01'),/请填写股票/);
+});
+
+test('editing an inline row resolves exact codes and rejects ambiguous names before save', async () => {
+    const hits = [{code:'600410',name:'测试名'},{code:'000158',name:'测试名'}];
+    const rows = runInNewContext(read('review_focus.js')+'\nreviewStockRow',{api:async()=>hits});
+    const stock = {code:'688629',name:'XD旧称'};
+    assert.equal((await rows.resolve(stock,'2026-12-01')).name,'XD旧称');
+    rows.setValue(stock,'600410');
+    assert.equal((await rows.resolve(stock,'2026-12-01')).name,'测试名');
+    rows.setValue(stock,'测试名');
+    await assert.rejects(rows.resolve(stock,'2026-12-01'),/无法唯一匹配/);
+    rows.setValue(stock,'');
+    await assert.rejects(rows.resolve(stock,'2026-12-01'),/移除这一行/);
 });

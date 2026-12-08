@@ -797,7 +797,7 @@ def test_import_preserves_legacy_and_actual_turnover_checks(tmp_path):
     save_scores(store, [row])
     compute_scores(store)
     with store.connect() as db:
-        assert store.get(db, "scores", DAYS[0])["ice"] == 14
+        assert store.get(db, "legacy_scores", DAYS[0])["ice"] == 14
     q = dict(
         day="20261130",
         code="600814",
@@ -851,7 +851,7 @@ def test_half_year_import_preserves_existing_records_and_reports_shortfall(tmp_p
         assert store.get(db, "facts", day) == partial
         assert store.get(db, "facts", existing)["source"] == "本机收盘"
         assert store.get(db, "universe", existing)["scope"] == "本机报价"
-        assert store.get(db, "scores", day)["ice"] == 11
+        assert store.get(db, "legacy_scores", day)["ice"] == 11
         assert db.execute("SELECT count(*) FROM pool_versions").fetchone()[0] == 2
         assert store.notes(db, "owner")[day]["memo"] == "私人复盘"
 
@@ -898,9 +898,9 @@ def test_read_only_legacy_missing_inputs(tmp_path):
     store = ReviewStore(tmp_path)
     import_legacy(store, path)
     with store.connect() as db:
-        row = store.get(db, "scores", DAYS[0])
+        row = store.get(db, "legacy_scores", DAYS[0])
         assert row["ice"] > 0 and row["climax"] is None
-        assert store.get(db, "scores", DAYS[1])["published"]
+        assert store.get(db, "legacy_scores", DAYS[1])["published"]
     assert path.read_bytes() == original
     facts = _kline_stats([{"code": "600111", "price": 10, "change": 10}])
     assert all(facts[k] is None for k in ["drawdown", "broken", "lu_amount"])
@@ -1289,6 +1289,22 @@ def test_failed_journal_cannot_register_states(client):
     assert r.status_code==422 and "新选项" not in client.get(url).json()["states"]
     r=client.post(url,json=dict(revision=1,groups=[dict(theme="芯片",state="冲突项")],state_additions=["冲突项"]))
     assert r.status_code==409 and "冲突项" not in client.get(url).json()["states"]
+
+
+def test_stock_choices_include_directory_on_partial_historical_day(client):
+    scope = client.app.state.short_term
+    scope.registry.identify([dict(code="300413", name="芒果超媒"), dict(code="600111", name="现名")])
+    day = DAYS[0]
+    path = "/api/short-term/review/journal"
+    stock = dict(code="300413", name="芒果超媒")
+    for query in ("300413", "芒果", "芒果超媒"):
+        assert client.get(path+"/stocks", params=dict(day=day, q=query)).json()[0] == stock
+    assert client.get(path+"/stocks", params=dict(day=day, q="600111")).json() == [dict(code="600111", name="一")]
+    response = client.post(path, params=dict(day=day), json=dict(
+        revision=0, groups=[dict(theme="传媒",stocks=[stock])]))
+    response.raise_for_status()
+    stored = view(client, day)["note"]["journal"]["groups"][0]["stocks"][0]
+    assert (stored["code"], stored["name"], stored["change"]) == ("300413", "芒果超媒", None)
 
 
 def test_journal_is_shared_across_day_and_archive(client):

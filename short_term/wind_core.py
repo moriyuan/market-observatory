@@ -90,6 +90,10 @@ class WindStore:
     def search(self,query):
         query=query.strip().lower()
         if not 1<=len(query)<=60:return []
+        if re.fullmatch(r'[0-9]{6}',query):
+            with self.db() as db:
+                row = db.execute('SELECT body FROM identities WHERE code=?',(query,)).fetchone()
+            return [json.loads(row[0])] if row else []
         with self.db() as db:rows=[json.loads(r[0]) for r in db.execute('SELECT body FROM identities')]
         rows=[r for r in rows if query in r['code'] or any(query in a for a in aliases(r['name']))]
         return sorted(rows,key=lambda r:(query not in (r['code'],r['name'].lower()),not r['code'].startswith(query),r['code']))[:30]

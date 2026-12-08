@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>冰点与高潮 · 新旧评分对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f6;color:#193246;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1240px;margin:auto;padding:22px}header,nav,section{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding-bottom:12px;border-bottom:1px solid #cfdae0}a,summary{color:#086873}header strong{background:#086873;color:white;border-radius:7px;padding:4px 9px}
+h1{font-size:24px}small,footer{color:#516778;font-size:13px}select,button{padding:7px;border-radius:7px;border:1px solid #aabfcd;background:white;color:inherit;cursor:pointer;font:inherit}button:disabled{opacity:.5}
+section{background:#173246;color:white;padding:16px 24px;border-radius:12px}section b{font-size:30px;margin:0 5px}#ice{color:#72e2bd}#hot{color:#ffaaa3}
+article{overflow:auto;background:white;border:1px solid #d6e2e7;border-radius:12px;margin:14px 0}
+table{width:100%;border-collapse:collapse;text-align:left;min-width:880px}th,td{padding:11px 16px;border-bottom:1px solid #deeaef}th{background:#f8fafb}td:first-child{white-space:nowrap;font-weight:bold}td:nth-child(2){width:24%;font-weight:600}td:nth-child(n+3){width:30%;font-size:14px}em{display:inline-block;min-width:44px;font-style:normal;font-weight:bold;color:#536b79}.cold{background:#e0f6ed;color:#09684e}.hot{background:#fff0ef;color:#ac262e}.missing{color:#866011;background:#fff5df}td[class] em{color:inherit}
+details{background:white;padding:12px 18px;border-radius:10px}summary{cursor:pointer}footer{margin:12px 0}
+@media(max-width:760px){main{padding:12px}section{padding:12px}td,th{padding:8px}nav{margin-bottom:12px}h1{margin-bottom:0}}
+tbody tr:last-child td:nth-child(2){white-space:pre-line;font-size:13px;min-width:290px}
+.history{background:white;border:1px solid #d6e2e7;border-radius:12px;padding:14px 18px;margin-bottom:14px}
+.history .line,#records{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.history select{margin-left:auto}.history button,.history select{font-size:13px;padding:4px 8px}
+#records button:hover,#records button[aria-pressed=true]{background:#e5f2f3;border-color:#096874}
+#plot{position:relative}#curve{display:block;width:100%;height:329px;cursor:crosshair}
+#tip{position:absolute;top:3px;white-space:pre-line;background:#183649;color:white;padding:7px 11px;border-radius:6px;font-size:13px;pointer-events:none}
+#records{margin-top:8px;border-top:1px solid #deeaef;padding-top:10px}
+#records .ice{color:#09684e}#records .hot{color:#ac262e}
+.history .key{color:#946010}#period{display:inline-block}
+#mode+select{margin-left:0}#legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:14px}
+#legend b::before{content:"";display:inline-block;width:24px;vertical-align:middle;border-top:3px solid currentColor;margin-right:5px}
+#contrast{padding:7px 0 0;border-radius:0}#contrast button{margin:3px}
+#comparison{padding:7px 0;color:#304e68;display:block}#comparison[hidden]{display:none}
+</style>
+<main>
+<header><b><strong>盘</strong> 短线观察台</b><div><a id="six">六维预览</a>　<a id="formal">当日复盘 ↗</a></div></header>
+<nav><h1>冰点与高潮 <small>十项规则 · 正式收盘分</small></h1><div><button id="prev">前一日</button> <select id="dates" aria-label="交易日"></select> <button id="next">后一日</button></div></nav>
+<div class="history">
+<div class="line"><strong>历史得分</strong><small id="period"></small>
+<select id="mode" aria-label="比较方式"><option value="percent">新旧对比 · 占理论满分</option><option value="raw">新旧对比 · 原始分数</option><option value="new">仅看新版</option></select>
+<select id="window" aria-label="显示交易日数"><option value="0">全部历史</option><option value="60">60 个交易日</option><option value="20">20 个交易日</option></select></div>
+<div id="legend"><b style="color:#087755">新版冰点</b><b style="color:#c03545">新版高潮</b><b id="oldLegend" style="color:#425cb2">历史旧版</b></div>
+<small>点击查看明细　<span class="key">◆ 新版缺项日按已知分连线，实际得分可能更高。</span></small>
+<small id="comparison">新版各满分 <span class="new-max"></span> 分，旧版冰点 24 分、高潮 29 分。旧版按存档作图，缺项未补算，高潮有 5 分未启用或缺数据。比例只用于比较走势。</small>
+<div id="plot"><svg id="curve" role="img" aria-label="上图冰点分，下图高潮分。可用上方交易日选择器查看明细。"></svg><div id="tip" hidden></div></div>
+<div id="records"></div>
+<details id="contrast"><summary>查看全期新旧差异最大的日期</summary><small>仅选新版十项齐全且有旧分的日期。差值为新版占满分比例减去旧版占满分比例。</small><div id="gaps"></div></details>
+</div>
+<section aria-live="polite"><strong id="selectedDay"></strong><div>冰点 <b id="ice"></b> / <span class="new-max"></span></div><div>高潮 <b id="hot"></b> / <span class="new-max"></span></div><div id="status"></div><div id="old"></div></section>
+<article><table><thead><tr><th>维度</th><th>当日读数</th><th>冰点得分与门槛</th><th>高潮得分与门槛</th></tr></thead><tbody id="items"></tbody></table></article>
+<details><summary>计算口径与缺项处理</summary>
+<p>新版涨跌停家数和前 5 日均值均剔除 ST、*ST，按开盘啦各交易日的分类统计。缺少非 ST 数据时不使用含 ST 总数代替。封板率、涨停成交额、其他分项和历史旧分保留原口径。</p>
+<p>市场广度、涨跌停、封板率、风向标、容量股、十日强势题材同一方向各最多 2 分，其余各最多 1 分。冷、热独立累计。合并项若两组信号方向相反，两侧可以同时得分。缺项不补零，显示已知分数及理论满分。</p>
+<p>前均为紧邻的前 5 个交易日均值，不含今天。5 天不齐或均值为零，不判断倍数。可用绝对门槛独立确定分值的方向照常计分。涨跌停按最高档计分，不叠加，涨停不再使用放大倍数。封板率为涨停数除以涨停与炸板合计，至少需要 10 只。</p>
+<p>涨停成交额是收盘涨停名单去重后，各股全天成交额之和，按元计算。名单或成交额不齐则缺项。大面取开盘啦大幅回撤。风向标取开盘啦当日成分等权平均涨幅，至少 3 只。</p>
+<p>题材取开盘啦精选板块，截至当日收盘的 10 个交易日区间强度前三名。按题材等权平均当日涨跌幅，按未取整值计分。当日涨跌也会影响入榜。区间榜和当日行情未核齐则缺项。</p>
+<p>昨涨停、昨连板采用正式复盘存档的今日平均涨幅，分别至少 5 只、3 只有效报价。容量股取昨日沪深成交额前 20 名的今日等权平均涨幅，要求 20 只齐全，上涨和下跌家数仅供参考。高位股群和晋级率暂不评分。</p>
+</details><footer id="range"></footer>
+</main>
+<script type="application/json" id="data">__MOOD_DATA__</script>
+<script>
+const el=id=>document.getElementById(id);
+const {rows,rules}=JSON.parse(el('data').textContent);
+const last=rows.length-1;
+const totals=rows.map(({items})=>[1,2].map(k=>({
+  score:items.reduce((s,row)=>s+(row[k]??0),0),
+  missing:items.filter(row=>row[k]===null).length
+})));
+const complete=rows.map((_,i)=>i).filter(i=>totals[i].every(t=>!t.missing));
+const directions=['冰点','高潮'];
+const newMax=16;
+document.querySelectorAll('.new-max').forEach(node=>node.textContent=newMax);
+const oldMax=[24,29],oldColor='#425cb2';
+const gap=(i,k)=>100*(totals[i][k].score/newMax-rows[i].old[k]/oldMax[k]);
+const params=new URLSearchParams(location.search);
+if(['percent','raw','new'].includes(params.get('compare'))) el('mode').value=params.get('compare');
+if(['20','60'].includes(params.get('span'))) el('window').value=params.get('span');
+const records=el('records');
+const coverage=document.createElement('small');
+coverage.textContent='新版全期 '+rows.length+' 天 · '+complete.length+' 个完整日中的最高分';
+records.append(coverage);
+directions.forEach((label,k)=>{
+ const ranked=complete.filter(i=>Number.isFinite(rows[i].old[k])).sort((a,b)=>gap(a,k)-gap(b,k));
+ if(ranked.length) for(const i of new Set([ranked[0],ranked[ranked.length-1]])){
+   const b=document.createElement('button'),v=gap(i,k);
+   b.textContent=label+' '+rows[i].day+' · '+(v>0?'+':'')+v.toFixed(1)+' 个百分点';
+   b.onclick=()=>draw(i);
+   el('gaps').append(b);
+ }
+ const peak=Math.max(...complete.map(i=>totals[i][k].score));
+ for(const i of complete.filter(i=>totals[i][k].score===peak)){
+   const b=document.createElement('button');
+   b.className=k?'hot':'ice';
+   b.dataset.index=i;
+   b.textContent=label+' '+peak+' 分 · '+rows[i].day;
+   b.onclick=()=>draw(i);
+   records.append(b);
+ }
+});
+let selected=last,start=0;
+function chart(){
+ const svg=el('curve'),tip=el('tip');
+ const mode=el('mode').value,compare=mode!=='new',percent=mode==='percent';
+ el('oldLegend').hidden=el('contrast').hidden=el('comparison').hidden=!compare;
+ const n=Math.min(Number(el('window').value)||rows.length,rows.length);
+ start=Math.max(0,Math.min(start,selected,rows.length-n));
+ if(selected>=start+n) start=selected-n+1;
+ const end=start+n-1;
+ el('period').textContent=rows[start].day+' 至 '+rows[end].day+' · '+n+' 天';
+ const w=svg.clientWidth,left=48,right=w-12,step=(right-left)/Math.max(n-1,1);
+ const x=i=>left+(i-start)*step;
+ const limit=percent?100:compare?30:newMax;
+ const axis=(k,v)=>141+154*k-116*v/limit;
+ const y=(k,v,base=newMax)=>axis(k,percent?100*v/base:v);
+ const ink='#486478',colors=['#087755','#c03545'];
+ const line=(x1,y1,x2,y2,color)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}"/>`;
+ const label=(x,y,value,color,anchor='start')=>`<text x="${x}" y="${y}" fill="${color}" font-size="12" text-anchor="${anchor}">${value}</text>`;
+ let marks=line(x(selected),19,x(selected),299,'#62869c');
+ for(let k=0;k<2;k++){
+   marks+=label(0,15+k*154,directions[k]+'分',colors[k]);
+   for(const v of [0,limit/2,limit]){
+     marks+=line(left,axis(k,v),right,axis(k,v),'#dae5ec')+label(left-6,axis(k,v)+4,v+(percent?'%':''),ink,'end');
+   }
+   let path='',partial='',dots='';
+   for(let j=start;j<=end;j++){
+     const {score,missing}=totals[j][k],px=x(j),py=y(k,score);
+     path+=(j===start?'M':'L')+px+' '+py;
+     if(j>start && (missing || totals[j-1][k].missing)){
+       partial+=`M${x(j-1)} ${y(k,totals[j-1][k].score)}L${px} ${py}`;
+     }
+     if(missing){
+       const r=n>60?2.4:3.5;
+       dots+=`<path d="M${px} ${py-r}l${r} ${r} -${r} ${r} -${r} -${r}z" fill="#aa700e"/>`;
+     }else if(n<=60){
+       dots+=`<circle cx="${px}" cy="${py}" r="2.3" fill="${colors[k]}"/>`;
+     }
+   }
+   marks+=`<path d="${path}L${x(end)} ${y(k,0)}L${left} ${y(k,0)}Z" fill="${colors[k]}" fill-opacity=".10"/>`;
+   if(compare){
+     let prior='',connected=false;
+     for(let j=start;j<=end;j++){
+       const value=rows[j].old[k];
+       if(!Number.isFinite(value)){connected=false;continue;}
+       const px=x(j),py=y(k,value,oldMax[k]);
+       prior+=(connected?'L':'M')+px+' '+py;
+       if(j===selected||!connected) dots+=`<circle cx="${px}" cy="${py}" r="${j===selected?4:1.5}" fill="${oldColor}"/>`;
+       connected=true;
+     }
+     marks+=`<path class="old-line" d="${prior}" stroke="${oldColor}" stroke-width="1.6" fill="none" stroke-linejoin="round"/>`;
+   }
+   // Tint the dashes over a continuous stroke so even steep partial segments remain traceable.
+   marks+=`<path class="score-line" d="${path}" stroke="${colors[k]}" stroke-width="2" fill="none" stroke-linejoin="round"/>`;
+   marks+=`<path class="partial-line" d="${partial}" stroke="white" stroke-opacity=".48" stroke-dasharray="3 5" stroke-width="2" fill="none"/>`+dots;
+   marks+=`<circle cx="${x(selected)}" cy="${y(k,totals[selected][k].score)}" r="5" fill="none" stroke="#173246" stroke-width="2"/>`;
+ }
+ const ticks=Math.min(n-1,Math.max(1,Math.floor((right-left)/125)));
+ for(let j=0;j<=ticks;j++){
+   const i=start+Math.round(j*(n-1)/(ticks||1));
+   marks+=label(x(i),320,rows[i].day,ink,j===0?'start':j===ticks?'end':'middle');
+ }
+ svg.innerHTML=marks+'<line id="cursor" y1="19" y2="299" stroke="#678497" stroke-dasharray="4 3" visibility="hidden"/>';
+ tip.hidden=true;
+ const index=e=>Math.max(start,Math.min(end,start+Math.round((e.clientX-svg.getBoundingClientRect().left-left)/step)));
+ svg.onclick=e=>draw(index(e));
+ svg.onpointermove=e=>{
+   const i=index(e),px=x(i),cursor=el('cursor');
+   cursor.setAttribute('x1',px);
+   cursor.setAttribute('x2',px);
+   cursor.setAttribute('visibility','visible');
+   const value=(v,base)=>v==null?'缺':v+' 分'+(percent?' ('+(100*v/base).toFixed(1)+'%)':'');
+   tip.textContent=[rows[i].day,...totals[i].map((t,k)=>directions[k]+' 新'+(t.missing?' ≥ ':' ')+value(t.score,newMax)+(compare?' / 旧 '+value(rows[i].old[k],oldMax[k]):'')+(t.missing?' · 新缺 '+t.missing+' 项':''))].join('\n');
+   tip.hidden=false;
+   tip.style.left=Math.max(0,px+12+tip.offsetWidth>w?px-tip.offsetWidth-12:px+12)+'px';
+ };
+ svg.onpointerleave=()=>{
+   tip.hidden=true;
+   el('cursor').setAttribute('visibility','hidden');
+ };
+}
+el('window').onchange=()=>{start=0;draw(selected)};
+el('mode').onchange=()=>draw(selected);
+new ResizeObserver(chart).observe(el('plot'));
+for(let i=last;i>=0;i--) el('dates').add(new Option(rows[i].day,i));
+function draw(i){
+ const {day,items,old}=rows[i];
+ selected=i;
+ el('selectedDay').textContent=day;
+ records.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.index)===i));
+ chart();
+ el('dates').value=i;
+ history.replaceState(null,'','?model=points&day='+day+'&compare='+el('mode').value+'&span='+el('window').value);
+ el('formal').href='/api/short-term/review?day='+day;
+ el('six').href='?day='+day;
+ el('prev').disabled=i===0;
+ el('next').disabled=i===last;
+ el('prev').onclick=()=>draw(i-1);
+ el('next').onclick=()=>draw(i+1);
+ el('items').replaceChildren();
+ let missing=0;
+ items.forEach(([value,a,b],j)=>{
+   const row=el('items').insertRow();
+   row.insertCell().textContent=rules[j][0];
+   row.insertCell().textContent=value;
+   if(a===null||b===null) missing++;
+   [a,b].forEach((v,k)=>{
+     const cell=row.insertCell(),label=document.createElement('em');
+     if(v===null) cell.className='missing';
+     else if(v) cell.className=k?'hot':'cold';
+     label.textContent=v===null?'缺项':v?'+'+v:rules[j][k+1]==='不计分'?'—':'0';
+     cell.append(label,rules[j][k+1]);
+   });
+ });
+ el('ice').textContent=totals[i][0].score;
+ el('hot').textContent=totals[i][1].score;
+ el('status').textContent=missing?missing+' 项不完整 · 仅显示已知分':'十项齐全';
+ el('old').textContent='历史旧分　冰点 '+(old[0]??'—')+' / 24 · 高潮 '+(old[1]??'—')+' / 29';
+}
+el('range').textContent=rows[0].day+' 至 '+rows[last].day+' · '+rows.length+' 个交易日 · 新分与正式复盘同步';
+el('dates').onchange=e=>draw(Number(e.target.value));
+const i=rows.findIndex(d=>d.day===new URLSearchParams(location.search).get('day'));
+draw(i<0?last:i);
+</script></html>

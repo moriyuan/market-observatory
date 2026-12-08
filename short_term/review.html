@@ -24,7 +24,7 @@
   <h2>市场概览</h2><p id="asof">正在读取归档…</p><small id="reviewSyncStatus" role="status"></small>
   <div class="chart-range">
     <label title="在两张小图上显示数值与股票名称"><input id="chartLabels" type="checkbox">图上标注</label>
-    <select id="chartRange" aria-label="两图显示区间"><option value="20">近 20 日</option><option value="60" selected>近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select>
+    <select id="chartRange" aria-label="走势图显示区间"><option value="20">近 20 日</option><option value="60" selected>近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select>
   </div>
 </div>
 <div id="content" hidden>
@@ -32,12 +32,18 @@
   <button id="scope" type="button" title="打开当日涨停名单"></button>
 </div>
 <div class="charts">
-  <section class="curve-card"><header><h2>冰点分 × 高潮分</h2><a class="curve-link" data-enlarge="scorechart" target="_blank" rel="noopener" href="./review/chart?kind=emotion__DAY_QUERY__">新标签打开 ↗</a></header>
+  <section class="curve-card"><header><h2>冰点分 × 高潮分</h2><a class="curve-link" href="/api/short-term/review/preview?model=points">新旧对照</a><a class="curve-link" data-enlarge="scorechart" target="_blank" rel="noopener" href="./review/chart?kind=emotion__DAY_QUERY__">新标签打开 ↗</a></header>
     <div id="scores" class="numbers"></div><a class="curve-plot" aria-label="打开市场情绪大图" href="./review/chart?kind=emotion__DAY_QUERY__"><div id="scorechart" class="chart"></div></a>
     <details><summary>当日冰点与高潮分项</summary><div id="dims"></div></details></section>
   <section class="curve-card"><header><h2>市场高度</h2><a class="curve-link" data-enlarge="heightchart" target="_blank" rel="noopener" href="./review/chart?kind=height__DAY_QUERY__">新标签打开 ↗</a></header>
     <div id="heights" class="numbers"></div><a class="curve-plot" aria-label="打开市场高度大图" href="./review/chart?kind=height__DAY_QUERY__"><div id="heightchart" class="chart"></div></a><p id="leaders" class="foot"></p></section>
 </div>
+<section class="curve-card turnover-card" id="turnoverTrend" aria-labelledby="turnoverTitle">
+  <header><h2 id="turnoverTitle">成交额走势</h2><time id="turnoverDate"></time></header>
+  <dl id="turnoverFigures"></dl>
+  <div id="turnoverChart" role="img" aria-label="逐日成交额。上图左轴为涨停股成交额，右轴为成交额前十个股合计，单位均为亿元。下图为全市场成交额，单位为万亿元。"></div>
+  <p class="foot">开盘啦收盘口径 · 沪深京 A 股。前十按当日个股成交额排序，涨停股按当日收盘涨停名单统计。</p>
+</section>
 <div class="twocol theme-comparison" id="dailyReview">
   <section id="mainThemes"><header><h2>今日主线</h2><span id="themeBasis"></span></header>
     <div class="theme-body"><div id="themes"></div><p id="dropped" class="foot"></p></div>
@@ -135,7 +141,15 @@
 </div>
 <div id="dailyWords" hidden></div>
 <div id="dailyThemesPane" hidden>
-  <datalist id="journalStockHints"></datalist><datalist id="journalForms"></datalist><datalist id="focusMarketNames"></datalist>
+  <datalist id="journalForms"></datalist><datalist id="focusMarketNames"></datalist>
+  <div class="theme-workspace-head"><div><strong>所属周期</strong> <span id="dailyCycleLabel"></span></div>
+    <button type="button" data-edit-cycle aria-controls="dailyCycleFields" aria-expanded="false"></button></div>
+  <div id="dailyCycleFields" class="theme-form-picker" hidden>
+    <small id="cycleSharedHelp" hidden>主线和主线核心个股在「编辑周期」中统一修改。</small>
+    <label>周期主线<input id="dailyCycleName" list="focusMarketNames" maxlength="150"></label>
+    <button type="button" data-apply-cycle>应用到草稿</button>
+    <button type="button" data-cycle-boundary>调整周期节点</button>
+  </div>
   <div class="theme-workspace-head">
     <h3>当日题材</h3>
     <button type="button" class="accent" id="addReviewTheme" data-add-theme aria-controls="themePicker" aria-expanded="false">＋ 添加题材</button>
@@ -156,7 +170,7 @@
     <label>其他龙头<input id="lead" maxlength="150" placeholder="多个名称用顿号分隔"></label>
   </details>
 </div>
-<div class="judgment-submit"><small id="choiceStatus" role="status"></small><button id="cancelJudgment">取消</button><button id="confirmNode" class="accent">提交</button></div>
+<div class="judgment-submit"><small id="choiceStatus" role="status"></small><button id="cancelJudgment">取消</button><button type="button" id="saveNextReview" hidden>保存并填写下一交易日</button><button id="confirmNode" class="accent">提交</button></div>
 </div>
 </div></dialog>
 <section id="nextPlan" aria-labelledby="planTitle">
@@ -228,6 +242,7 @@
 /* REVIEW_PHASES */
 /* REVIEW_FOCUS */
 /* REVIEW_JOURNAL */
+/* REVIEW_CYCLE_LINES */
 /* REVIEW_OUTLOOK */
 /* REVIEW_BOUNDARIES */
 /* REVIEW_DAILY */

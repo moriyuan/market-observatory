@@ -86,12 +86,17 @@ class ReviewStore:
                 CREATE TABLE IF NOT EXISTS sessions(day TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS session_edges(day TEXT PRIMARY KEY,following TEXT UNIQUE NOT NULL);
                 CREATE TABLE IF NOT EXISTS facts(day TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS kpl_strength_boards(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS pool_versions(day TEXT,revision INTEGER,stamp TEXT NOT NULL,
                     body TEXT NOT NULL,PRIMARY KEY(day,revision));
                 CREATE TABLE IF NOT EXISTS universe(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS kpl_node_returns(
                     start TEXT,day TEXT,body TEXT NOT NULL,PRIMARY KEY(start,day));
                 CREATE TABLE IF NOT EXISTS scores(day TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS legacy_scores(day TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS turnover_closes(day TEXT PRIMARY KEY, market_yuan INTEGER NOT NULL,
+                    top10_yuan INTEGER NOT NULL, stock_count INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS capacity_closes(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS heights(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS cycle_summaries(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS review_indices(day TEXT, symbol TEXT, close REAL NOT NULL,
@@ -131,6 +136,7 @@ class ReviewStore:
                 "facts": ("body",),
                 "universe": ("body",),
                 "scores": ("body",),
+                "turnover_closes": ("market_yuan","top10_yuan","stock_count"),
                 "heights": ("body",),
                 "review_indices": ("close", "previous_close", "change"),
                 "sessions": (),
@@ -179,16 +185,22 @@ class ReviewStore:
 
     @staticmethod
     def get(db, table, day, default=None):
-        if table not in ("facts", "universe", "scores", "heights"):
+        if table not in ("facts", "universe", "scores", "heights", "legacy_scores"):
             raise ValueError(table)
         row = db.execute(f"SELECT body FROM {table} WHERE day=?", (day,)).fetchone()
         return json.loads(row[0]) if row else default
 
     @staticmethod
     def put(db, table, day, obj):
-        if table not in ("facts", "universe", "scores", "heights"):
+        if table not in ("facts", "universe", "scores", "heights", "legacy_scores"):
             raise ValueError(table)
         valid_day(day)
+        if table == "legacy_scores":
+            from .review_points import VERSION
+            if db.execute("""SELECT 1 FROM legacy_scores l JOIN scores s USING(day)
+                    WHERE l.day=? AND json_extract(s.body,'$.version')=?""",
+                    (day, VERSION)).fetchone():
+                return  # Keep the historical comparison stable after migration.
         if table == "facts":
             snapshot = packed({k: obj.get(k) for k in ("complete", "source", "stocks")})
             last = db.execute(

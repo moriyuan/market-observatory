@@ -27,9 +27,13 @@ const poolRange = (() => {
         }
         $('rangeControls').hidden = !node || !data.members.length || !poolClosed() || readOnly;
         $('rangeDates').textContent = selection.begin + ' → ' + selection.end;
-        $('rangePrior').hidden = !(selection.begin < node);
-        $('rangePrior').textContent = selection.begin < node ?
-            (selection.end < node ? '节点前回看' : '跨节点回看') + ' · 名单取自 ' + node : '';
+        const hints = [];
+        if (selection.begin < node) {
+            hints.push((selection.end < node ? '节点前回看' : '跨节点回看') + ' · 名单取自 ' + node);
+        }
+        if (selection.end > data.day) hints.push('仅区间涨幅延伸至 ' + selection.end + '，其余涨幅截至 ' + data.day);
+        $('rangePrior').hidden = !hints.length;
+        $('rangePrior').textContent = hints.join('；');
         if (!$('rangeEditor').hidden) updateLimits();
         return selection;
     }
@@ -69,7 +73,6 @@ const poolRange = (() => {
         const missing = [begin,end].find(d => !data.rangeDays.includes(d));
         const error = !begin || !end ? '请填写开始日和结束日' :
             begin > end ? '开始日不能晚于结束日' :
-            end > data.day ? '结束日不能晚于观察日 ' + data.day :
             missing ? missing + ' 无收盘归档，请选择已归档的交易日' : '';
         if (error) { $('rangeError').textContent = error; return; }
         select(begin,end);

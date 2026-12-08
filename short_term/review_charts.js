@@ -134,8 +134,10 @@ const reviewCharts = (() => {
     const isScore = kind => kind === 'scorechart';
 
     function observations(item) {
+        if (item.reading != null) return item.reading + " · " + item.rule;
         const parts = [];
-        if (item.input != null) parts.push(num(item.input));
+        if (item.input != null) parts.push(num(item.input) + (item.key === 'leaders' ? '%' : item.key === 'drawdown' ? ' 只' : ''));
+        if (item.note?.startsWith?.('开盘啦')) parts.push(item.note);
         if (item.count != null) parts.push(num(item.count) + ' 个样本');
         if (item.base != null) parts.push('基准 ' + num(item.base));
         if (item.lu_amount != null) parts.push(num(item.lu_amount) + ' 亿元');
@@ -150,12 +152,12 @@ const reviewCharts = (() => {
             kline: '日 K 近似回补',
             pool: '涨跌停池'
         })[score.source] || marketLabel(score.source);
-        const head = '<strong>' + safe(day) + '</strong><p>冰点 ' + num(score.ice) + ' / 24　高潮 ' + num(score.climax) + ' / 29</p>';
+        const head = '<strong>' + safe(day) + '</strong><p>冰点 ' + num(score.ice) + ' / ' + (score.max_score || 16) + '　高潮 ' + num(score.climax) + ' / ' + (score.max_score || 16) + '</p>';
         return '<div class="curve-readout">' + head + '<small>' + safe([source, score.version].filter(Boolean).join(' · ') || '当日无日分记录') + '</small><div class="dim-pair">' + ['ice', 'climax'].map(k => {
             const subs = new Map((score.subs?.[k] || []).map(s => [s.key, s]));
-            return '<div><h4>' + (k === 'ice' ? '冰点维度' : '高潮维度') + '　' + subs.size + '/' + dimensions[k].length + '</h4><dl>' + dimensions[k].map(([id, label]) => {
+            return '<div><h4>' + (k === 'ice' ? '冰点维度' : '高潮维度') + '　' + subs.size + '/' + (score.dimensions || dimensions[k]).length + '</h4><dl>' + (score.dimensions || dimensions[k]).map(([id, label]) => {
                 const item = subs.get(id);
-                return '<div><dt>' + label + '</dt><dd>' + (item ? num(item.score) + ' 分' : '待补') + '</dd>' +
+                return '<div><dt>' + safe(label) + '</dt><dd>' + (item ? num(item.score) + ' 分' : '待补') + '</dd>' +
                     '<small>' + safe(item ? observations(item) : marketLabel(score.missing_reasons?.[id])) + '</small></div>';
             }).join('') + '</dl></div>';
         }).join('') + '</div></div>';
@@ -178,7 +180,7 @@ const reviewCharts = (() => {
         const section = (key, title) => {
             const items = row.subs?.[key] || [];
             const have = new Set(items.map(item => item.key));
-            const missing = dimensions[key].filter(([id]) => !have.has(id)).map(([, name]) => name);
+            const missing = (row.dimensions || dimensions[key]).filter(([id]) => !have.has(id)).map(([, name]) => name);
             return '<h4 class="' + key + '">' + title + '</h4>' + items.map(item =>
                 '<div>' + safe(item.name || dimensions[key].find(([id])=>id===item.key)?.[1] || item.key) + ' <b>' + num(item.score) + '</b>（' + safe(observations(item)) + '）</div>'
             ).join('') + (missing.length ? '<small>缺项：' + safe(missing.join('、')) + '</small>' : '');
@@ -277,6 +279,8 @@ const reviewCharts = (() => {
     function option(kind, rows, range, large, tooltipParent) {
         const palette = colors();
         const scores = isScore(kind);
+        // Rescale market height to the dates in view. Scores keep their historical scale.
+        const filterMode = scores ? 'none' : 'filter';
         const bounds = range || {
             startValue: Math.max(0, rows.length - Number($('chartRange').value)),
             endValue: Math.max(0, rows.length - 1)
@@ -342,13 +346,15 @@ const reviewCharts = (() => {
                 min: 0
             } : [{
                 ...axis,
-                min: 0,
+                scale: true,
                 name: '板',
                 nameGap: 8
             }, {
                 ...axis,
                 name: '%',
                 nameGap: 8,
+                splitNumber: 8,
+                boundaryGap: ['2%', '2%'],
                 splitLine: {
                     show: false
                 },
@@ -356,13 +362,13 @@ const reviewCharts = (() => {
             }],
             dataZoom: [{
                 type: 'inside',
-                filterMode: 'none',
+                filterMode,
                 ...bounds
             }, {
                 type: 'slider',
                 height: 16,
                 bottom: 6,
-                filterMode: 'none',
+                filterMode,
                 ...bounds,
                 borderColor: 'transparent',
                 backgroundColor: 'rgba(54,88,62,.05)',
@@ -665,10 +671,70 @@ const reviewCharts = (() => {
         }, true);
     }
 
+    let turnoverChart;
+    function drawTurnover(data, count) {
+        const host = $('turnoverChart');
+        if (!host) return;
+        const rows = data.series.slice(-count), latest = rows.at(-1);
+        const p = colors(), darkMode = document.documentElement.dataset.appearance==='dark';
+        const metrics = [
+            {key:'limit_yuan', name:'涨停股成交额', unit:'亿元', scale:1e8, color:p.ten},
+            {key:'top10_yuan', name:'成交额前十合计', unit:'亿元', scale:1e8, color:p.boards},
+            {key:'market_yuan', name:'全市场成交额', unit:'万亿元', scale:1e12, color:darkMode?'#85a7c0':'#6b8ea8'}
+        ];
+        const format = (value, m) => Number.isFinite(value) ?
+            (value/m.scale).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}) : '待补';
+        $('turnoverDate').textContent = latest?.day || '';
+        $('turnoverFigures').innerHTML = metrics.map((m,i)=>{
+            const v = latest?.[m.key];
+            return '<div style="--series-color:'+m.color+'"><dt><i data-shape="'+i+'"></i>'+m.name+
+                '</dt><dd>'+format(v,m)+(Number.isFinite(v)?' <small>'+m.unit+'</small>':'')+'</dd></div>';
+        }).join('');
+        if (typeof echarts==='undefined') { host.textContent='图表组件加载失败，请刷新页面'; return; }
+        if (!turnoverChart) {
+            turnoverChart = echarts.init(host);
+            new ResizeObserver(()=>{ if (host.clientWidth) turnoverChart.resize(); }).observe(host);
+        }
+        const dates = rows.map(row=>row.day);
+        const values = m=>rows.map(row=>Number.isFinite(row[m.key]) ? row[m.key]/m.scale : null);
+        const textColor = p.muted;
+        const x = index=>({type:'category', gridIndex:index, data:dates, boundaryGap:true,
+            axisTick:{show:false},axisLine:{lineStyle:{color:p.grid}},
+            axisLabel:{show:index===1,color:textColor,hideOverlap:true,formatter:s=>s.slice(5)}});
+        const amountAxis = (gridIndex, name, color, position='left')=>({
+            type:'value', gridIndex, name, position, min:0, splitNumber:gridIndex===0?4:2,
+            nameTextStyle:{color,align:position==='right'?'right':'left'},
+            axisLabel:{color,hideOverlap:true},
+            splitLine:{show:position==='left',lineStyle:{color:p.grid}}
+        });
+        turnoverChart.setOption({
+            animation:false, color:metrics.map(m=>m.color),
+            grid:[{left:52,right:52,top:29,height:'47%'},{left:52,right:52,top:'68%',bottom:28}],
+            xAxis:[x(0),x(1)],
+            yAxis:[
+                amountAxis(0,'涨停股 · 亿元',metrics[0].color),
+                amountAxis(0,'前十合计 · 亿元',metrics[1].color,'right'),
+                amountAxis(1,'万亿元',textColor)
+            ],
+            axisPointer:{link:[{xAxisIndex:'all'}],label:{show:false}},
+            tooltip:{trigger:'axis',confine:true,backgroundColor:p.tip,borderColor:p.grid,textStyle:{color:p.ink},
+                formatter(items) {
+                    const row=rows[items[0]?.dataIndex];
+                    return row ? '<b>'+row.day+'</b>'+metrics.map(m=>'<br>'+m.name+'　'+
+                        format(row[m.key],m)+(Number.isFinite(row[m.key])?' '+m.unit:'')).join('') : '';
+                }},
+            series:metrics.map((m,i)=>i===2 ? {name:m.name,type:'bar',xAxisIndex:1,yAxisIndex:2,
+                barMaxWidth:20,itemStyle:{opacity:0.7},data:values(m)} :
+                {name:m.name,type:'line',xAxisIndex:0,yAxisIndex:i,connectNulls:false,showSymbol:true,symbol:i===0?'circle':'diamond',
+                 symbolSize:rows.length<=20?5:2.5,lineStyle:{width:2,type:i===0?'solid':'dashed'},data:values(m)})
+        },{notMerge:true});
+    }
+
     function draw(data) {
         const previous=model;
         const largeDays=expanded && visibleDays(expanded.chart);
         const rangeSetting=$('chartRange').value;
+        drawTurnover(data, Number(rangeSetting));
         const retainZoom=previous?.day===data.day && rangeSetting===lastRange;
         lastRange=rangeSetting;
         model = {day:data.day,series:data.series};
@@ -739,6 +805,7 @@ const reviewCharts = (() => {
 
     window.addEventListener('observatory-themechange',()=>{
         if(!model) return;
+        if (turnoverChart) drawTurnover(model,Number($('chartRange').value));
         for (const [host,chart] of instances) {
             const kind=host==='largeCurve'?pageKind:host;
             makeChart(host,kind,dateRange(visibleDays(chart),model.series));

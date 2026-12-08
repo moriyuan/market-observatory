@@ -1,7 +1,9 @@
 """Private archive boundaries and dated, user-selected evidence."""
 
 import json
+import math
 from bisect import bisect_left
+from collections import defaultdict
 
 from .review_cycle import cycle_track
 from .review_store import Conflict, ReviewStore
@@ -65,6 +67,48 @@ def directory(db, owner):
     return result
 
 
+def strength_board(rows):
+    """Accept a dated publisher board as a unit. A corrupt row invalidates that session."""
+    if not isinstance(rows, list) or not rows:
+        return {}
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            return {}
+        code, name, strength = (row.get(k) for k in ("code", "name", "strength"))
+        if (not isinstance(code, str) or not code or code in result or not isinstance(name, str)
+                or not name.strip() or type(strength) not in (int, float) or not math.isfinite(strength)):
+            return {}
+        result[code] = (name, strength)
+    return result
+
+
+def cycle_theme_ranking(db, owner, start, day):
+    archive = next((item for item in directory(db, owner) if item["start"] == start), None)
+    if archive is None:
+        raise KeyError(start)
+    end = min(day, archive["end"]) if archive["end"] else None
+    sessions = db.execute("""
+        SELECT s.day, b.body, CASE WHEN json_extract(f.body,'$.source')='开盘啦收盘复盘'
+            AND json_extract(f.body,'$.date')=s.day THEN json_extract(f.body,'$.strength') END AS board
+        FROM sessions s LEFT JOIN facts f USING(day) LEFT JOIN kpl_strength_boards b USING(day)
+        WHERE s.day BETWEEN ? AND ? ORDER BY s.day
+    """, (start, end))
+    totals, missing, count = {}, [], 0
+    for session, cached, fact in sessions:
+        count += 1
+        board = strength_board(json.loads(fact or "null")) or strength_board(json.loads(cached or "null"))
+        if not board:
+            missing.append(session)
+            continue
+        for code, (name, strength) in board.items():
+            item = totals.setdefault(code, dict(code=code, total=0))
+            item["name"] = name
+            item["total"] += strength
+    ranking = sorted(totals.values(), key=lambda item: (-item["total"], item["code"]))
+    return dict(start=start, end=end, sessions=count, missing=missing, rows=[] if missing else ranking[:5])
+
+
 def phase_nodes(phases, end, sessions):
     """Locate each visible boundary by verified session, independently of quote coverage."""
     nodes = []
@@ -117,6 +161,7 @@ def archive_detail(db, owner, start):
         **meta,
         description=latest.get("body", ""),
         mainline=latest.get("mainline", ""),
+        cycle_lines=latest.get("cycle_lines"),
         leaders=latest.get("leaders", ""),
         height=latest.get("height", ""),
         phases=latest.get("phases", []),
@@ -166,7 +211,23 @@ def save_description(db, owner, start, revision, content, overview=None):
     old = {k: latest.get(k, "") for k in ("mainline", "leaders", "height")}
     old["description"] = latest.get("body", "")
     old["phases"] = latest.get("phases", [])
+    if "cycle_lines" in latest:
+        old["cycle_lines"] = latest["cycle_lines"]
     value = {**old, **(overview or {}), "description": content}
+    if overview and "cycle_lines" in overview:
+        lines = value["cycle_lines"]
+        if len({line["name"] for line in lines}) != len(lines):
+            raise ValueError("周期主线名称重复")
+        leaders = {s["code"] for line in lines for s in line["stocks"] if s.get("leader")}
+        for line in lines:
+            if len({s["code"] for s in line["stocks"]}) != len(line["stocks"]):
+                raise ValueError(f"「{line['name']}」中有重复的核心个股")
+            for stock in line["stocks"]:
+                if stock["code"] in leaders:
+                    stock["leader"] = True
+        value["mainline"] = "、".join(line["name"] for line in lines)
+    elif "cycle_lines" in old and value["mainline"] != old["mainline"]:
+        raise Conflict("请在编辑周期中修改已同步的周期主线")
     if latest.get("formats"):
         old["formats"] = latest["formats"]
     keep_formats(value, old)
@@ -204,7 +265,12 @@ def day_quotes(db, day):
                   dict(rows={c:r for c,r in rows.items() if same_day(r)}))
 
 
-def attach_stock_quotes(groups, prices):
+def attach_stock_quotes(groups, prices, *, saved_stocks=()):
+    # Historical journals may use the exchange's dated short name for the same code.
+    saved_changes = defaultdict(set)
+    for saved in saved_stocks:
+        if saved.get("code") and saved.get("name"):
+            saved_changes[saved["code"], saved["name"]].add(saved.get("change"))
     for group in groups:
         seen = set()
         for stock in group["stocks"]:
@@ -215,11 +281,19 @@ def attach_stock_quotes(groups, prices):
                     raise ValueError(f"{name} 匹配多只标的，请填写代码")
                 code = matches[0] if matches else ""
             quote = prices.get(code, {})
-            if code and name and quote.get("name") and name != quote["name"]:
-                raise ValueError(f"{code} 与当日名称不匹配，请核对")
+            dated_name = quote.get("name")
+            if dated_name == code:
+                dated_name = ""
+            change = quote.get("change")
+            if code and name and dated_name and name != dated_name:
+                changes = saved_changes.get((code, name))
+                if not changes:
+                    raise ValueError(f"{code} 与当日名称不匹配，请核对")
+                dated_name = name
+                change = next(iter(changes)) if len(changes) == 1 else None
             if (code or name) in seen:
                 raise ValueError("同一组内有重复标的")
             seen.add(code or name)
             stock.update(
-                code=code, name=quote.get("name") or name, change=quote.get("change")
+                code=code, name=dated_name or name or quote.get("name") or "", change=change
             )

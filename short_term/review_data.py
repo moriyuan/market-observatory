@@ -281,15 +281,21 @@ def chart_series(db, day):
             "SELECT day,body FROM heights WHERE day BETWEEN ? AND ?", (first, day)
         )
     }
+    turnover = {day: (market, top10) for day, market, top10 in db.execute(
+        "SELECT day,market_yuan,top10_yuan FROM turnover_closes WHERE day BETWEEN ? AND ?", (first, day))}
     for d in graph_days:
         score = scores.get(d, {})
         h = heights.get(d, {})
+        market, top10 = turnover.get(d, (None, None))
         series.append(
             dict(
                 day=d,
+                market_yuan=market, top10_yuan=top10,
                 ice=score.get("ice"),
                 climax=score.get("climax"),
                 version=score.get("version"),
+                max_score=score.get("max_score"),
+                dimensions=score.get("dimensions"),
                 source=score.get("source"),
                 subs=score.get("subs", {}),
                 missing_reasons=score.get("missing_reasons", {}),
@@ -301,7 +307,7 @@ def chart_series(db, day):
     return series
 
 
-def dashboard_data(db, owner, requested, include_track=True):
+def dashboard_data(db, owner, requested, include_track=True, *, range_until=None):
     dates = ReviewStore.dates(db)
     notes = ReviewStore.notes(db, owner)
     days = sorted(set(dates) | set(notes))
@@ -364,12 +370,12 @@ def dashboard_data(db, owner, requested, include_track=True):
         day=day,
         days=days,
         rangeDays=[r[0] for r in db.execute(
-            "SELECT day FROM sessions JOIN facts USING(day) WHERE day<=? ORDER BY day", (day,)
+            "SELECT day FROM sessions JOIN facts USING(day) WHERE day<=? ORDER BY day", (range_until or day,)
         )],
         sessions=[r[0] for r in db.execute("SELECT day FROM sessions ORDER BY day")],
         previous=prev,
         next=next_day,
-        fact={k: v for k, v in f.items() if k not in ("stocks", "calendar", "legacy_sealed", "leaders_close","emotion_pool")},
+        fact={k: v for k, v in f.items() if k not in ("stocks", "calendar", "legacy_sealed", "leaders_close","leaders_popular_core","leaders_wind","emotion_pool")},
         count=len(f.get("stocks", [])),
         styles=market_styles(db, day, prev, pf, f, prices),
         themes=current[:3],

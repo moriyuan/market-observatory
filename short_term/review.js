@@ -207,7 +207,7 @@ async function displayDay(result, updateUrl, ticket, signal) {
             url.searchParams.delete('cycle');
             url.searchParams.delete('cycleView');
         }
-        window.history.replaceState(changedDay && !keepCycle ? {...history.state,cycleLeft:0} : history.state, '', url);
+        window.history.replaceState(changedDay && !keepCycle ? {...history.state,cycleLeft:null} : history.state, '', url);
     }
     message('');
     paint();
@@ -252,16 +252,23 @@ function changed() {
         timer = setTimeout(run(() => save()), 900);
     }
 }
-async function submitDaily(edit,node,journal) {
+const reviewSavedEvent = 'observatory-daily-review-saved';
+window.addEventListener('storage',event=>{
+    if (event.key===reviewSavedEvent) cycleTimeline.refreshArchive().catch(error=>message(error.message));
+});
+async function submitDaily(edit,node,journal,promoteCodes) {
     await save(); // finish any separate plan draft before taking the shared revision
     if (loading || edit.day !== data.day) throw Error('日期已变化，请重新选择复盘日');
     inFlight = cycleBoundary.submit('daily?day='+edit.day, {
         node, journal:{...journal,revision:rev}, boundary:edit.boundary, additions:edit.additions,
-        emotion_additions:edit.emotionAdditions
+        emotion_additions:edit.emotionAdditions, promote_codes:promoteCodes
     }).then(r => {
         rev = r.revision;
         note.node = data.note.node = data.note.published_node = r.node;
         data.note.journal = r.journal;
+        history.replaceState({...history.state,cycleLeft:null},'',location.href);
+        // Other open review tabs fetch the archive with their own workspace credentials.
+        try { localStorage.setItem(reviewSavedEvent,crypto.randomUUID()); } catch {}
     }).finally(() => inFlight=null);
     await inFlight;
 }
@@ -353,9 +360,9 @@ function paintMarket(keepTiers=false) {
         const covered = s.subs?.[k]?.length || 0;
         const values = data.series.slice(-60).filter(r => r[k] != null && r.version === s.version && r[k + '_n'] === covered).map(r => r[k]);
         const rank = values.length >= 2 ? '高于 ' + num(100 * values.filter(v => v < s[k]).length / values.length, '%') + ' · ' + values.length + ' 个可比日' : '可比样本不足';
-        return '<div class="score-reading">'+number((k === 'ice' ? '冰点' : '高潮') + ' / ' + max, num(s[k]), k === 'ice' ? 'blue' : 'warm') + '<small>' + covered + '/' + (k === 'ice' ? 8 : 10) + ' 维<br>' + safe(rank) + '</small></div>';
+        return '<div class="score-reading">'+number((k === 'ice' ? '冰点' : '高潮') + ' / ' + max, num(s[k]), k === 'ice' ? 'blue' : 'warm') + '<small>' + covered + '/' + (s.dimensions?.length || (k === 'ice' ? 8 : 10)) + ' 维<br>' + safe(rank) + '</small></div>';
     }
-    $('scores').innerHTML = scoreValue('ice', 24) + scoreValue('climax', 29);
+    $('scores').innerHTML = scoreValue('ice', s.max_score || 16) + scoreValue('climax', s.max_score || 16);
     $('dims').innerHTML = reviewCharts.scoreDetail(data.day, s);
     const gainReading = (days, stock) => {
         const value = stock?.['return_' + days + 'd'];
@@ -1158,7 +1165,7 @@ watchReviewPublication(() => loading ? null : {
         $('nodePool').querySelector('.tablebox')?.scrollTo(...poolScroll);
         drawCalendar();
         if (pendingDetails===wanted.ticket) await restoreDayDetails(wanted.ticket,signal);
-        else await cycleTimeline.refreshMarkets(signal);
+        else await cycleTimeline.refreshArchive(signal);
         if(signal.aborted || wanted.ticket!==loadSeq || loading) return;
         data.publication=result.publication;
     }
@@ -1177,7 +1184,7 @@ function scrollToReviewSection() {
         $('poolTitle').closest('section').scrollIntoView({block:'start'});
         return;
     }
-    if (!['#marketEvidence','#mainThemes','#dailyReview','#opportunities','#cycleTrail','#judgment','#tags','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
+    if (!['#marketEvidence','#turnoverTrend','#mainThemes','#dailyReview','#opportunities','#cycleTrail','#judgment','#tags','#nextPlan','#holdingPlans','#tradeIdeas'].includes(hash)) return;
     updatePlanHeaderHeight();
     let section = $(hash.slice(1));
     if (hash === '#tags') section = $('judgment');

@@ -8,7 +8,9 @@ function dailyThemes(node, groups, focus = {}) {
         if (!result.has(name)) result.set(name,{name,carrier:carriers.has(name),groups:[]});
         return result.get(name);
     }
-    if (focus.mainline) get(focus.mainline);
+    if (focus.cycle_lines) {
+        for (const line of focus.cycle_lines) get(line.name);
+    } else if (focus.mainline) get(focus.mainline);
     if (focus.strongest) get(focus.strongest);
     for (const g of groups) get(g.theme || '').groups.push(g);
     for (const name of [...carriers,...Object.keys(node.theme_states || {})]) get(name);
@@ -55,29 +57,27 @@ function reviewCarrierChange(carriers, focus, name, checked) {
     return [...remaining, linked && !carriers.includes(name) ? linked : name];
 }
 
-function reviewTopicStocks(topic, front) {
-    const frontRows = [...(front?.querySelectorAll('.stock-row') || [])];
-    const representatives = topic.groups.flatMap(g=>[...g.row.querySelectorAll('.stock-row')]);
+function reviewTopicStocks(topic) {
     const entries = new Map();
-    for (const row of [...frontRows,...representatives]) {
-        const stock = reviewFocus.stockReference(row.querySelector('[data-stock]').value);
-        if (!stock) continue;
-        const key = stock.code || stock.name;
-        if (!entries.has(key)) entries.set(key,{stock,front:frontRows.includes(row),rows:[]});
-        const entry = entries.get(key);
-        entry.stock.name ||= stock.name;
-        entry.rows.push(row);
+    for (const {row} of topic.groups) {
+        for (const stock of row.stocks) {
+            const key = stock.code || stock.name || stock;
+            if (!entries.has(key)) entries.set(key,{stock:{...stock},members:[]});
+            const entry = entries.get(key);
+            entry.stock.name ||= stock.name;
+            entry.members.push({row,stock});
+        }
     }
     return entries;
 }
 
 const dailyReview = (() => {
     const editor = $('judgmentEditor'), history = $('dailyHistory');
-    let ui, ticket = 0, timer;
+    let ui;
     const options = values => [...values].map(v => '<option value="'+safe(v)+'"></option>').join('');
     const formHints = () => $('journalForms').innerHTML = options(judgmentChoices.values('forms'));
     const entries = () => (ui?.rows || []).map(row => ({
-        row,theme:row.dataset.theme,form:row.querySelector('[data-form]').value.trim(),state:row.dataset.state
+        row,theme:row.dataset.theme,form:row.querySelector('[data-form]')?.value.trim() || '',state:row.dataset.state
     }));
     function tab(id) {
         ui.tab = id;
@@ -97,6 +97,9 @@ const dailyReview = (() => {
     const manual = () => new Set((judgmentView.node.leaders || '').split(/[、,，;；\n]+/).map(x=>x.trim()).filter(Boolean));
     function displayFocus() {
         const f = ui.focus;
+        if (ui.context.cycle_lines) return {...f,mainline:'',alias:'',cycle_lines:ui.context.cycle_lines};
+        const names = f.mainline.split(/[、，,；;\n]/).map(s=>s.trim()).filter(Boolean);
+        if (names.length>1) return {...f,mainline:'',alias:'',cycle_lines:names.map(name=>({name}))};
         const alias = !ui.aliasCleared && reviewFocus.archiveAlias(f.start,f.mainline,data.day);
         return alias && !f.alias ? {...f,alias} : f;
     }
@@ -112,18 +115,20 @@ const dailyReview = (() => {
     function setupFocus(ctx,saved) {
         ui.context=ctx;
         ui.focus=reviewFocus.create(data,saved,ctx);
-        ui.front=reviewFocus.rosterPanel(ui.focus,ctx,data.day);
-        ui.active = ui.focus.mainline || canonical(entries()[0]?.theme) || ui.focus.strongest || null;
+        if (ctx.cycle_lines) Object.assign(ui.focus,{start:ctx.start,mainline:ctx.mainline,alias:'',roster:[]});
+        ui.active = displayFocus().cycle_lines?.[0]?.name || ui.focus.mainline || canonical(entries()[0]?.theme) || ui.focus.strongest || null;
         ui.activeRow = null;
         ui.formOpen = false;
         ui.aliasCleared = false;
+        ui.changeMainline = false;
+        ui.cycleOpen = false;
     }
     function updateBoundary(draft) {
         const ctx=ui.original;
         const fresh=draft.node.start && ctx.start!==data.day;
         ui.lock=!draft.node.start && ctx.start===data.day;
         if (fresh!==ui.fresh) {
-            const backup={focus:ui.focus,context:ui.context,front:ui.front};
+            const backup={focus:ui.focus,context:ui.context,changeMainline:ui.changeMainline};
             if (ui.alternate) Object.assign(ui,ui.alternate);
             else setupFocus({...ctx.restore,start:data.day},null);
             ui.alternate=backup;
@@ -131,60 +136,95 @@ const dailyReview = (() => {
         }
         redraw();
     }
-    function frontStock(input) {
-        const code=input.value.trim().slice(0,6);
-        return /^\d{6}$/.test(code) && [...ui.front.querySelectorAll('[data-stock]')]
-            .find(item=>item.value.trim().slice(0,6)===code);
+    function representatives(name = ui.active) {
+        const topic = topics().get(name);
+        return topic ? reviewTopicStocks(topic) : new Map();
     }
-    function syncRoles() {
-        for (const g of entries()) {
-            const main=ui.focus.mainline && canonical(g.theme)===ui.focus.mainline;
-            for (const row of g.row.querySelectorAll('.stock-row')) {
-                const input=row.querySelector('[data-stock]'), role=row.querySelector('[data-identity]');
-                const front=main && frontStock(input);
-                const b=row.querySelector('[data-promote]');
-                b.hidden=!main;
-                b.disabled=!!front || !input.value.trim() || ui.lock;
-                b.textContent=front?'已入前排':'入前排';
-                role.hidden=!!front;
-                if (front) {
-                    role.value=front.parentElement.querySelector('[data-identity]').value;
-                    delete row.dataset.legacy;
-                }
-            }
+    function strongestLine() {
+        const f = ui.focus;
+        if (!f.start || ui.lock || !f.strongest) return null;
+        if (ui.context.cycle_lines) return ui.context.cycle_lines.find(line=>line.name===f.strongest);
+        const names = f.mainline.split(/[、，,；;\n]/).map(s=>s.trim());
+        return names.includes(f.strongest) ? {name:f.strongest,stocks:names.length===1 ? f.roster : []} : null;
+    }
+    function refreshRepresentatives() {
+        const line = strongestLine();
+        if (line?.name !== ui.pendingLine) {
+            ui.pendingLine = line?.name;
+            ui.pendingStocks.clear();
         }
-        paintCoreStocks();
+        paintRepresentatives();
     }
-    function coreStocks() {
+    function addRepresentative() {
         const topic = topics().get(ui.active);
-        const isMain = !!topic?.name && topic.name===ui.focus.mainline;
-        return topic ? reviewTopicStocks(topic,isMain ? ui.front : null) : new Map();
+        const row = topic.name ? $('themeDescription').firstElementChild : ui.activeRow;
+        if (!ui.rows.includes(row)) ui.rows.push(row);
+        const stock = {code:'',name:''};
+        row.stocks.push(stock);
+        ui.undo = null;
+        paintRepresentatives(stock);
+        judgmentView.changed();
     }
-    function paintCoreStocks() {
+    function paintRepresentatives(focusStock) {
         const list = $('topicStockList');
         if (!list) return;
-        const entries = coreStocks();
+        const entries = representatives(), line = strongestLine();
         $('topicStockCount').textContent = entries.size;
-        list.innerHTML = [...entries].map(([key,{stock,front}]) =>
-            '<li><span><b>'+safe(stock.name || stock.code)+'</b>' +
-            (stock.name && stock.code ? '<small>'+safe(stock.code)+'</small>' : '') +
-            (front ? '<small>主线前排</small>' : '')+'</span>' +
-            '<button type="button" data-remove-core="'+safe(key)+'" aria-label="移除 '+safe(stock.name || stock.code)+
-            '" title="从此题材的代表股和前排移除"'+(front && ui.lock ? ' disabled' : '')+'>移除</button></li>'
-        ).join('') || '<li class="theme-empty">暂无个股</li>';
+        list.replaceChildren();
+        for (const [key,entry] of entries) {
+            const {members} = entry, stock = members[0].stock;
+            const roles = new Set(members.map(m=>reviewFocus.identity(m.stock)));
+            const item = reviewStockRow.create(stock,data.day,{
+                identity:roles.size===1 ? [...roles][0] : '',
+                hint:roles.size>1 ? '各记录身份不同' : '',
+                onIdentity(value) {
+                    for (const m of members) { m.stock.identity=value.trim(); delete m.stock.leader; }
+                    judgmentView.changed();
+                },
+                onEdit(text) {
+                    for (const member of members) reviewStockRow.setValue(member.stock,text);
+                    ui.pendingStocks.delete(stock);
+                    paintAction();
+                    judgmentView.changed();
+                },
+                onRemove() {
+                    removeRepresentative(key);
+                    redraw();
+                    $('themeRepresentatives').querySelector('h4').focus();
+                    judgmentView.changed();
+                }
+            });
+            const action = item.querySelector('[data-stock-action]');
+            function paintAction() {
+                action.hidden = !line || line.name!==ui.active;
+                const ref = reviewStockRow.reference(stock);
+                const already = ref && line?.stocks.some(s=>ref.code ? s.code===ref.code : s.name===ref.name);
+                const pending = ui.pendingStocks.has(stock);
+                action.disabled = !ref || already;
+                action.textContent = already ? '已入前排' : pending ? '撤销入前排' : '入前排';
+                action.title = '保存时加入周期主线核心股池';
+                action.setAttribute('aria-pressed',String(!!already || pending));
+            }
+            paintAction();
+            action.onclick = () => {
+                if (!ui.pendingStocks.delete(stock)) ui.pendingStocks.add(stock);
+                paintAction();
+                judgmentView.changed();
+            };
+            list.append(item);
+            if (stock===focusStock) item.querySelector('[data-stock-value]').focus();
+        }
     }
-    function removeCoreStock(key) {
-        const entry = coreStocks().get(key);
-        if (!entry || entry.front && ui.lock) return false;
+    function removeRepresentative(key) {
+        const entry = representatives().get(key);
+        if (!entry) return false;
         const theme = ui.active, activeRow = ui.activeRow;
-        const positions = entry.rows.map(row=>({row,parent:row.parentElement,next:row.nextElementSibling}));
-        for (const {row} of positions) row.remove();
-        ui.undo = {message:'已移除「'+(entry.stock.name || entry.stock.code)+'」',restore() {
-            for (const {row,parent,next} of positions.toReversed())
-                parent.insertBefore(row,next?.parentElement===parent ? next : null);
+        const positions = entry.members.map(({row,stock})=>({row,stock,index:row.stocks.indexOf(stock)}));
+        for (const {row,stock} of positions) row.stocks.splice(row.stocks.indexOf(stock),1);
+        ui.undo = {message:'已移除「'+(reviewStockRow.value(entry.members[0].stock) || '空行')+'」',restore() {
+            for (const {row,stock,index} of positions) row.stocks.splice(index,0,stock);
             ui.active = theme;
             ui.activeRow = activeRow;
-            ui.coreOpen = true;
         }};
         return true;
     }
@@ -193,12 +233,19 @@ const dailyReview = (() => {
         row.className = 'daily-direction';
         row.dataset.theme = g.theme || '';
         row.dataset.state = g.state || '';
+        row.stocks = (g.stocks || []).map(({code,name,identity,leader})=>({
+            code,name,...(identity!=null ? {identity} : leader ? {leader:true} : {})
+        }));
+        if (g.theme && !g.form) {
+            row.classList.add('theme-description');
+            row.innerHTML = dailyText.editor(g,'evidence','题材描述');
+            return row;
+        }
         row.innerHTML = '<label>赚钱形式<input data-form list="journalForms" maxlength="150" placeholder="选择或输入" value="'+
             safe(g.form)+'"></label>'+
             '<label data-free-state>今日状态<select></select></label>'+
-            dailyText.editor(g,'evidence','表现依据')+'<div class="daily-stock-title">代表股 <small>身份选填</small></div>'+
-            '<div class="stock-rows">'+(g.stocks || []).map(s=>reviewFocus.stock(s)).join('')+'</div>'+
-            '<div class="direction-actions"><button type="button" data-add-stock>＋ 添加代表股</button><button type="button" data-remove-group>移除这条记录</button></div>';
+            dailyText.editor(g,'evidence','表现依据')+
+            '<div class="direction-actions"><button type="button" data-remove-group>移除这条记录</button></div>';
         return row;
     }
     function begin(draft) {
@@ -209,13 +256,12 @@ const dailyReview = (() => {
             const words = document.createElement('div');
             words.innerHTML = dailyText.editor(j,'market','盘面演绎')+dailyText.editor(j,'profit','赚钱效应体现');
             const rows = (j.groups || []).map(group);
-            ui = draft.ui = {words,rows,added:new Set(),tab:'dailyNode',original:data.focus_context,fresh:false};
+            ui = draft.ui = {words,rows,added:new Set(),pendingStocks:new Set(),tab:'dailyNode',original:data.focus_context,fresh:false};
             setupFocus(data.focus_context,j.focus);
         }
         ui = draft.ui;
         $('dailyWords').replaceChildren(ui.words);
         $('dailyExtra').open = $('independent').open = false;
-        $('journalStockHints').replaceChildren();
         $('themePicker').hidden = true;
         $('addReviewTheme').setAttribute('aria-expanded','false');
         tab(ui.tab);
@@ -225,8 +271,6 @@ const dailyReview = (() => {
         ui = null;
         history.open = false;
         history.lastElementChild.replaceChildren();
-        clearTimeout(timer);
-        ++ticket;
     }
     function setState(name,value) {
         const states = judgmentView.node.theme_states;
@@ -275,11 +319,22 @@ const dailyReview = (() => {
         const themes = topics(node), f = ui.focus;
         if (!themes.has(ui.active)) ui.active = themes.keys().next().value ?? null;
         const active = themes.get(ui.active);
+        const cycleButton = editor.querySelector('[data-edit-cycle]');
+        cycleButton.textContent = f.start && f.mainline ? '修改周期' : '确认周期';
+        cycleButton.setAttribute('aria-expanded',String(!!ui.cycleOpen));
+        $('dailyCycleFields').hidden = !ui.cycleOpen;
+        $('dailyCycleLabel').textContent = ui.lock ? '待撤销起点 · ' + data.day :
+            f.start ? f.start + ' 起 · ' + (f.mainline || '主线待确认') : '待确认周期起点';
+        $('dailyCycleName').disabled = editor.querySelector('[data-apply-cycle]').disabled = !!ui.lock;
+        $('dailyCycleName').closest('label').hidden = editor.querySelector('[data-apply-cycle]').hidden = !!ui.context.cycle_lines;
+        $('cycleSharedHelp').hidden = !ui.context.cycle_lines;
+        $('focusMarketNames').innerHTML = options(new Set([
+            ...themes.keys(),...data.themes.map(t=>t.name),...(data.fact.strength || []).map(t=>t.name)]));
         const tool = $('dailyFormat');
         if ($('themeDetail').contains(tool)) formatVisibility();
         $('themeList').innerHTML = [...themes.values()].map(t =>
             '<button type="button" data-select-theme="'+safe(t.name)+'" aria-pressed="'+String(t===active)+'"><span><b>'+
-            safe(t.name || '独立形式')+'</b> '+reviewFocus.badges(f,t.name)+'</span><small>'+
+            safe(t.name || '独立形式')+'</b> '+reviewFocus.badges(displayFocus(),t.name)+'</span><small>'+
             safe(t.conflict ? '状态待核对' : t.state || (t.groups.length ? '待标注' : '待填写'))+'</small></button>'
         ).join('');
         $('themeList').hidden = !themes.size;
@@ -288,23 +343,24 @@ const dailyReview = (() => {
         undo.firstElementChild.textContent = ui.undo?.message || '';
 
         const box = $('themeDetail');
-        const stale = f.start!==ui.context.start || ui.context.mainline && f.mainline!==ui.context.mainline;
-        const canRegister = !f.mainline && f.start===data.day && !ui.lock;
+        const stale = !ui.changeMainline && (f.start!==ui.context.start || ui.context.mainline && f.mainline!==ui.context.mainline);
         if (!active) {
             box.innerHTML = '<p class="theme-empty">用「＋ 添加题材」开始记录。</p>' +
-                (canRegister ? '<div class="focus-setup"><input data-init-name aria-label="登记周期主线" placeholder="周期主线"><button type="button" data-init-main>设为主线</button></div>' : '') +
                 (stale && !ui.lock ? '<button type="button" data-use-cycle>改用当前周期</button>' : '');
             return;
         }
         const {name,groups,carrier,state,conflict} = active;
-        const isMain = !!name && name===f.mainline;
+        const isMain = !ui.context.cycle_lines && !!name && name===f.mainline;
         const isBest = !!name && name===f.strongest;
         const rank = reviewFocus.rank(data,f);
         const stateOptions = judgmentChoices.stateOptions(judgmentChoices.values('states'),state);
-        ui.activeRow = groups.some(g=>g.row===ui.activeRow) ? ui.activeRow : groups[0]?.row;
-        const choices = groups.map(g=>'<button type="button" data-edit-form="'+ui.rows.indexOf(g.row)+'" aria-pressed="'+
+
+        const descriptions = groups.map(g=>g.row).filter(row=>row.classList.contains('theme-description'));
+        const formGroups = groups.filter(g=>!g.row.classList.contains('theme-description'));
+        ui.activeRow = formGroups.some(g=>g.row===ui.activeRow) ? ui.activeRow : formGroups[0]?.row;
+        const choices = formGroups.map(g=>'<button type="button" data-edit-form="'+ui.rows.indexOf(g.row)+'" aria-pressed="'+
             (g.row===ui.activeRow)+'">'+safe(g.form || '记录')+'</button>').join('');
-        const formLabel = groups.length ? '＋ 再记一种形式' : '＋ 记录赚钱形式';
+        const formLabel = formGroups.length ? '＋ 再记一种形式' : '＋ 记录赚钱形式';
         const formPicker = ui.formOpen ?
             '<div class="theme-form-picker"><label>选择或输入赚钱形式<input id="reviewFormName" list="journalForms" maxlength="150"></label>'+
             '<button type="button" data-choose-form>打开或添加</button><button type="button" data-cancel-form>取消</button></div>' : '';
@@ -313,31 +369,33 @@ const dailyReview = (() => {
             '<button type="button" data-link>应用关联</button>' : '';
         const extra = (name ? '<label class="theme-check"><input type="checkbox" data-theme-carrier'+(carrier?' checked':'')+'>标为节点载体</label>' : '')+
             settings+(stale && !ui.lock ? '<button type="button" data-use-cycle>改用当前周期</button>' : '')+
-            (canRegister && name ? '<button type="button" data-init-main>将此题材设为周期主线</button>' : '')+
-            (name && !isMain ? '<button type="button" data-remove-theme>移除当日题材</button>' : '');
+            (name && !isMain && !ui.context.cycle_lines?.some(line=>line.name===name) ? '<button type="button" data-remove-theme>移除当日题材</button>' : '');
         box.innerHTML = '<div class="theme-detail-head"><h4 tabindex="-1">'+safe(name || '独立形式')+'</h4>'+
             (name ? '<button type="button" data-best aria-pressed="'+isBest+'">'+
-                (isBest?'取消最强标记':canonical(rank.first)===name?'设为最强 · 榜首推荐':'设为最强')+'</button>' : '')+'</div>'+
+                (isBest?'取消日内最强标记':canonical(rank.first)===name?'设为日内最强题材 · 榜首推荐':'设为日内最强题材')+'</button>' : '')+'</div>'+
             (name ? '<label class="theme-state-label">当日状态<select data-state-for="'+safe(name)+'">'+
                 (conflict?'<option selected disabled>保留待核对</option>':'')+stateOptions+'</select></label>' : '')+
             (conflict?'<p class="daily-conflict">'+safe(conflict)+'</p>':'')+
+            (name ? '<div id="themeDescription"></div>' : '')+
+            '<section id="themeRepresentatives" class="daily-representatives"><h4 tabindex="-1">当日代表股 <small>身份选填 · <span id="topicStockCount"></span></small></h4>'+
+            '<ul id="topicStockList"></ul>'+
+            (name || ui.activeRow ? '<button type="button" class="stock-add" data-add-representative>＋ 添加代表股</button>' : '')+'</section>'+
             '<div class="theme-section-head"><strong>赚钱记录</strong><button type="button" data-add-form aria-expanded="'+
             ui.formOpen+'">'+formLabel+'</button></div>'+
             (choices?'<div class="theme-form-list" aria-label="已记赚钱形式">'+choices+'</div>':'')+formPicker+
             '<div id="activeThemeForm"></div>'+
-            (isMain ? '<details id="themeRoster"><summary>主线前排</summary></details>' : '')+
-            '<details id="themeCoreStocks"><summary>核心个股 <span id="topicStockCount"></span></summary>' +
-            '<ul id="topicStockList"></ul></details>'+
             (extra ? '<details id="themeSettings"><summary>题材设置</summary>'+extra+'</details>' : '');
-        $('themeCoreStocks').open = !!ui.coreOpen;
-        if (conflict) box.querySelector('[data-state-for]').selectedIndex = 0;
-        $('focusMarketNames').innerHTML = options(new Set([
-            ...data.themes.map(t=>t.name),...(data.fact.strength || []).map(t=>t.name)]));
-        if (isMain) {
-            ui.front.inert = !!ui.lock;
-            $('themeRoster').open = ui.rosterOpen;
-            $('themeRoster').append(ui.front);
+        if (name) {
+            if (!descriptions.length) {
+                const row = group({theme:name,state:conflict ? '' : state});
+                row.dataset.newDirection = '';
+                descriptions.push(row);
+            }
+            // A historical theme can have several separately formatted paragraphs.
+            const written = descriptions.filter(row=>row.querySelector('[data-rich]').textContent.trim());
+            $('themeDescription').append(...(written.length ? written : descriptions.slice(0,1)));
         }
+        if (conflict) box.querySelector('[data-state-for]').selectedIndex = 0;
         const settingsPanel = $('themeSettings');
         if (settingsPanel) settingsPanel.open = ui.settingsOpen === name;
         if (ui.activeRow) {
@@ -347,7 +405,7 @@ const dailyReview = (() => {
                 judgmentChoices.values('states'),ui.activeRow.dataset.state);
             $('activeThemeForm').append(ui.activeRow);
         }
-        syncRoles();
+        refreshRepresentatives();
     }
     const redraw = () => mount();
 
@@ -402,6 +460,41 @@ const dailyReview = (() => {
         const b = e.target.closest('button');
         if (!b || !ui) return;
         const d = b.dataset, row = b.closest('fieldset'), f = ui.focus;
+        if ('editCycle' in d) {
+            ui.cycleOpen = !ui.cycleOpen;
+            $('dailyCycleName').value = f.mainline || ui.active || '';
+            redraw();
+            if (ui.cycleOpen) $('dailyCycleName').focus();
+            return;
+        }
+        if ('cycleBoundary' in d) {
+            tab('dailyNode');
+            editor.querySelector('input[name="boundary"]:checked')?.focus();
+            return;
+        }
+        if ('applyCycle' in d) {
+            const field = $('dailyCycleName'), name = field.value.trim();
+            if (!name) { field.focus(); field.setCustomValidity('请填写周期主线'); field.reportValidity(); return; }
+            const strongest = f.strongest, source = f.source;
+            if (!ui.context.start) $('start').click();
+            const current = ui.focus;
+            if (current.start !== ui.context.start || current.mainline !== name) {
+                current.start = ui.context.start;
+                current.mainline = name;
+                const inherited = name === ui.context.mainline ? ui.context : {};
+                current.alias = inherited.alias || '';
+                current.roster = inherited.roster || [];
+                ui.aliasCleared = true;
+            }
+            current.strongest = source==='rank' ? reviewFocus.rank(data,current).first : strongest;
+            current.source = current.strongest ? source : 'none';
+            ui.changeMainline = name !== ui.context.mainline;
+            ui.cycleOpen = false;
+            selectTheme(name);
+            judgmentView.changed();
+            return;
+        }
+        if ('addRepresentative' in d) { addRepresentative(); return; }
         if (d.pane) { tab(d.pane); return; }
         if ('addTheme' in d) { setPicker($('themePicker').hidden); return; }
         if ('chooseTheme' in d) { chooseTheme(d.chooseTheme); return; }
@@ -431,11 +524,6 @@ const dailyReview = (() => {
             ui.undo = null;
         } else if ('useCycle' in d) {
             setupFocus(ui.context,null);
-        } else if ('initMain' in d) {
-            const name = ($('themeDetail').querySelector('[data-init-name]')?.value ?? ui.active)?.trim();
-            if (!name) return;
-            f.mainline = name;
-            ui.active = name;
         } else if ('link' in d) {
             const name = $('themeDetail').querySelector('[data-link-name]').value.trim();
             f.alias = name===f.mainline?'':name;
@@ -447,40 +535,30 @@ const dailyReview = (() => {
             const winner = reviewFocus.rank(data,f).first;
             f.strongest = f.strongest === name ? '' : name;
             f.source = !f.strongest ? 'none' : winner===name ? 'rank' : 'manual';
-        } else if ('frontAdd' in d || 'promote' in d) {
-            const s='promote' in d?reviewFocus.readStock(b.closest('.stock-row'),true):{};
-            if ($('themeRoster')) $('themeRoster').open = true;
-            const list=ui.front.querySelector('.stock-rows');
-            list.insertAdjacentHTML('beforeend',reviewFocus.stock(s,true));
-            list.lastElementChild.querySelector(s.code?'[data-identity]':'[data-stock]').focus();
-            syncRoles();
-            judgmentView.changed();
-            return;
         } else if ('removeGroup' in d) {
             const index = ui.rows.indexOf(row), name = ui.active;
+            ui.rows.splice(index,1);
+            // Deleting a named theme's earning form should retain its representatives.
+            const remaining = representatives();
+            const orphaned = name ? row.stocks.filter(s=>!remaining.has(s.code || s.name)) : [];
+            let holder;
+            if (orphaned.length) {
+                holder = entries().find(g=>g.theme===row.dataset.theme && !g.form)?.row;
+                if (!holder) {
+                    holder = group({theme:row.dataset.theme,state:row.dataset.state});
+                    holder.dataset.newDirection = '';
+                    ui.rows.push(holder);
+                }
+                holder.stocks.push(...orphaned);
+            }
             ui.undo = {message:'已移除记录',restore() {
+                if (holder) holder.stocks = holder.stocks.filter(s=>!orphaned.includes(s));
                 ui.rows.splice(index,0,row);
                 ui.active = name;
                 ui.activeRow = row;
             }};
-            ui.rows.splice(index,1);
         } else if ('removeTheme' in d) {
             removeTopic(topics().get(ui.active));
-        } else if ('removeCore' in d) {
-            if (!removeCoreStock(d.removeCore)) return;
-            redraw();
-            $('themeCoreStocks').querySelector('summary').focus();
-            judgmentView.changed();
-            return;
-        } else if ('addStock' in d || 'removeStock' in d) {
-            if ('addStock' in d) {
-                const list = row.querySelector('.stock-rows');
-                list.insertAdjacentHTML('beforeend',reviewFocus.stock());
-                list.lastElementChild.querySelector('input').focus();
-            } else b.closest('.stock-row').remove();
-            syncRoles();
-            judgmentView.changed();
-            return;
         } else return;
         redraw();
         judgmentView.changed();
@@ -488,12 +566,11 @@ const dailyReview = (() => {
 
     editor.addEventListener('toggle', e => {
         if (!ui || !e.target.isConnected) return;
-        if (e.target.id==='themeRoster') ui.rosterOpen = e.target.open;
-        if (e.target.id==='themeCoreStocks') ui.coreOpen = e.target.open;
         if (e.target.id==='themeSettings') ui.settingsOpen = e.target.open ? ui.active : null;
     },true);
     editor.addEventListener('keydown',e => {
         if (!ui || e.key!=='Enter' || e.isComposing) return;
+        if (e.target.id==='dailyCycleName') { e.preventDefault(); editor.querySelector('[data-apply-cycle]').click(); return; }
         if (e.target.id==='themeQuery' || e.target.id==='reviewFormName') {
             e.preventDefault();
             if (e.target.id==='reviewFormName') chooseForm();
@@ -542,34 +619,48 @@ const dailyReview = (() => {
         }
     });
     editor.addEventListener('input',e => {
+        if (ui && e.target.id==='dailyCycleName') { e.target.setCustomValidity(''); return; }
         if (ui && e.target.id==='themeQuery') { paintPicker(); return; }
-        if (!ui || !e.target.closest('.daily-direction,.front-panel,#dailyWords')) return;
-        judgmentView.changed();
-        if (e.target.matches('[data-identity]')) {
-            delete e.target.parentElement.dataset.legacy;
-            syncRoles();
-        }
-        if (!e.target.matches('[data-stock]')) return;
-        syncRoles();
-        const q = e.target.value.trim(), serial = ++ticket, day = data.day;
-        clearTimeout(timer);
-        $('journalStockHints').replaceChildren();
-        if (!q) return;
-        timer = setTimeout(async () => {
-            try {
-                const results = await api('journal/stocks?day='+day+'&q='+encodeURIComponent(q));
-                if (serial === ticket) $('journalStockHints').innerHTML = options(results.map(s => s.code+' '+s.name));
-            } catch { if (serial === ticket) $('choiceStatus').textContent = '行情候选暂不可用，可手动填写。'; }
-        },200);
+        const description = e.target.closest('#themeDescription .theme-description');
+        if (ui && description && !ui.rows.includes(description)) ui.rows.push(description);
+        if (ui && e.target.closest('.daily-direction,#dailyWords')) judgmentView.changed();
     });
-    function collect(node) {
+    async function collect(node) {
         const f=ui.focus, rows = entries(), themes = topics(node);
-        const stocksOf = (box,front) => [...box.querySelectorAll('.stock-row')]
-            .map(row=>reviewFocus.readStock(row,front)).filter(Boolean);
+        const resolved = new Map(), promotions = new Set();
+        for (const theme of themes.values()) {
+            const seen = new Set();
+            for (const {members} of reviewTopicStocks(theme).values()) {
+                const stock = members[0].stock;
+                let ref;
+                try {
+                    ref = await reviewStockRow.resolve(stock,data.day);
+                    const key = ref && (ref.code || ref.name);
+                    if (key && seen.has(key)) throw Error('「'+(ref.name || ref.code)+'」在当日代表股中重复');
+                    if (key) seen.add(key);
+                } catch (error) {
+                    tab('dailyThemesPane');
+                    selectTheme(theme.name);
+                    throw Error((theme.name || '独立形式')+' · '+error.message);
+                }
+                for (const member of members) {
+                    resolved.set(member.stock,reviewStockRow.edited(stock) ? ref :
+                        ref && {code:member.stock.code,name:member.stock.name});
+                }
+                if (ref?.code && ui.pendingStocks.has(stock) && strongestLine()?.name===theme.name)
+                    promotions.add(ref.code);
+            }
+        }
+        ui.promotionCodes = [...promotions];
+        if (ui.cycleOpen && !ui.context.cycle_lines && $('dailyCycleName').value.trim() !== f.mainline) {
+            tab('dailyThemesPane');
+            $('dailyCycleName').focus();
+            throw Error('请先将周期主线应用到草稿，或关闭周期编辑。');
+        }
         const groups = [], bare = [...ui.added].map(canonical);
         for (let {row,theme,form,state} of rows) {
             const text = dailyText.collect(row,['evidence']);
-            const stocks = stocksOf(row,false);
+            const stocks = row.stocks.filter(s=>resolved.get(s)).map(s=>({...s,...resolved.get(s)}));
             if ('newDirection' in row.dataset && !form && !text.evidence.trim() && !stocks.length) {
                 bare.push(canonical(theme));
                 continue;
@@ -589,9 +680,10 @@ const dailyReview = (() => {
             if (reviewFocus.bareDirection(f,name,state,groups.some(g=>canonical(g.theme)===name)))
                 groups.push({theme:name,state,form:'',evidence:'',stocks:[]});
         }
-        const roster=stocksOf(ui.front,true);
+        const roster = f.roster.map(({code,name,identity})=>({code,name,identity}));
         let focus={start:f.start,mainline:f.mainline,alias:f.alias,roster,strongest:f.strongest,
             source:f.source, version:ui.original.version};
+        if (ui.changeMainline) focus.change_mainline = true;
         if (ui.lock) {
             const saved=data.note.journal?.focus;
             focus=saved && {...saved,version:ui.original.version,
@@ -620,6 +712,7 @@ const dailyReview = (() => {
             ).join('') || '尚无已提交记录';
         } catch(e) { if (day === data.day) box.textContent=e.message; }
     };
-    return {begin,leave,collect,mount,setState,formHints,updateBoundary,
+    const promotionCodes = () => ui.promotionCodes || [];
+    return {selectPane:tab,promotionCodes,begin,leave,collect,mount,setState,formHints,updateBoundary,
         openThemes() { if (ui) tab('dailyThemesPane'); }};
 })();

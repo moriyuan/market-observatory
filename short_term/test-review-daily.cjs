@@ -50,14 +50,10 @@ test('one theme, two forms, explicit historical conflicts and distinct aliases',
 
 test('stock editor only prepopulates individually saved identities or checked legacy stars', () => {
     const stock = {code:'000158',name:'常山北明'};
-    const identityInput = /data-identity[^>]+value="([^"]*)"/;
-    assert.equal(focus.stock(stock).match(identityInput)[1],'');
-    assert.equal(focus.stock(stock,true).match(identityInput)[1],'');
-    assert.match(focus.stock(stock),/data-promote/);
-    assert.doesNotMatch(focus.stock(stock,true),/data-promote/);
-    assert.equal(focus.stock({...stock,leader:true}).match(identityInput)[1],'龙头');
-    assert.equal(focus.stock({...stock,leader:true,identity:''}).match(identityInput)[1],'');
-    assert.equal(focus.stock({...stock,leader:true,identity:'容量'}).match(identityInput)[1],'容量');
+    assert.equal(focus.identity(stock),'');
+    assert.equal(focus.identity({...stock,leader:true}),'龙头');
+    assert.equal(focus.identity({...stock,leader:true,identity:''}),'');
+    assert.equal(focus.identity({...stock,leader:true,identity:'容量'}),'容量');
 });
 
 function mountSummary() {
@@ -139,7 +135,7 @@ test('daily and cycle summaries show only directions, history keeps tracked them
     }).split('data-topic-card');
     assert.equal(modules.length,5);
     assert.match(modules[1],/华为国产算力.*周期主线.*大容量趋势 · 300 弹性.*主线原依据.*第二种形式的依据/);
-    assert.doesNotMatch(modules[1],/常山北明/);
+    assert.match(modules[1],/当日代表股.*常山北明/);
     assert.match(summary(multi,'day',{}),/当日代表股.*常山北明.*-4.5%/);
     assert.match(modules[2],/日内最强题材/);
     assert.doesNotMatch(modules.join(''),/data-topic-strength|>强度 <b>/);
@@ -147,7 +143,7 @@ test('daily and cycle summaries show only directions, history keeps tracked them
     assert.doesNotMatch(summary(multi,'cycle-new',{}),/data-topic-strength|>强度 <b>/);
     assert.equal((modules[1].match(/data-journal-order/g)||[]).length,1);
     assert.equal((modules[1].match(/data-front-list/g)||[]).length,1);
-    assert.match(modules[1],/周期前排.*华胜天成.*中军/);
+    assert.match(modules[1],/当日代表股.*华胜天成.*中军/);
     assert.equal((modules[1].match(/data-code="600410"/g)||[]).length,1);
     assert.match(modules[2],/量子科技.*最强题材.*连板接力.*日内强势依据.*front-title.*格尔软件.*0%.*国盾量子.*—/);
     assert.match(modules[3],/芯片.*回流.*暂无补充记录/);
@@ -177,10 +173,29 @@ test('daily and cycle summaries show only directions, history keeps tracked them
     const explicitBlank = {...legacyJournal,focus:{mainline:'华为国产算力',alias:'华为概念',
         roster:[{code:'600410',name:'华胜天成',identity:''}]}};
     assert.deepEqual(badges(summary(explicitBlank,'cycle-2026-11-27-2026-12-03',legacyNode,
-        {...view,day:'2026-12-03'})),['容量']);
+        {...view,day:'2026-12-03'})),['龙头','容量']);
 });
 
-test('cycle keeps every front stock first and picks three distinct gaining representatives', () => {
+test('confirmed lines display their own core stocks every day alongside only that day’s representatives', () => {
+    const summary = mountSummary();
+    const core = {code:'600410',name:'华胜天成',identity:'龙头',change:-2};
+    const cycleLines = [{name:'华为概念',stocks:[core]}, {name:'机器人',stocks:[]}];
+    const ctx = {cycleLines, cycleStart:'2026-11-27'};
+    const blank = summary({},'cycle-blank',{},ctx);
+    assert.match(blank,/华为概念.*主线核心股.*华胜天成.*-2%.*机器人/);
+    assert.doesNotMatch(blank,/当日代表股/);
+    const journal = {focus:{mainline:'国产算力',alias:'华为概念',start:ctx.cycleStart},groups:[
+        {theme:'国产算力',stocks:[core,{code:'000158',name:'常山北明'}]},
+        {theme:'传媒',stocks:[{code:'300413',name:'芒果超媒'}]}
+    ]};
+    const cards = summary(journal,'cycle-with-note',{},ctx).split('data-topic-card').slice(1);
+    assert.equal(cards.length,3);
+    assert.match(cards[0],/华为概念.*主线核心股.*华胜天成.*当日代表股.*华胜天成.*常山北明/);
+    assert.doesNotMatch(cards[0],/芒果超媒/);
+    assert.doesNotMatch(cards[1]+cards[2],/主线核心股|华胜天成/);
+});
+
+test('cycle and daily cards show every dated representative independently of the core list', () => {
     const summary = mountSummary();
     const roster = ['001000','001001','001002','001003'].map(code=>({code,name:'前排'+code,identity:'',change:-1}));
     const representatives = [
@@ -195,19 +210,17 @@ test('cycle keeps every front stock first and picks three distinct gaining repre
         ]}
     ]};
     const cycleHtml = summary(journal,'cycle-2026-12-02',{}, {day:'2026-12-02'});
-    const [,front,strong] = cycleHtml.split(/主线前排<\/b>|当日强势<\/b>/);
     const codes = html => [...html.matchAll(/data-code="(\d+)"/g)].map(m=>m[1]);
-    assert.deepEqual(codes(front),roster.map(s=>s.code));
-    assert.doesNotMatch(front,/龙头/);
-    assert.deepEqual(codes(strong),['002003','002004','002007']);
-    assert.doesNotMatch(cycleHtml,/平盘|缺报价|低涨幅|报价冲突/);
+    assert.doesNotMatch(cycleHtml,/主线前排|当日强势/);
+    assert.match(cycleHtml,/当日代表股/);
+    assert.deepEqual(codes(cycleHtml),[...representatives.map(s=>s.code),'002007']);
     const daily = summary(journal,'judgment-2026-12-02',{});
     assert.match(daily,/容量 · 接力.*容量依据.*接力依据/);
-    assert.equal(codes(daily).length,11);
+    assert.deepEqual(codes(daily),codes(cycleHtml));
     assert.match(daily,/报价冲突.*—/);
 });
 
-test('legacy day cards and daily review show the effective front roster, but saved empty wins', () => {
+test('legacy day cards show dated representatives independently of the cycle roster', () => {
     const summary = mountSummary();
     const journal = {market:'旧记录。',groups:[{theme:'华为概念',form:'容量趋势',stocks:[
         {code:'000158',name:'常山北明',change:2.5}
@@ -217,8 +230,8 @@ test('legacy day cards and daily review show the effective front roster, but sav
     const context = {cycleStart:inheritedFocus.start,cycleName:inheritedFocus.mainline,day:'2026-12-04',inheritedFocus};
     for (const scope of ['cycle-2026-11-27-2026-12-04','judgment-2026-12-04']) {
         const card = summary(journal,scope,{},context);
-        assert.equal((card.match(/title="周期前排"/g) || []).length,7);
-        assert.match(card,/前排0.*前排6.*(当日强势|当日代表股).*常山北明/);
+        assert.doesNotMatch(card,/前排0|前排6/);
+        assert.match(card,/当日代表股.*常山北明/);
         const cleared = summary({...journal,focus:{...inheritedFocus,roster:[]}},scope,{},context);
         assert.doesNotMatch(cleared,/前排0/);
     }

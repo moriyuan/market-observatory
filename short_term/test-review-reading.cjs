@@ -21,7 +21,7 @@ function workspace(submitted=true) {
             env.data={day, fact:{}, note:{...env.note, rev:9, plan:{confirmed:true},
                 published_node:submitted ? {confirmed:true,assessment:'已提交'} : {}}};
         },
-        dailyReview:{begin(){},leave(){},collect(){return {};}},
+        dailyReview:{begin(draft){draft.ui ||= {tab:'dailyNode'};},leave(){},promotionCodes(){return [];},collect(){return {};}},
         reviewJournal:{summary:(j,scope,n)=>[n.assessment,j.market,j.profit].filter(Boolean).join(' ')},
         submitDaily() { throw Error('网络中断'); }
     };

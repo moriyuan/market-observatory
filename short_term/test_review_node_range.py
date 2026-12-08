@@ -102,6 +102,33 @@ def test_custom_range_keeps_node_pool_and_default_values(client, monkeypatch):
     assert list(service.custom) == [(DAYS[2], DAYS[0], DAYS[2])]
 
 
+def test_custom_range_after_observation_uses_original_pool_at_close(client, monkeypatch):
+    from datetime import datetime
+    from . import review_api
+    from .clock import TZ
+
+    start, day, end = DAYS[1], DAYS[4], DAYS[5]
+    write(client, start, {"node":{"confirmed":True,"start":True}}).raise_for_status()
+    original = view(client, day)
+    assert end not in original["rangeDays"]
+    params = dict(day=day, start=start, begin=start, end=end, scope="range")
+    url = "/api/short-term/review/node-quotes"
+    assert client.post(url, params=params).status_code == 422
+    monkeypatch.setattr(review_api, "now", lambda: datetime(2026, 11, 30, 15, tzinfo=TZ))
+    assert view(client, day)["rangeDays"][-1] == end
+
+    def fetch(self, begin, finish, codes):
+        assert (begin, finish) == (start, end)
+        assert codes == {s["code"] for s in original["members"]}
+        return {"600111": 8.2}
+
+    monkeypatch.setattr(PreviewSource, "node_returns", fetch)
+    result = client.post(url, params=params)
+    result.raise_for_status()
+    assert result.json()["values"]["600111"] == 8.2
+    assert view(client, day)["members"] == original["members"]
+
+
 def test_both_endpoints_before_node_use_the_confirmed_pool(client, monkeypatch):
     node, day = DAYS[3:5]
     write(client, node, {"node":{"confirmed":True,"start":True}}).raise_for_status()

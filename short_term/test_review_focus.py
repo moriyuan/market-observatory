@@ -44,6 +44,119 @@ def first(client, day):
                 strongest="芯片", source="rank")
 
 
+def test_backfill_cycle_mainline_and_core_stock_from_an_ordinary_day(client):
+    start, day, later = DAYS[:3]
+    submit(client, start, edit(client, start, 1, start=start)).raise_for_status()
+    for name in ("机器人", "人形机器人"):
+        body = edit(client, day, mainline=name, change_mainline=True,
+                    strongest="机器人", source="manual")
+        body["journal"]["groups"] = [dict(theme="机器人", stocks=[dict(code="600111")])]
+        original = overview(client, day)
+        assert name in "".join(submit(client, day, dict(body, confirm_boundary=False)).json()["preview"])
+        assert overview(client, day) == original
+        submit(client, day, body).raise_for_status()
+        journal = overview(client, day)["note"]["journal"]
+        assert journal["focus"]["start"] == start and journal["focus"]["mainline"] == name
+        assert "change_mainline" not in journal["focus"]
+        assert journal["groups"][0]["stocks"][0]["code"] == "600111"
+        assert overview(client, later)["focus_context"]["mainline"] == name
+        assert overview(client, start)["note"]["journal"]["focus"]["mainline"] == ""
+
+
+def test_cycle_lines_follow_archive_boundaries_and_revisions(client):
+    start, committed, empty_day, following = DAYS[:4]
+    submit(client, start, first(client, start)).raise_for_status()
+    note = edit(client, committed)
+    note["journal"]["market"] = "保留当日记录"
+    submit(client, committed, note).raise_for_status()
+    submit(client, following, edit(client, following, 1, start=following, mainline="其他周期")).raise_for_status()
+    snapshot = overview(client, committed)["note"]
+    url = ROOT + "/archive?start=" + start
+    def save(lines):
+        archive = client.get(url).json()
+        return client.post(url, json=dict(revision=archive["revision"], description=archive["description"],
+                           cycle_lines=lines, boundary_version=overview(client, start)["boundary_version"]))
+    first_stock = dict(code="600111",name="一")
+    second_stock = dict(code="300413",name="芒果超媒",identity="容量核心",leader=True)
+    for lines in ([dict(name="芯片",stocks=[first_stock]),dict(name="传媒",stocks=[second_stock])],
+                  [dict(name="文化传媒",stocks=[second_stock])], []):
+        save(lines).raise_for_status()
+        archive = client.get(url).json()
+        assert archive["cycle_lines"] == lines
+        assert [card["day"] for card in archive["days"]] == [start,committed,empty_day]
+        for card in archive["days"]:
+            shared = overview(client, card["day"])["focus_context"]["cycle_lines"]
+            assert card["cycle_lines"] == shared
+            assert [[{k:v for k,v in s.items() if k!="change"} for s in line["stocks"]] for line in shared] == [
+                line["stocks"] for line in lines]
+            assert [(line["name"], [(s["code"],s["change"]) for s in line["stocks"]]) for line in shared] == [
+                (line["name"],[(s["code"],10 if s["code"]=="600111" else None) for s in line["stocks"]]) for line in lines]
+        assert overview(client, committed)["note"] == snapshot
+        assert "cycle_lines" not in overview(client, following)["focus_context"]
+    assert save([dict(name="重复",stocks=[first_stock,first_stock])]).status_code == 422
+    assert client.get(url).json()["cycle_lines"] == []
+
+
+def test_period_strength_uses_dated_boards_and_stops_at_edit_date_and_boundary(client, monkeypatch):
+    start, second, third, following = DAYS[:4]
+    submit(client,start,edit(client,start,1,start=start)).raise_for_status()
+    submit(client,following,edit(client,following,1,start=following)).raise_for_status()
+    app = client.app.state.short_term
+    def board(values):
+        return [dict(code=str(i),name="题材"+str(i),strength=v) for i,v in enumerate(values)]
+    with app.review.connect() as db:
+        for ds, values in [(start,[6,5,4,3,2,1]),(second,[-20,0,0,0,0,25])]:
+            fact = app.review.get(db,"facts",ds)
+            app.review.put(db,"facts",ds,dict(fact,date=ds,source="开盘啦收盘复盘",strength=board(values)))
+    route = ROOT+"/archive/theme-strength?start="+start+"&day="
+    assert client.get(route+start).json()["rows"] == board_as_totals([6,5,4,3,2])
+    result = client.get(route+second).json()
+    assert [r["total"] for r in result["rows"]] == [26,5,4,3,2]
+    assert result["rows"][0]["code"]=="5"
+    result = client.get(route+following).json()
+    assert result["end"]==third and result["missing"]==[third] and result["rows"]==[]
+    calls = []
+    def fetch(ds):
+        calls.append(ds)
+        return board([100,0,0,0,0,0])
+    monkeypatch.setattr(app.engine.source,"fetch_strength_board",fetch)
+    for ds in (following,third,third):
+        client.post(route+following+"&session="+ds,json={}).raise_for_status()
+    result = client.get(route+following).json()
+    assert calls==[third] and result["sessions"]==3 and not result["missing"]
+    assert result["rows"][0]==dict(name="题材0",code="0",total=86)
+    assert client.get(route+start).json()["rows"][0]["total"]==6
+
+
+def board_as_totals(values):
+    return [dict(code=str(i),name="题材"+str(i),total=v) for i,v in enumerate(values)]
+
+
+def test_only_strongest_line_representatives_can_be_promoted_atomically(client):
+    start, day, later = DAYS[:3]
+    submit(client, start, edit(client,start,1,start=start,mainline="芯片")).raise_for_status()
+    url = ROOT + "/archive?start=" + start
+    for strongest, group, codes, expected in [
+        ("传媒","传媒",["600112"],422), ("芯片","传媒",["600112"],422),
+        ("芯片","芯片",["600111","600112"],422), ("芯片","芯片",["600112"],200),
+        ("芯片","芯片",["600112"],200),
+    ]:
+        before = client.get(url).json()
+        body = edit(client,day,strongest=strongest,source="manual")
+        body["journal"]["groups"] = [dict(theme=group, stocks=[dict(code="600112",name="二")])]
+        body["promote_codes"] = codes
+        result = submit(client,day,body)
+        assert result.status_code == expected, result.text
+        after = client.get(url).json()
+        if expected == 422:
+            assert after == before
+            assert not overview(client,day)["note"].get("journal")
+        else:
+            assert after["cycle_lines"] == [dict(name="芯片",stocks=[dict(code="600112",name="二")])]
+            assert overview(client,later)["focus_context"]["cycle_lines"][0]["stocks"][0]["code"]=="600112"
+            assert not overview(client,later)["note"].get("journal")
+
+
 def test_initial_mainline_atomic_preview_owner_and_repetition(client):
     a, b = DAYS[:2]
     original = overview(client, a)
@@ -137,6 +250,8 @@ def test_archive_projects_dated_roster_for_legacy_journals_without_touching_snap
     assert inherited == {key: ctx[key] for key in ("start", "mainline", "alias", "roster")}
     assert [row["identity"] for row in inherited["roster"]] == ["龙头", "容量"]
     assert cards[legacy_day]["journal"] == legacy[legacy_day]
+    assert cards[legacy_day]["cycle_lines"] == [dict(name="国产半导体", stocks=inherited["roster"])]
+    assert cards[first_day]["cycle_lines"] == cards[after_clear]["cycle_lines"] == [dict(name="国产半导体", stocks=[])]
     assert overview(client, legacy_day)["note"]["journal"] == legacy[legacy_day]
     assert cards[saved_day]["journal"] == snapshot
     for day in (first_day, saved_day, clear_day, after_clear):
@@ -182,6 +297,27 @@ def test_no_foreign_quotes_invalid_stock_or_strongest(client):
     f = DAYS[5]
     assert overview(client,f)["focus_context"]["roster"][1]["change"] == -4
     assert submit(client,f,edit(client,f)).json()["journal"]["focus"]["roster"][1]["change"] == -4
+
+
+def test_edit_imported_journal_with_historical_stock_name(client):
+    start, day, other_day = DAYS[:3]
+    submit(client,start,first(client,start)).raise_for_status()
+    stock = dict(code="600111", name="XD旧简称", change=-1.48, identity="容量核心")
+    group = dict(theme="芯片", form="趋势", evidence="旧记录", stocks=[stock])
+    with client.app.state.short_term.review.connect() as db:
+        from .review_store import owner_id
+        user = owner_id(client.headers["X-Review-Key"])
+        ReviewStore.write(db,user,day,0,dict(journal=dict(market="原文", groups=[group])))
+    def post(ds, name, revision=0):
+        body = edit(client,ds)
+        body["journal"].update(profit="修改赚钱效应",revision=revision,groups=[
+            dict(group,stocks=[dict(code=stock["code"],name=name,identity=stock["identity"])])])
+        return submit(client,ds,body)
+    assert post(day,"另一个名字",1).status_code == 422
+    assert post(other_day,stock["name"]).status_code == 422
+    post(day,stock["name"],1).raise_for_status()
+    journal = overview(client,day)["note"]["journal"]
+    assert journal["profit"] == "修改赚钱效应" and journal["groups"][0]["stocks"] == [stock]
 
 
 def test_rank_requires_verified_unique_winner_except_retained_snapshot(client):

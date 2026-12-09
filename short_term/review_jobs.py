@@ -39,23 +39,28 @@ class ReviewJobs:
             return child.wait() == 0
 
     def due(self, clock):
-        from .review_points import VERSION
+        from .emotion_v2 import VERSION, KEYS
+        from .micro_close import verified_micro
+        from .emotion_inputs import ELASTIC_METHOD, RANK_METHOD
         path = self.root / "review.sqlite3"
         if not path.is_file():
             return []
         with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
             # Include older missed closes in chronological order on the next restart.
-            rows = db.execute("""SELECT t.day,s.body,v.day FROM sessions t LEFT JOIN scores s USING(day)
+            rows = db.execute("""SELECT t.day,s.body,v.day,json_extract(g.body,'$.rank_method'),e.body,json_extract(c.body,'$.today_yuan')
+                FROM sessions t LEFT JOIN scores s USING(day) LEFT JOIN capacity_closes c USING(day)
                 LEFT JOIN turnover_closes v USING(day)
+                LEFT JOIN top_gainers_closes g USING(day) LEFT JOIN elastic_20cm_closes e USING(day)
                 WHERE t.day BETWEEN date(?, '-10 days') AND ? ORDER BY t.day""",
                 (clock.date().isoformat(), clock.date().isoformat())).fetchall()
         dates = []
-        for day, body, turnover_day in rows:
+        for day, body, turnover_day, rank_method, elastic_body, capacity_amount in rows:
             if day == clock.date().isoformat() and clock.hour < 16:
                 continue
             score = json.loads(body or "{}")
-            if not turnover_day or score.get("version") != VERSION or any(
-                    len(score.get("subs", {}).get(k, [])) < 10 for k in ("ice","climax")):
+            elastic = json.loads(elastic_body or '{}')
+            if score.get("limit_gap") is None or rank_method != RANK_METHOD or elastic.get('elastic_method') != ELASTIC_METHOD or not elastic.get('strength_v2') or (not verified_micro(elastic.get('micro')) or elastic['micro'].get('code') != '803010') or capacity_amount is None or elastic.get('one_word') is None or not turnover_day or score.get("version") != VERSION or any(
+                    len(score.get("subs", {}).get(k, [])) < len(KEYS) for k in ("ice","climax")):
                 dates.append(day)
         return dates
 

@@ -316,14 +316,32 @@ def owner(request: Request):
         raise HTTPException(403, str(exc)) from exc
 
 
+def with_style_band(template):
+    from .emotion_v2 import STYLES
+    script = (ROOT/"emotion_band.js").read_text(encoding="utf-8").replace("__STYLE_NAMES__", json.dumps(list(STYLES)))
+    return template.replace("/* EMOTION_BAND_SCRIPT */", script).replace(
+        "/* EMOTION_BAND_STYLE */",(ROOT/"emotion_band.css").read_text(encoding="utf-8"))
+
+
+@router.get("/style-band")
+def style_band(request: Request, day: date):
+    from .point_preview import preview_v2
+    packet = preview_v2(request.app.state.data_dir, asof=day.isoformat(), recent=20)
+    return dict(styles=packet.get('styles',[]), rows=[
+        dict(day=r['day'],lamps=r['lamps'],tags=r['tags'],totals=r['totals'],old=r['old'],
+             missing=[sum(item[side] is None for item in r['items']) for side in (1,2)])
+        for r in packet['rows']])
+
+
 @router.get("/preview", response_class=HTMLResponse, include_in_schema=False)
-def mood_preview(request: Request, model: Literal["six", "points"] = "six"):
+def mood_preview(request: Request, model: Literal["six", "points", "v2"] = "six", day: date | None = None):
     snapshot = request.app.state.data_dir / "six-preview.json"
-    if model == "points":
-        from .point_preview import preview
-        rows = preview(request.app.state.data_dir)
+    if model in ("points","v2"):
+        from .point_preview import preview, preview_v2
+        root = request.app.state.data_dir
+        rows = preview_v2(root, include_day=day.isoformat() if day else None) if model=="v2" else preview(root)
         if not rows["rows"]:
-            raise HTTPException(404, "尚无正式十项收盘评分")
+            raise HTTPException(404, "所选区间尚无收盘评分记录")
         template = "point_preview.html"
     else:
         if not snapshot.is_file():
@@ -331,7 +349,7 @@ def mood_preview(request: Request, model: Literal["six", "points"] = "six"):
         rows = json.loads(snapshot.read_text(encoding="utf-8"))
         template = "mood_preview.html"
     payload = json.dumps(rows, allow_nan=False).replace("<", r"\u003c")
-    return (ROOT / template).read_text(encoding="utf-8").replace(
+    return with_style_band((ROOT / template).read_text(encoding="utf-8")).replace(
         "__MOOD_DATA__", payload
     )
 
@@ -339,7 +357,7 @@ def mood_preview(request: Request, model: Literal["six", "points"] = "six"):
 @router.get("", response_class=HTMLResponse)
 def page(request: Request, day: date | None = None):
     template = with_navigation(
-        (ROOT / "review.html").read_text(encoding="utf-8"), "review"
+        with_style_band((ROOT / "review.html").read_text(encoding="utf-8")), "review"
     )
     for slot, file in [
         ("REVIEW_STYLE", "review.css"),
@@ -402,7 +420,7 @@ def chart_page(
     store = request.app.state.short_term.review
     publication, model = public_chart_snapshot(store, day.isoformat() if day else None)
     asof = publication["day"]
-    template = with_appearance((ROOT / "review_chart.html").read_text(encoding="utf-8"))
+    template = with_style_band(with_appearance((ROOT / "review_chart.html").read_text(encoding="utf-8")))
     for slot, filename in (
         ("REVIEW_STYLE", "review.css"),
         ("REVIEW_CHARTS", "review_charts.js"),

@@ -5,19 +5,23 @@
   <meta name="review-public-version" content="__PUBLIC_VERSION__">
   <link rel="icon" href="data:,"><title>__TITLE__ · 短线观察台</title>
   <style>/* REVIEW_STYLE */</style>
+  <style>/* EMOTION_BAND_STYLE */</style>
 </head>
 <body>
-  <main class="full-chart">
+  <main class="full-chart" data-score-view>
     <header><div><a id="backReview" href="../review__ASOF__">‹ 返回复盘</a><h1>__TITLE__</h1></div>
       <div class="curve-tools"><!-- OBSERVATORY_APPEARANCE --><label>显示区间 <select id="chartRange"><option value="20">近 20 日</option><option value="60" selected>近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select></label></div>
     </header>
     <div id="largeCurve" class="chart" aria-label="__TITLE__"></div>
+    <div class="viewer-band" hidden><strong>五风格温度带</strong> <small id="bandPeriod" data-band-period></small>
+      <div id="heat" class="axis-band"><table aria-label="逐日风格温度与当日情绪标签"></table></div></div>
     <p id="chartSync" role="status"></p>
     <a href="#pointDetails">查看所选日明细 ↓</a>
     <div class="curve-by-day"><div id="pointDetails" aria-live="polite"></div><a id="visitPoint" href="../review__ASOF__">打开该日复盘</a></div>
   </main>
   <script id="chartLibrary" src="./assets/echarts-5.6.0.min.js"></script>
   <script type="application/json" id="curveModel">__MODEL__</script>
+  <script>/* EMOTION_BAND_SCRIPT */</script>
   <script>/* REVIEW_CHARTS */
     reviewCharts.drawPage(JSON.parse(document.getElementById('curveModel').textContent), '__KIND__');
     reviewCharts.watchPage();

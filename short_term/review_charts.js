@@ -148,13 +148,25 @@ const reviewCharts = (() => {
         return parts.join(' · ');
     }
 
+    function resonance(score) {
+        if (!score.lamps?.length) return '';
+        const count = side => score.lamps.filter(pair => pair[side] === 2).length;
+        return ['重冰 ' + count(0) + '/5', '重潮 ' + count(1) + '/5', ...(score.tags || [])].join(' · ');
+    }
+
+    function scoreReading(score, key) {
+        const partial = Number.isFinite(score[key]) && score.dimensions &&
+            (score.subs?.[key]?.length || 0) < score.dimensions.length;
+        return (partial ? '≥' : '') + num(score[key]);
+    }
+
     function scoreDetail(day, score) {
         const source = ({
             kline: '日 K 近似回补',
             pool: '涨跌停池'
         })[score.source] || marketLabel(score.source);
-        const head = '<strong>' + safe(day) + '</strong><p>冰点 ' + num(score.ice) + ' / ' + (score.max_score || 16) + '　高潮 ' + num(score.climax) + ' / ' + (score.max_score || 16) + '</p>';
-        return '<div class="curve-readout">' + head + '<small>' + safe([source, score.version].filter(Boolean).join(' · ') || '当日无日分记录') + '</small><div class="dim-pair">' + ['ice', 'climax'].map(k => {
+        const head = '<strong>' + safe(day) + '</strong><p>冰点 ' + scoreReading(score,'ice') + ' / ' + (score.max_score || 19) + '　高潮 ' + scoreReading(score,'climax') + ' / ' + (score.max_score || 19) + '</p>';
+        return '<div class="curve-readout">' + head + '<small>' + safe([source, score.version, resonance(score)].filter(Boolean).join(' · ') || '当日无日分记录') + '</small><div class="dim-pair">' + ['ice', 'climax'].map(k => {
             const subs = new Map((score.subs?.[k] || []).map(s => [s.key, s]));
             return '<div><h4>' + (k === 'ice' ? '冰点维度' : '高潮维度') + '　' + subs.size + '/' + (score.dimensions || dimensions[k]).length + '</h4><dl>' + (score.dimensions || dimensions[k]).map(([id, label]) => {
                 const item = subs.get(id);
@@ -174,21 +186,6 @@ const reviewCharts = (() => {
 
     function rankCaption(rank) {
         return rank ? [rank.name,marketLabel(rank.source || '区间榜'),rank.count ? num(rank.count) + ' 只' : ''].filter(Boolean).join(' · ') : '';
-    }
-
-    function scoreTip(row) {
-        const source = {kline:'日K近似回补', pool:'涨跌停池'}[row.source] || marketLabel(row.source);
-        const section = (key, title) => {
-            const items = row.subs?.[key] || [];
-            const have = new Set(items.map(item => item.key));
-            const missing = (row.dimensions || dimensions[key]).filter(([id]) => !have.has(id)).map(([, name]) => name);
-            return '<h4 class="' + key + '">' + title + '</h4>' + items.map(item =>
-                '<div>' + safe(item.name || dimensions[key].find(([id])=>id===item.key)?.[1] || item.key) + ' <b>' + num(item.score) + '</b>（' + safe(observations(item)) + '）</div>'
-            ).join('') + (missing.length ? '<small>缺项：' + safe(missing.join('、')) + '</small>' : '');
-        };
-        return '<div class="score-tip"><div>' + safe(row.day) + (source ? '（' + safe(source) + '）' : '') +
-            '</div><div>冰点 <b>' + num(row.ice) + '</b> · 高潮 <b>' + num(row.climax) + '</b></div>' +
-            section('ice','冰点维度') + section('climax','高潮维度') + '</div>';
     }
 
     function scoreLine(rows, key, color) {
@@ -338,7 +335,7 @@ const reviewCharts = (() => {
             backgroundColor: palette.background,
             textStyle: {color: palette.ink},
             grid: {
-                left: 37,
+                left: scores ? 86 : 37,
                 right: scores ? 28 : 55,
                 top: 47,
                 bottom: 49,
@@ -420,7 +417,7 @@ const reviewCharts = (() => {
                     color: palette.muted
                 }
             }],
-            tooltip: {
+            tooltip: scores ? {trigger:'axis', showContent:false} : {
                 trigger: 'axis',
                 triggerOn: 'mousemove|click',
                 confine: false,
@@ -435,13 +432,89 @@ const reviewCharts = (() => {
                 className: 'curve-tip',
                 formatter: ps => {
                     const row = rows[ps[0]?.dataIndex];
-                    if (!row) return '';
-                    if (!scores) return heightDetail(row);
-                    return scoreTip(row);
+                    return row ? heightDetail(row) : '';
                 }
             },
             series
         };
+    }
+
+    const bandViews = new WeakMap();
+    const bandPointers = new WeakMap();
+    function updateBandHover(chart) {
+        const band = bandViews.get(chart);
+        if (!band || band.inspected) return;
+        const point = bandPointers.get(chart);
+        const row = point && rowAt(chart,band.series,point.x,point.y);
+        highlightStyleDay(band.table,row?.day);
+        band.showReading(row);
+    }
+    function syncBand(chart, kind) {
+        const plot = chart.getDom(), view = plot.closest('[data-score-view]');
+        if (!view) return;
+        const wrapper = view.querySelector('.viewer-band');
+        if (wrapper) wrapper.hidden = !isScore(kind);
+        if (!isScore(kind)) return;
+        const band = view.querySelector('.axis-band'), table = band.querySelector('table');
+        const period = view.querySelector('[data-band-period]'), series = model.series;
+        if (!series.length) {
+            markBandScores(plot);
+            table.replaceChildren();
+            const reading = band.querySelector('.band-reading');
+            if (reading) reading.textContent = '';
+            period.textContent = '暂无收盘记录';
+            bandViews.delete(chart);
+            return;
+        }
+        // ECharts snaps percentage zoom bounds to actual trading-day categories.
+        const axis = chart.getModel().getComponent('xAxis').axis;
+        const [first,last] = axis.scale.getExtent(), width = axis.getBandWidth();
+        if (!Number.isFinite(width) || width <= 0 || !series[first] || !series[last]) return;
+        const offset = plot.getBoundingClientRect().left - band.getBoundingClientRect().left;
+        const center = index => chart.convertToPixel({xAxisIndex:0},index) + offset;
+        band.style.setProperty('--label-width', (center(first) - width / 2) + 'px');
+        band.style.setProperty('--end-space', Math.max(0,band.clientWidth - center(last) - width / 2) + 'px');
+        band.dataset.density = width < 12 ? 'strip' : width < 26 ? 'narrow' : width < 52 ? 'compact' : 'full';
+        const previous = bandViews.get(chart);
+        if (previous?.series === series && previous.first === first && previous.last === last) {
+            if (previous.inspected) previous.inspect(previous.inspected);
+            updateBandHover(chart);
+            return;
+        }
+        const rows = series.slice(first,last + 1);
+        const rangeText = rows[0].day + ' 至 ' + rows.at(-1).day + ' · ' + rows.length + ' 个交易日';
+        function showReading(row) {
+            const text = row ? row.day + '　冰点 ' + scoreReading(row,'ice') + ' · 高潮 ' + scoreReading(row,'climax') : rangeText;
+            if (period.textContent !== text) period.textContent = text;
+        }
+        const state = {series,first,last,table,inspect,showReading};
+        function inspect(row) {
+            state.inspected = row;
+            showReading(row);
+            if (!row) { markBandScores(plot); return; }
+            const y = value => chart.convertToPixel({yAxisIndex:0},value);
+            const rect = chart.getModel().getComponent('grid').coordinateSystem.getRect(), palette = colors();
+            const legend = chart.getModel().getComponent('legend');
+            const scores = ['ice','climax'].map((key,i) => {
+                const label = i ? '高潮' : '冰点';
+                const visible = legend.isSelected(label+'分') && Number.isFinite(row[key]);
+                return {label,value:scoreReading(row,key),y:visible ? y(row[key]) : null,color:palette[key]};
+            });
+            const index = first + rows.indexOf(row);
+            markBandScores(plot,row.day,chart.convertToPixel({xAxisIndex:0},index),rect.y,rect.y+rect.height,scores);
+        }
+        showReading(null);
+        renderStyleBand(table, officialBandStyles, rows, index => {
+            const row = rows[index];
+            if (plot.id === 'scorechart') run(() => load(row.day))();
+            else if (plot.id === 'largeCurve') selectPoint(kind,row);
+            else if (expanded?.chart === chart) {
+                expanded.followPoint = false;
+                updatePoint(expanded,row);
+            }
+        }, model.day, inspect);
+        bandViews.set(chart,state);
+        updateBandHover(chart);
     }
 
     function selectPoint(kind, row, remember=true) {
@@ -460,13 +533,30 @@ const reviewCharts = (() => {
         $('pointDetails').innerHTML = scoreDetail(row.day, row);
     }
 
-    function observeCurve(chart) {
+    function observeCurve(chart, getKind) {
         const plot = chart.getDom(), doc = plot.ownerDocument;
+        const move = event => {
+            if (!isScore(getKind()) || event.pointerType === 'touch') return;
+            const box = plot.getBoundingClientRect();
+            bandPointers.set(chart,{x:event.clientX-box.left,y:event.clientY-box.top});
+            updateBandHover(chart);
+        };
+        const leave = () => {
+            if (bandPointers.delete(chart)) updateBandHover(chart);
+        };
+        plot.addEventListener('pointermove',move);
+        plot.addEventListener('wheel',move,{passive:true});
+        plot.addEventListener('pointerleave',leave);
+        plot.addEventListener('pointercancel',leave);
         const resize = new doc.defaultView.ResizeObserver(() => {
-            if (!chart.isDisposed() && plot.clientWidth) chart.resize();
+            if (!chart.isDisposed() && plot.clientWidth) {
+                chart.resize();
+                syncBand(chart,getKind());
+            }
         });
         resize.observe(plot);
         const onScroll = event => {
+            if (event.target.contains?.(plot)) leave();
             const tip = tipsByPlot.get(plot);
             if (tip && event.target.contains?.(plot)) {
                 // ECharts keeps an enterable tip open while the pointer is inside it.
@@ -476,6 +566,10 @@ const reviewCharts = (() => {
         };
         doc.addEventListener('scroll',onScroll,{capture:true,passive:true});
         return () => {
+            plot.removeEventListener('pointermove',move);
+            plot.removeEventListener('wheel',move);
+            plot.removeEventListener('pointerleave',leave);
+            plot.removeEventListener('pointercancel',leave);
             resize.disconnect();
             doc.removeEventListener('scroll',onScroll,true);
         };
@@ -490,14 +584,19 @@ const reviewCharts = (() => {
                 renderer: 'canvas'
             });
             instances.set(host, chart);
-            observeCurve(chart);
-            if (host !== 'largeCurve') chart.on('datazoom', () => {
-                const other = instances.get(host === 'scorechart' ? 'heightchart' : 'scorechart');
-                const zoom = chart.getOption().dataZoom[0];
-                other?.dispatchAction({type:'dataZoom',start:zoom.start,end:zoom.end}, {silent:true});
+            observeCurve(chart, () => kind);
+            chart.on('datazoom', () => {
+                if (host !== 'largeCurve') {
+                    const other = instances.get(host === 'scorechart' ? 'heightchart' : 'scorechart');
+                    const zoom = chart.getOption().dataZoom[0];
+                    other?.dispatchAction({type:'dataZoom',start:zoom.start,end:zoom.end}, {silent:true});
+                    if (host === 'heightchart' && other) syncBand(other,'scorechart');
+                }
+                syncBand(chart,kind);
             });
         }
         renderOption(chart,option(kind, rows, range, host === 'largeCurve',element));
+        syncBand(chart,kind);
         if (host === 'largeCurve') {
             const zr = chart.getZr();
             if (chart._reviewClick) zr.off('click', chart._reviewClick);
@@ -561,6 +660,7 @@ const reviewCharts = (() => {
         const rows = model.series;
         view.root.querySelector('[data-curve-title]').textContent = isScore(view.kind) ? '冰点分 × 高潮分' : '市场高度';
         renderOption(view.chart,option(view.kind,rows,dateRange(range,rows),true,view.chart.getDom(),view.root));
+        syncBand(view.chart,view.kind);
         updatePoint(view, rows.find(r=>r.day===point) || rows.at(-1));
     }
 
@@ -571,7 +671,7 @@ const reviewCharts = (() => {
         const find = selector => view.root.querySelector(selector);
         const plot = find('[data-expanded-plot]');
         view.chart = lib.init(plot);
-        view.stopObserving = observeCurve(view.chart);
+        view.stopObserving = observeCurve(view.chart, () => view.kind);
         view.chart.getZr().on('click',e => {
             const row = rowAt(view.chart,model.series,e.offsetX,e.offsetY);
             if (row) {
@@ -588,7 +688,10 @@ const reviewCharts = (() => {
                 view.chart.dispatchAction({type:'dataZoom',startValue:Math.max(0,model.series.length - Number(range.value)),endValue:model.series.length-1});
             } finally { selectingRange=false; }
         };
-        view.chart.on('datazoom',()=>{ if(!selectingRange) range.value=''; });
+        view.chart.on('datazoom',()=>{
+            if(!selectingRange) range.value='';
+            syncBand(view.chart,view.kind);
+        });
         const close = find('[data-close]');
         close.onclick = () => view.pip ? view.pip.close() : $('curveDialog').close();
         const pin = find('[data-pin]');
@@ -859,5 +962,5 @@ const reviewCharts = (() => {
             paintExpanded(expanded,visibleDays(expanded.chart),expanded.point);
         }
     });
-    return {draw, drawPage, scoreDetail, watchPage};
+    return {draw, drawPage, scoreDetail, scoreReading, resonance, watchPage};
 })();

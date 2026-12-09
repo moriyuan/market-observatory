@@ -580,12 +580,7 @@ dialog.choice-dialog { width:min(390px,92vw); padding:20px; }
     color: var(--text);
 }
 .curve-card .numbers { min-height: 54px; }
-.charts { grid-template-columns: repeat(2,minmax(0,1fr)); }
-.score-tip { max-width: 360px; font: 13px/1.55 system-ui,sans-serif; overflow-wrap:anywhere; }
-.score-tip h4 { margin: 7px 0 2px; }
-.score-tip h4.ice { color:#4a7a9a; }
-.score-tip h4.climax { color:#a76b1d; }
-.score-tip b { font-variant-numeric:tabular-nums; }
+.charts { grid-template-columns: minmax(0,1fr); }
 .column-sort { color:inherit; font:inherit; background:transparent; border:0; padding:2px 4px; }
 .curve-plot { display:block; text-decoration:none; cursor:zoom-in; }
 .curve-link, .full-chart a { color:var(--mint); text-underline-offset:3px; }

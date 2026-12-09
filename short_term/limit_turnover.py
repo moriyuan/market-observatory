@@ -78,6 +78,15 @@ def totals(root):
         return dict(db.execute("SELECT day,total_yuan FROM daily"))
 
 
+def member_lists(root, start, end):
+    path = root / FILE
+    if not path.exists():
+        return {}
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        return {d:set(json.loads(m)) for d,m in db.execute(
+            "SELECT day,members FROM daily WHERE day BETWEEN ? AND ?",(start,end))}
+
+
 def catch_up(root, clock, stop):
     """Check recent weekday closes even if no intraday frames were recorded."""
     from .sources.base import SourceError

@@ -360,9 +360,11 @@ function paintMarket(keepTiers=false) {
         const covered = s.subs?.[k]?.length || 0;
         const values = data.series.slice(-60).filter(r => r[k] != null && r.version === s.version && r[k + '_n'] === covered).map(r => r[k]);
         const rank = values.length >= 2 ? '高于 ' + num(100 * values.filter(v => v < s[k]).length / values.length, '%') + ' · ' + values.length + ' 个可比日' : '可比样本不足';
-        return '<div class="score-reading">'+number((k === 'ice' ? '冰点' : '高潮') + ' / ' + max, num(s[k]), k === 'ice' ? 'blue' : 'warm') + '<small>' + covered + '/' + (s.dimensions?.length || (k === 'ice' ? 8 : 10)) + ' 维<br>' + safe(rank) + '</small></div>';
+        return '<div class="score-reading">'+number((k === 'ice' ? '冰点' : '高潮') + ' / ' + max, reviewCharts.scoreReading(s,k), k === 'ice' ? 'blue' : 'warm') + '<small>' + covered + '/' + (s.dimensions?.length || (k === 'ice' ? 8 : 10)) + ' 维<br>' + safe(rank) + '</small></div>';
     }
-    $('scores').innerHTML = scoreValue('ice', s.max_score || 16) + scoreValue('climax', s.max_score || 16);
+    $('scores').innerHTML = scoreValue('ice', s.max_score || 19) + scoreValue('climax', s.max_score || 19);
+    const micro = s.micro?.change == null ? '微盘涨幅待补' : [s.micro.source, s.micro.code, num(s.micro.change, '%')].filter(Boolean).join(' ');
+    $('scoreResonance').textContent = [reviewCharts.resonance(s), micro, '涨停数减自然涨停数 ' + (s.limit_gap ?? '缺'), '实际一字涨停数 ' + (s.one_word ?? '缺')].filter(Boolean).join(' · ');
     $('dims').innerHTML = reviewCharts.scoreDetail(data.day, s);
     const gainReading = (days, stock) => {
         const value = stock?.['return_' + days + 'd'];

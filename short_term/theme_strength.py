@@ -2,13 +2,15 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime
 import json
 import math
 from pathlib import Path
 import sqlite3
 import threading
 
-from .sources.kaipanla import _HIS, code_value, number, source_date
+from .clock import TZ
+from .sources.kaipanla import _HIS, _HQ, code_value, number, source_date
 from .ten_day_source import PreviewSource
 
 FILE = "theme-strength.sqlite3"
@@ -71,7 +73,11 @@ def backfill(root, start, end):
         try:
             if not hasattr(local,"source"):
                 local.source = PreviewSource()
-            result = local.source._post(_HIS,dict(c="StockLineData",a="GetInterviewsByDateZS",
+            now = datetime.now(TZ)
+            current = day == now.date().isoformat()
+            if current and now.strftime('%H:%M') < '15:10':
+                raise ValueError('等待今日收盘')
+            result = local.source._post(_HQ if current else _HIS,dict(c="StockLineData",a="GetInterviewsByDateZS",
                 DStart=window[0],DEnd=day,st=6000,Index=0,Order=1,ZSType=7,Type=1,
                 apiv="w47",VerSion="6.2.20.2"))
             for k,d in (("DStart",window[0]),("DEnd",day)):

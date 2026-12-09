@@ -1,6 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin"><link rel="icon" href="data:,"><title>收盘复盘 · 短线观察台</title><style>/* OBSERVATORY_NAV_CSS */
 /* REVIEW_STYLE */
-/* REVIEW_DESK */</style></head><body>
+/* REVIEW_DESK */
+/* EMOTION_BAND_STYLE */</style></head><body>
 <script>/* STOCK_POOL_SORT */</script>
 <header class="site"><!-- OBSERVATORY_NAV --><button id="workspace">私人复盘空间</button></header>
 <main>
@@ -32,8 +33,10 @@
   <button id="scope" type="button" title="打开当日涨停名单"></button>
 </div>
 <div class="charts">
-  <section class="curve-card"><header><h2>冰点分 × 高潮分</h2><a class="curve-link" href="/api/short-term/review/preview?model=points">新旧对照</a><a class="curve-link" data-enlarge="scorechart" target="_blank" rel="noopener" href="./review/chart?kind=emotion__DAY_QUERY__">新标签打开 ↗</a></header>
+  <section id="emotionPanel" class="curve-card" data-score-view><header><h2>冰点分 × 高潮分</h2><a class="curve-link" href="/api/short-term/review/preview?model=v2__DAY_QUERY__">评分明细与对照</a><a class="curve-link" href="/api/short-term/review/preview?model=points">16 分旧版</a><a class="curve-link" data-enlarge="scorechart" target="_blank" rel="noopener" href="./review/chart?kind=emotion__DAY_QUERY__">新标签打开 ↗</a></header>
     <div id="scores" class="numbers"></div><a class="curve-plot" aria-label="打开市场情绪大图" href="./review/chart?kind=emotion__DAY_QUERY__"><div id="scorechart" class="chart"></div></a>
+    <div class="band-heading"><h3 id="bandTitle">五风格温度带</h3><small id="bandPeriod" data-band-period></small><small id="scoreResonance"></small></div>
+    <div id="heat" class="axis-band" role="region" aria-labelledby="bandTitle"><table aria-label="逐日风格温度与当日情绪标签"></table></div>
     <details><summary>当日冰点与高潮分项</summary><div id="dims"></div></details></section>
   <section class="curve-card"><header><h2>市场高度</h2><a class="curve-link" data-enlarge="heightchart" target="_blank" rel="noopener" href="./review/chart?kind=height__DAY_QUERY__">新标签打开 ↗</a></header>
     <div id="heights" class="numbers"></div><a class="curve-plot" aria-label="打开市场高度大图" href="./review/chart?kind=height__DAY_QUERY__"><div id="heightchart" class="chart"></div></a><p id="leaders" class="foot"></p></section>
@@ -198,11 +201,13 @@
 </div></main>
 <dialog id="curveDialog" aria-label="放大复盘曲线"></dialog>
 <template id="curveViewer">
-<section class="curve-viewer">
+<section class="curve-viewer" data-score-view>
   <header><div><h2 data-curve-title></h2><span data-curve-date></span></div>
   <div class="curve-tools"><label>显示区间 <select data-curve-range><option value="">当前区间</option><option value="20">近 20 日</option><option value="60">近 60 日</option><option value="120">近 120 日</option><option value="250">近 250 日</option></select></label>
   <button type="button" data-pin hidden>置顶小窗</button><button type="button" data-close>关闭</button></div></header>
   <p data-curve-status role="status"></p><div class="expanded-plot" data-expanded-plot></div>
+  <div class="viewer-band" hidden><strong>五风格温度带</strong> <small data-band-period></small>
+    <div class="axis-band"><table aria-label="逐日风格温度与当日情绪标签"></table></div></div>
   <div data-curve-details aria-live="polite"></div>
 </section>
 </template>
@@ -234,6 +239,7 @@
   </form>
 </dialog>
 <script id="chartLibrary" src="./review/assets/echarts-5.6.0.min.js"></script>
+<script>/* EMOTION_BAND_SCRIPT */</script>
 <script>const writeToken='__TOKEN__';/* REVIEW_CHARTS */
 /* REVIEW_WORKBENCH */
 /* REVIEW_CYCLE */

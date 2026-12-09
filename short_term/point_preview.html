@@ -11,7 +11,7 @@ article{overflow:auto;background:white;border:1px solid #d6e2e7;border-radius:12
 table{width:100%;border-collapse:collapse;text-align:left;min-width:880px}th,td{padding:11px 16px;border-bottom:1px solid #deeaef}th{background:#f8fafb}td:first-child{white-space:nowrap;font-weight:bold}td:nth-child(2){width:24%;font-weight:600}td:nth-child(n+3){width:30%;font-size:14px}em{display:inline-block;min-width:44px;font-style:normal;font-weight:bold;color:#536b79}.cold{background:#e0f6ed;color:#09684e}.hot{background:#fff0ef;color:#ac262e}.missing{color:#866011;background:#fff5df}td[class] em{color:inherit}
 details{background:white;padding:12px 18px;border-radius:10px}summary{cursor:pointer}footer{margin:12px 0}
 @media(max-width:760px){main{padding:12px}section{padding:12px}td,th{padding:8px}nav{margin-bottom:12px}h1{margin-bottom:0}}
-tbody tr:last-child td:nth-child(2){white-space:pre-line;font-size:13px;min-width:290px}
+#items td:nth-child(2){white-space:pre-line}
 .history{background:white;border:1px solid #d6e2e7;border-radius:12px;padding:14px 18px;margin-bottom:14px}
 .history .line,#records{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .history select{margin-left:auto}.history button,.history select{font-size:13px;padding:4px 8px}
@@ -25,10 +25,11 @@ tbody tr:last-child td:nth-child(2){white-space:pre-line;font-size:13px;min-widt
 #legend b::before{content:"";display:inline-block;width:24px;vertical-align:middle;border-top:3px solid currentColor;margin-right:5px}
 #contrast{padding:7px 0 0;border-radius:0}#contrast button{margin:3px}
 #comparison{padding:7px 0;color:#304e68;display:block}#comparison[hidden]{display:none}
+/* EMOTION_BAND_STYLE */
 </style>
 <main>
 <header><b><strong>盘</strong> 短线观察台</b><div><a id="six">六维预览</a>　<a id="formal">当日复盘 ↗</a></div></header>
-<nav><h1>冰点与高潮 <small>十项规则 · 正式收盘分</small></h1><div><button id="prev">前一日</button> <select id="dates" aria-label="交易日"></select> <button id="next">后一日</button></div></nav>
+<nav><h1>冰点与高潮 <small>十项规则 · 16 分历史对照</small></h1><div><button id="prev">前一日</button> <select id="dates" aria-label="交易日"></select> <button id="next">后一日</button></div></nav>
 <div class="history">
 <div class="line"><strong>历史得分</strong><small id="period"></small>
 <select id="mode" aria-label="比较方式"><option value="percent">新旧对比 · 占理论满分</option><option value="raw">新旧对比 · 原始分数</option><option value="new">仅看新版</option></select>
@@ -37,10 +38,15 @@ tbody tr:last-child td:nth-child(2){white-space:pre-line;font-size:13px;min-widt
 <small>点击查看明细　<span class="key">◆ 新版缺项日按已知分连线，实际得分可能更高。</span></small>
 <small id="comparison">新版各满分 <span class="new-max"></span> 分，旧版冰点 24 分、高潮 29 分。旧版按存档作图，缺项未补算，高潮有 5 分未启用或缺数据。比例只用于比较走势。</small>
 <div id="plot"><svg id="curve" role="img" aria-label="上图冰点分，下图高潮分。可用上方交易日选择器查看明细。"></svg><div id="tip" hidden></div></div>
+<div id="heat" role="region" tabindex="0" aria-label="五风格温度带" hidden><strong>五风格温度带</strong> <small>截至所选日的最近 20 个交易日</small><table aria-label="五风格近二十日状态"></table></div>
 <div id="records"></div>
+<details id="calibration" hidden><summary>题材与 20cm 触发天数</summary>
+<table><thead><tr><th>口径</th><th>有效交易日</th><th>冰点得分日</th><th>高潮得分日</th></tr></thead>
+<tbody></tbody></table><small></small></details>
 <details id="contrast"><summary>查看全期新旧差异最大的日期</summary><small>仅选新版十项齐全且有旧分的日期。差值为新版占满分比例减去旧版占满分比例。</small><div id="gaps"></div></details>
 </div>
 <section aria-live="polite"><strong id="selectedDay"></strong><div>冰点 <b id="ice"></b> / <span class="new-max"></span></div><div>高潮 <b id="hot"></b> / <span class="new-max"></span></div><div id="status"></div><div id="old"></div></section>
+<div id="lights" hidden></div>
 <article><table><thead><tr><th>维度</th><th>当日读数</th><th>冰点得分与门槛</th><th>高潮得分与门槛</th></tr></thead><tbody id="items"></tbody></table></article>
 <details><summary>计算口径与缺项处理</summary>
 <p>新版涨跌停家数和前 5 日均值均剔除 ST、*ST，按开盘啦各交易日的分类统计。缺少非 ST 数据时不使用含 ST 总数代替。封板率、涨停成交额、其他分项和历史旧分保留原口径。</p>
@@ -54,17 +60,50 @@ tbody tr:last-child td:nth-child(2){white-space:pre-line;font-size:13px;min-widt
 <script type="application/json" id="data">__MOOD_DATA__</script>
 <script>
 const el=id=>document.getElementById(id);
-const {rows,rules}=JSON.parse(el('data').textContent);
+const {rows,rules,version,styles}=JSON.parse(el('data').textContent);
+const calibrated=version==='emotion-19-v2';
+const v2=calibrated || version==='emotion-21-v2';
+const newMax=calibrated?19:v2?21:16;
+if(v2){
+ document.querySelector('h1 small').textContent=rules.length+' 项收盘规则';
+ el('comparison').textContent='本版满分 '+newMax+' 分，旧模型满分 16 分。可切换原始分数或占满分比例。';
+ el('contrast').querySelector('small').textContent='仅比较新旧两侧分项均完整的日期。差值为两版得分占各自满分比例之差。';
+ const notes=document.querySelector('main > details');
+ notes.querySelectorAll('p')[1].textContent='双侧各 '+newMax+' 分。缺失项单独标记，已知得分为下限。五风格灯和定性徽章独立展示。';
+ if(calibrated){
+ notes.querySelectorAll('p')[0].textContent='涨跌停家数和前五日跌停均值按当日非 ST 口径计算。';
+ notes.querySelectorAll('p')[3].textContent='涨停成交额除以当日全 A 成交额。相对门槛使用前五个交易日各自占比的算术平均。';
+ notes.querySelectorAll('p')[4].textContent='十日强度前三题材需全部同向，平均涨跌幅的绝对值超过 1.8% 得 1 分，超过 3% 得 2 分。';
+ notes.querySelectorAll('p')[5].textContent='高位抱团合并昨日风向标与昨日十日、二十日涨幅前二十名单。连板风格取昨强晋级。五种风格各对应一个维度，2 分亮正式灯，1 分亮浅灯。连续冰点或高潮以 8 分为门槛。';
+ } else {
+   notes.querySelectorAll('p')[4].textContent='前三题材分别越过同向门槛才计分。';
+   notes.querySelectorAll('p')[5].textContent='连板风格合计风向标与昨强表现。连续冰点或高潮以 9 分为门槛。';
+ }
+ const calibration=el('calibration');
+ calibration.hidden=false;
+ const valid=pair=>pair?.length===2 && pair.every(Number.isFinite);
+ const themes=rows.filter(r=>valid(r.old_theme) && valid(r.items[9].slice(1)));
+ function frequency(label,pairs){
+   const line=calibration.querySelector('tbody').insertRow();
+   for(const value of [label,pairs.length,...[0,1].map(i=>pairs.filter(pair=>pair[i]>0).length)]){
+     line.insertCell().textContent=value;
+   }
+ }
+ frequency('前三题材 · 旧版均值',themes.map(r=>r.old_theme));
+ frequency(calibrated?'前三题材 · 同向且均值过线':'前三题材 · 逐一过线',themes.map(r=>r.items[9].slice(1)));
+ frequency('20cm 弹性',rows.map(r=>r.items.at(-1).slice(1)).filter(valid));
+ const changed=themes.filter(r=>r.old_theme.some((v,i)=>v!==r.items[9][i+1])).length;
+ calibration.querySelector('small').textContent='题材两种口径使用同一批交易日，其中 '+changed+' 天得分发生变化。';
+}
 const last=rows.length-1;
 const totals=rows.map(({items})=>[1,2].map(k=>({
-  score:items.reduce((s,row)=>s+(row[k]??0),0),
+  score:items.some(row=>row[k]!==null)?items.reduce((s,row)=>s+(row[k]??0),0):null,
   missing:items.filter(row=>row[k]===null).length
 })));
 const complete=rows.map((_,i)=>i).filter(i=>totals[i].every(t=>!t.missing));
 const directions=['冰点','高潮'];
-const newMax=16;
 document.querySelectorAll('.new-max').forEach(node=>node.textContent=newMax);
-const oldMax=[24,29],oldColor='#425cb2';
+const oldMax=v2?[16,16]:[24,29],oldColor='#425cb2';
 const gap=(i,k)=>100*(totals[i][k].score/newMax-rows[i].old[k]/oldMax[k]);
 const params=new URLSearchParams(location.search);
 if(['percent','raw','new'].includes(params.get('compare'))) el('mode').value=params.get('compare');
@@ -74,7 +113,7 @@ const coverage=document.createElement('small');
 coverage.textContent='新版全期 '+rows.length+' 天 · '+complete.length+' 个完整日中的最高分';
 records.append(coverage);
 directions.forEach((label,k)=>{
- const ranked=complete.filter(i=>Number.isFinite(rows[i].old[k])).sort((a,b)=>gap(a,k)-gap(b,k));
+ const ranked=complete.filter(i=>Number.isFinite(rows[i].old[k])&&(!v2||rows[i].old_coverage.every(n=>n===10))).sort((a,b)=>gap(a,k)-gap(b,k));
  if(ranked.length) for(const i of new Set([ranked[0],ranked[ranked.length-1]])){
    const b=document.createElement('button'),v=gap(i,k);
    b.textContent=label+' '+rows[i].day+' · '+(v>0?'+':'')+v.toFixed(1)+' 个百分点';
@@ -92,34 +131,119 @@ directions.forEach((label,k)=>{
  }
 });
 let selected=last,start=0;
-function chart(){
+const archiveRows=rows, archiveTotals=totals;
+let plottedBand, inspectPreviewPoint, inspectedDay;
+/* EMOTION_BAND_SCRIPT */
+function styleSummary(row){
+ const count=(k,level)=>row.lamps.filter(pair=>pair[k]===level).length;
+ return '重冰 '+count(0,2)+'/5 · 重潮 '+count(1,2)+'/5 · 偏冰 '+count(0,1)+' · 偏潮 '+count(1,1)+(row.lamps.some(pair=>pair.includes(null))?'（部分缺项）':'')+
+        (row.tags.length?'　'+row.tags.join(' · '):'')+(row.drain_pending?' · 大票抽血小票待核验微盘跌幅':'');
+}
+let precedingBand, selectedBand = [], displayedBand, hoverIndex = null;
+function previewBandHover(i) {
+ hoverIndex=i;
+ const table=el('heat').querySelector('table'),day=rows[i]?.day;
+ let windowRows=selectedBand;
+ if(day && !selectedBand.some(r=>r.day===day)){
+   if(displayedBand?.some(r=>r.day===day)) windowRows=displayedBand;
+   else {
+     const first=Math.floor(i/20)*20;
+     windowRows=rows.slice(first,first+20);
+   }
+ }
+ if(windowRows!==displayedBand){
+   displayedBand=windowRows;
+   renderStyleBand(table,styles,windowRows,j=>{
+     const date=windowRows[j].day,index=rows.findIndex(r=>r.day===date);
+     if(index>=0) draw(index);
+     else location.assign('?model=v2&day='+date);
+   },rows[selected].day, row=>{
+     inspectedDay=row?.day;
+     if(!row){
+       markBandScores(el('plot'));
+       if(plottedBand) chart();
+     }else if(!inspectPreviewPoint(row.day)){
+       chart(windowRows);
+       inspectPreviewPoint(row.day);
+     }
+   });
+   el('heat').querySelector('small').textContent=windowRows===selectedBand
+     ? '截至所选日的最近 20 个交易日'
+     : windowRows[0].day+' 至 '+windowRows.at(-1).day;
+ }
+ highlightStyleDay(table,day);
+ // Reveal an off-screen date on narrow screens without scrolling the page.
+ if(day && table.parentElement.clientWidth<table.scrollWidth){
+   const cell=table.tHead?.querySelector('.band-hover');
+   if(cell){
+     const box=cell.getBoundingClientRect(),scroller=table.parentElement,frame=scroller.getBoundingClientRect();
+     const left=frame.left+table.tHead.rows[0].cells[0].offsetWidth;
+     if(box.left<left) scroller.scrollLeft+=box.left-left;
+     else if(box.right>frame.right) scroller.scrollLeft+=box.right-frame.right;
+   }
+ }
+}
+async function renderStyles(i){
+ precedingBand?.abort();
+ el('heat').hidden=el('lights').hidden=false;
+ const row=rows[i],ratio=v=>v==null?'缺':v.toFixed(2)+' 倍';
+ const micro=row.micro?.change==null?'缺':row.micro.change.toFixed(2)+'%（'+[row.micro.source,row.micro.code].filter(Boolean).join(' ')+'）';
+ el('lights').textContent=styleSummary(row)+'　 两市量比 '+ratio(row.volume_ratio)+' · 昨日前二十今日成交额相对前五日 '+ratio(row.capacity_ratio)+' · 微盘 '+micro+' · 涨停数减自然涨停数 '+(row.limit_gap??'缺')+' · 实际一字涨停数 '+(row.one_word??'缺');
+ const start=Math.max(0,i-19);
+ selectedBand=rows.slice(start,i+1);
+ previewBandHover(null);
+ if(i>=19) return;
+ const request=precedingBand=new AbortController();
+ try{
+   const response=await fetch('style-band?day='+row.day,{signal:request.signal});
+   if(!response.ok) return;
+   const band=await response.json();
+   if(request.signal.aborted || !band.rows.length) return;
+   selectedBand=band.rows;
+   previewBandHover(hoverIndex);
+ }catch(error){
+   if(!request.signal.aborted) el('heat').querySelector('small').textContent='已显示当前对照区间内可用的交易日';
+ }
+}
+function chart(bandWindow=null){
+ plottedBand=bandWindow;
+ const rows=bandWindow || archiveRows;
+ const totals=bandWindow ? rows.map(r=>{
+   const i=archiveRows.findIndex(a=>a.day===r.day);
+   return i>=0 ? archiveTotals[i] : r.totals.map((score,k)=>({score,missing:r.missing[k]}));
+ }) : archiveTotals;
+ const chosen=bandWindow ? rows.findIndex(r=>r.day===archiveRows[selected].day) : selected;
  const svg=el('curve'),tip=el('tip');
  const mode=el('mode').value,compare=mode!=='new',percent=mode==='percent';
  el('oldLegend').hidden=el('contrast').hidden=el('comparison').hidden=!compare;
- const n=Math.min(Number(el('window').value)||rows.length,rows.length);
- start=Math.max(0,Math.min(start,selected,rows.length-n));
- if(selected>=start+n) start=selected-n+1;
- const end=start+n-1;
- el('period').textContent=rows[start].day+' 至 '+rows[end].day+' · '+n+' 天';
+ const n=bandWindow ? rows.length : Math.min(Number(el('window').value)||rows.length,rows.length);
+ if(!bandWindow){
+   start=Math.max(0,Math.min(start,selected,rows.length-n));
+   if(selected>=start+n) start=selected-n+1;
+ }
+ const first=bandWindow ? 0 : start,end=first+n-1;
+ el('period').textContent=rows[first].day+' 至 '+rows[end].day+' · '+n+' 天';
  const w=svg.clientWidth,left=48,right=w-12,step=(right-left)/Math.max(n-1,1);
- const x=i=>left+(i-start)*step;
- const limit=percent?100:compare?30:newMax;
+ const x=i=>left+(i-first)*step;
+ const limit=percent?100:compare?Math.max(newMax,...oldMax):newMax;
  const axis=(k,v)=>141+154*k-116*v/limit;
  const y=(k,v,base=newMax)=>axis(k,percent?100*v/base:v);
  const ink='#486478',colors=['#087755','#c03545'];
  const line=(x1,y1,x2,y2,color)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}"/>`;
  const label=(x,y,value,color,anchor='start')=>`<text x="${x}" y="${y}" fill="${color}" font-size="12" text-anchor="${anchor}">${value}</text>`;
- let marks=line(x(selected),19,x(selected),299,'#62869c');
+ let marks=chosen>=0 ? line(x(chosen),19,x(chosen),299,'#62869c') : '';
  for(let k=0;k<2;k++){
    marks+=label(0,15+k*154,directions[k]+'分',colors[k]);
    for(const v of [0,limit/2,limit]){
      marks+=line(left,axis(k,v),right,axis(k,v),'#dae5ec')+label(left-6,axis(k,v)+4,v+(percent?'%':''),ink,'end');
    }
    let path='',partial='',dots='';
-   for(let j=start;j<=end;j++){
+   for(let j=first;j<=end;j++){
      const {score,missing}=totals[j][k],px=x(j),py=y(k,score);
-     path+=(j===start?'M':'L')+px+' '+py;
-     if(j>start && (missing || totals[j-1][k].missing)){
+     if(score===null) continue;
+     const connected=j>first&&totals[j-1][k].score!==null;
+     path+=(connected?'L':'M')+px+' '+py;
+     if(connected && (missing || totals[j-1][k].missing)){
        partial+=`M${x(j-1)} ${y(k,totals[j-1][k].score)}L${px} ${py}`;
      }
      if(missing){
@@ -129,15 +253,15 @@ function chart(){
        dots+=`<circle cx="${px}" cy="${py}" r="2.3" fill="${colors[k]}"/>`;
      }
    }
-   marks+=`<path d="${path}L${x(end)} ${y(k,0)}L${left} ${y(k,0)}Z" fill="${colors[k]}" fill-opacity=".10"/>`;
+   if(!totals.slice(first,end+1).some(pair=>pair[k].score===null)) marks+=`<path d="${path}L${x(end)} ${y(k,0)}L${left} ${y(k,0)}Z" fill="${colors[k]}" fill-opacity=".10"/>`;
    if(compare){
      let prior='',connected=false;
-     for(let j=start;j<=end;j++){
+     for(let j=first;j<=end;j++){
        const value=rows[j].old[k];
        if(!Number.isFinite(value)){connected=false;continue;}
        const px=x(j),py=y(k,value,oldMax[k]);
        prior+=(connected?'L':'M')+px+' '+py;
-       if(j===selected||!connected) dots+=`<circle cx="${px}" cy="${py}" r="${j===selected?4:1.5}" fill="${oldColor}"/>`;
+       if(j===chosen||!connected) dots+=`<circle cx="${px}" cy="${py}" r="${j===chosen?4:1.5}" fill="${oldColor}"/>`;
        connected=true;
      }
      marks+=`<path class="old-line" d="${prior}" stroke="${oldColor}" stroke-width="1.6" fill="none" stroke-linejoin="round"/>`;
@@ -145,35 +269,51 @@ function chart(){
    // Tint the dashes over a continuous stroke so even steep partial segments remain traceable.
    marks+=`<path class="score-line" d="${path}" stroke="${colors[k]}" stroke-width="2" fill="none" stroke-linejoin="round"/>`;
    marks+=`<path class="partial-line" d="${partial}" stroke="white" stroke-opacity=".48" stroke-dasharray="3 5" stroke-width="2" fill="none"/>`+dots;
-   marks+=`<circle cx="${x(selected)}" cy="${y(k,totals[selected][k].score)}" r="5" fill="none" stroke="#173246" stroke-width="2"/>`;
+   if(chosen>=0 && totals[chosen][k].score!==null) marks+=`<circle cx="${x(chosen)}" cy="${y(k,totals[chosen][k].score)}" r="5" fill="none" stroke="#173246" stroke-width="2"/>`;
  }
  const ticks=Math.min(n-1,Math.max(1,Math.floor((right-left)/125)));
  for(let j=0;j<=ticks;j++){
-   const i=start+Math.round(j*(n-1)/(ticks||1));
+   const i=first+Math.round(j*(n-1)/(ticks||1));
    marks+=label(x(i),320,rows[i].day,ink,j===0?'start':j===ticks?'end':'middle');
  }
  svg.innerHTML=marks+'<line id="cursor" y1="19" y2="299" stroke="#678497" stroke-dasharray="4 3" visibility="hidden"/>';
  tip.hidden=true;
+ inspectPreviewPoint=day=>{
+   const i=rows.findIndex(r=>r.day===day);
+   if(i<first || i>end) return false;
+   const scores=totals[i].map(({score,missing},k)=>({
+     label:directions[k],value:score===null?'缺':(missing?'≥':'')+score,
+     color:colors[k],y:score===null?null:y(k,score)
+   }));
+   markBandScores(el('plot'),day,x(i),19,299,scores);
+   return true;
+ };
+ if(inspectedDay) inspectPreviewPoint(inspectedDay);
+ if(bandWindow) return;
+ if(v2 && hoverIndex!==null) previewBandHover(null);
  const index=e=>Math.max(start,Math.min(end,start+Math.round((e.clientX-svg.getBoundingClientRect().left-left)/step)));
  svg.onclick=e=>draw(index(e));
  svg.onpointermove=e=>{
    const i=index(e),px=x(i),cursor=el('cursor');
+   if(v2 && i!==hoverIndex) previewBandHover(i);
    cursor.setAttribute('x1',px);
    cursor.setAttribute('x2',px);
    cursor.setAttribute('visibility','visible');
    const value=(v,base)=>v==null?'缺':v+' 分'+(percent?' ('+(100*v/base).toFixed(1)+'%)':'');
    tip.textContent=[rows[i].day,...totals[i].map((t,k)=>directions[k]+' 新'+(t.missing?' ≥ ':' ')+value(t.score,newMax)+(compare?' / 旧 '+value(rows[i].old[k],oldMax[k]):'')+(t.missing?' · 新缺 '+t.missing+' 项':''))].join('\n');
+   if(v2) tip.textContent+='\n'+styleSummary(rows[i]);
    tip.hidden=false;
    tip.style.left=Math.max(0,px+12+tip.offsetWidth>w?px-tip.offsetWidth-12:px+12)+'px';
  };
  svg.onpointerleave=()=>{
+   if(v2) previewBandHover(null);
    tip.hidden=true;
    el('cursor').setAttribute('visibility','hidden');
  };
 }
 el('window').onchange=()=>{start=0;draw(selected)};
 el('mode').onchange=()=>draw(selected);
-new ResizeObserver(chart).observe(el('plot'));
+new ResizeObserver(()=>chart(plottedBand)).observe(el('plot'));
 for(let i=last;i>=0;i--) el('dates').add(new Option(rows[i].day,i));
 function draw(i){
  const {day,items,old}=rows[i];
@@ -182,7 +322,8 @@ function draw(i){
  records.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.index)===i));
  chart();
  el('dates').value=i;
- history.replaceState(null,'','?model=points&day='+day+'&compare='+el('mode').value+'&span='+el('window').value);
+ if(v2) renderStyles(i);
+ history.replaceState(null,'','?model='+(v2?'v2':'points')+'&day='+day+'&compare='+el('mode').value+'&span='+el('window').value);
  el('formal').href='/api/short-term/review?day='+day;
  el('six').href='?day='+day;
  el('prev').disabled=i===0;
@@ -204,12 +345,12 @@ function draw(i){
      cell.append(label,rules[j][k+1]);
    });
  });
- el('ice').textContent=totals[i][0].score;
- el('hot').textContent=totals[i][1].score;
- el('status').textContent=missing?missing+' 项不完整 · 仅显示已知分':'十项齐全';
- el('old').textContent='历史旧分　冰点 '+(old[0]??'—')+' / 24 · 高潮 '+(old[1]??'—')+' / 29';
+ el('ice').textContent=totals[i][0].score??'缺';
+ el('hot').textContent=totals[i][1].score??'缺';
+ el('status').textContent=missing?missing+' 项不完整 · 仅显示已知分':rules.length+' 项齐全';
+ el('old').textContent='旧版　冰点 '+(old[0]??'—')+' / '+oldMax[0]+' · 高潮 '+(old[1]??'—')+' / '+oldMax[1]+(v2&&rows[i].old_coverage.some(n=>n<10)?'（旧版也有缺项）':'');
 }
-el('range').textContent=rows[0].day+' 至 '+rows[last].day+' · '+rows.length+' 个交易日 · 新分与正式复盘同步';
+el('range').textContent=rows[0].day+' 至 '+rows[last].day+' · '+rows.length+' 个交易日 · '+(v2?'本版满分 '+newMax+' 分':'16 分旧模型历史对照');
 el('dates').onchange=e=>draw(Number(e.target.value));
 const i=rows.findIndex(d=>d.day===new URLSearchParams(location.search).get('day'));
 draw(i<0?last:i);

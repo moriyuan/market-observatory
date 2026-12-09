@@ -297,6 +297,7 @@ def chart_series(db, day):
                 max_score=score.get("max_score"),
                 dimensions=score.get("dimensions"),
                 source=score.get("source"),
+                lamps=score.get("lamps"), tags=score.get("tags",[]),
                 subs=score.get("subs", {}),
                 missing_reasons=score.get("missing_reasons", {}),
                 ice_n=len(score.get("subs", {}).get("ice", [])),

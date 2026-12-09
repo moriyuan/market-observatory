@@ -93,10 +93,15 @@ class ReviewStore:
                 CREATE TABLE IF NOT EXISTS kpl_node_returns(
                     start TEXT,day TEXT,body TEXT NOT NULL,PRIMARY KEY(start,day));
                 CREATE TABLE IF NOT EXISTS scores(day TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS score_basis_closes(day TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS scores_21_archive(day TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS scores_v1(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS legacy_scores(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS turnover_closes(day TEXT PRIMARY KEY, market_yuan INTEGER NOT NULL,
                     top10_yuan INTEGER NOT NULL, stock_count INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS capacity_closes(day TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS top_gainers_closes(day TEXT PRIMARY KEY,body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS elastic_20cm_closes(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS heights(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS cycle_summaries(day TEXT PRIMARY KEY,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS review_indices(day TEXT, symbol TEXT, close REAL NOT NULL,
@@ -130,8 +135,28 @@ class ReviewStore:
             db.execute(
                 "INSERT OR IGNORE INTO sync_state VALUES('public_epoch',lower(hex(randomblob(16))))"
             )
+            if 'hs_yuan' not in {r[1] for r in db.execute('PRAGMA table_info(turnover_closes)')}:
+                db.execute('ALTER TABLE turnover_closes ADD COLUMN hs_yuan INTEGER')
+                db.execute('''UPDATE turnover_closes SET hs_yuan=(
+                    SELECT json_extract(e.body,'$.hs_yuan') FROM elastic_20cm_closes e
+                    WHERE e.day=turnover_closes.day)''')
+            old_trigger = db.execute("SELECT sql FROM sqlite_master WHERE name='pending_hs_turnover_update'").fetchone()
+            if old_trigger and 'INSERT OR IGNORE' in old_trigger[0]:
+                db.execute('DROP TRIGGER pending_hs_turnover_update')
+            db.execute('''CREATE TRIGGER IF NOT EXISTS pending_hs_turnover_update
+                AFTER UPDATE OF hs_yuan ON turnover_closes WHEN NEW.hs_yuan IS NOT OLD.hs_yuan BEGIN
+                INSERT INTO score_pending(day) SELECT NEW.day
+                WHERE NOT EXISTS (SELECT 1 FROM score_pending WHERE day=NEW.day); END''')
             # API workers and the separate post-close collector observe the same
             # revision. Rollbacks also roll back the corresponding revision.
+            for table, field in (("score_basis_closes","body"), ("capacity_closes","body"), ("top_gainers_closes","body"),
+                                 ("elastic_20cm_closes","body"), ("turnover_closes","market_yuan")):
+                for event, day, condition in (("INSERT","NEW.day",""),("DELETE","OLD.day",""),
+                                              ("UPDATE","NEW.day",f"WHEN NEW.{field} IS NOT OLD.{field}")):
+                    db.execute(f"""CREATE TRIGGER IF NOT EXISTS pending_{table}_{event}
+                        AFTER {event} ON {table} {condition} BEGIN
+                        INSERT INTO score_pending(day) SELECT {day}
+                        WHERE NOT EXISTS (SELECT 1 FROM score_pending WHERE day={day}); END""")
             for table, fields in {
                 "facts": ("body",),
                 "universe": ("body",),
@@ -185,21 +210,19 @@ class ReviewStore:
 
     @staticmethod
     def get(db, table, day, default=None):
-        if table not in ("facts", "universe", "scores", "heights", "legacy_scores"):
+        if table not in ("facts", "universe", "scores", "scores_v1", "heights", "legacy_scores"):
             raise ValueError(table)
         row = db.execute(f"SELECT body FROM {table} WHERE day=?", (day,)).fetchone()
         return json.loads(row[0]) if row else default
 
     @staticmethod
     def put(db, table, day, obj):
-        if table not in ("facts", "universe", "scores", "heights", "legacy_scores"):
+        if table not in ("facts", "universe", "scores", "scores_v1", "heights", "legacy_scores"):
             raise ValueError(table)
         valid_day(day)
         if table == "legacy_scores":
-            from .review_points import VERSION
-            if db.execute("""SELECT 1 FROM legacy_scores l JOIN scores s USING(day)
-                    WHERE l.day=? AND json_extract(s.body,'$.version')=?""",
-                    (day, VERSION)).fetchone():
+            if db.execute("""SELECT 1 FROM legacy_scores l JOIN scores_v1 s USING(day)
+                    WHERE l.day=?""",(day,)).fetchone():
                 return  # Keep the historical comparison stable after migration.
         if table == "facts":
             snapshot = packed({k: obj.get(k) for k in ("complete", "source", "stocks")})

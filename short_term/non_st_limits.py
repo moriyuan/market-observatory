@@ -2,12 +2,14 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 import sqlite3
 import threading
 
 from .sources.base import SourceError
-from .sources.kaipanla import _HIS, source_date
+from .clock import TZ
+from .sources.kaipanla import _HIS, _HQ, source_date
 from .ten_day_source import PreviewSource
 
 FILE = "non-st-limits.sqlite3"
@@ -48,8 +50,14 @@ def backfill(root, start, end):
         if not hasattr(local, "source"):
             local.source = PreviewSource()
         try:
-            packet = local.source._post(_HIS, dict(c="HisHomeDingPan", a="HisZhangFuDetail",
+            current = day == datetime.now(TZ).date().isoformat()
+            packet = local.source._post(_HQ if current else _HIS, dict(
+                c="HomeDingPan" if current else "HisHomeDingPan", a="ZhangFuDetail" if current else "HisZhangFuDetail",
                 Date=day, Day=day, apiv="w47", VerSion="6.2.20.2"))
+            if current:
+                stamp = datetime.fromtimestamp(int(packet["time"]), TZ)
+                if stamp.date().isoformat()!=day or stamp.hour<15:
+                    raise ValueError("未取得同日收盘时间戳")
             return [day, *parse(packet, day)]
         except (SourceError, KeyError, TypeError, ValueError, OSError) as exc:
             print(day, str(exc)[:120], flush=True)

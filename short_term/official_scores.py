@@ -1,10 +1,10 @@
-"""Materialize the official ten-dimension close scores from dated observations."""
+"""Materialize the official close scores and their 16-point comparison from dated observations."""
 import argparse
 import json
 from pathlib import Path
 from statistics import mean
 
-from . import limit_turnover, non_st_limits, theme_strength
+from . import emotion_v2, limit_turnover, non_st_limits, theme_strength
 from .review_points import KEYS, MAX_SCORE, RULES, VERSION, points
 from .review_store import ReviewStore, packed
 from .sources.kaipanla import _HIS, code_value, number, source_date
@@ -39,10 +39,64 @@ def save_market_turnover(store, day, quotes):
     highest = sorted(map(int, amounts), reverse=True)
     if highest[9] <= 0:
         raise ValueError("当日成交额前十不足十只")
+    hs_yuan = sum(int(amount) for code,(amount,_) in quotes.items() if code.startswith(("60","68","00","30")))
     with store.connect() as db:
-        db.execute("""INSERT INTO turnover_closes VALUES(?,?,?,?) ON CONFLICT(day) DO UPDATE SET
-            market_yuan=excluded.market_yuan,top10_yuan=excluded.top10_yuan,stock_count=excluded.stock_count""",
-            (day, sum(highest), sum(highest[:10]), len(highest)))
+        db.execute("""INSERT INTO turnover_closes(day,market_yuan,top10_yuan,stock_count,hs_yuan)
+            VALUES(?,?,?,?,?) ON CONFLICT(day) DO UPDATE SET
+            market_yuan=excluded.market_yuan,top10_yuan=excluded.top10_yuan,stock_count=excluded.stock_count,hs_yuan=excluded.hs_yuan""",
+            (day, sum(highest), sum(highest[:10]), len(highest), hs_yuan))
+
+
+def score_basis(previous, prior_boards, current_codes, quotes, total, natural):
+    """Use provider-marked board heights and keep both RiseFallAnalysis counts."""
+    if not (type(total) is int and type(natural) is int and 0 <= natural <= total):
+        raise ValueError("涨停数与自然涨停数未核齐")
+    boards = prior_boards or {}
+
+    def average(level, minimum):
+        changes = [quotes[code][1] for code, height in boards.items()
+                   if (height or 0) >= level and code in quotes
+                   and quotes[code][0] > 0 and quotes[code][1] is not None]
+        return mean(changes) if len(changes) >= minimum else None
+
+    ladder = {code for code, height in boards.items() if (height or 0) >= 2}
+    promotion = None
+    if len(ladder) >= 3 and current_codes is not None:
+        promotion = 100 * len(ladder & current_codes) / len(ladder)
+    return dict(previous=previous, y1=average(1, 5), y2=average(2, 3), promotion=promotion,
+                limit_up=total, natural_limit_up=natural)
+
+
+def collect_score_basis(store, source, day, prev, quotes):
+    def board_levels(target):
+        if not target:
+            return None
+        packet = source.fetch_resumption(target, allow_partial=True)
+        if not packet['complete']:
+            return None
+        levels = {}
+        for theme in packet['themes']:
+            for stock in theme['stocks']:
+                levels.setdefault(stock['code'], stock['boards'])
+        return levels
+
+    rise = source.fetch_rise_fall(day)
+    prior = board_levels(prev)
+    current = board_levels(day)
+    basis = score_basis(prev, prior, set(current) if current is not None else None,
+                        quotes() if prior else {}, rise['limit_up'], rise['natural_limit_up'])
+    with store.connect() as db:
+        saved = db.execute("SELECT body FROM score_basis_closes WHERE day=?", (day,)).fetchone()
+        if saved:
+            old = json.loads(saved[0])
+            if old.get('previous') == prev:
+                # A partial roster on retry cannot supersede a previously verified observation.
+                if prior is None:
+                    basis.update(y1=old.get('y1'), y2=old.get('y2'))
+                if prior is None or current is None:
+                    basis['promotion'] = old.get('promotion')
+        db.execute("""INSERT INTO score_basis_closes VALUES(?,?) ON CONFLICT(day) DO UPDATE SET
+                    body=excluded.body WHERE body!=excluded.body""", (day, packed(basis)))
 
 
 def collect_score_inputs(store, source, day):
@@ -53,7 +107,7 @@ def collect_score_inputs(store, source, day):
         prev, _ = store.neighbors(db, day)
         prior = store.get(db, "facts", prev, {}) if prev else {}
         cap = db.execute("SELECT 1 FROM capacity_closes WHERE day=?", (day,)).fetchone()
-        has_turnover = db.execute("SELECT 1 FROM turnover_closes WHERE day=?", (day,)).fetchone()
+        has_turnover = db.execute("SELECT 1 FROM turnover_closes WHERE day=? AND hs_yuan IS NOT NULL", (day,)).fetchone()
         q = store.get(db,"universe",day,{}).get("rows",{})
     if not fact:
         return []
@@ -73,21 +127,29 @@ def collect_score_inputs(store, source, day):
             raise ValueError("昨日成交前二十或今日报价未核齐")
         changes = [b[c][1] for c in names]
         item = dict(n=20, avg=mean(changes), pos=sum(v>0 for v in changes),
-                    neg=sum(v<0 for v in changes), codes=names, previous=prev)
+                    neg=sum(v<0 for v in changes), codes=names, previous=prev,
+                    today_yuan=sum(b[c][0] for c in names),amount_cohort_change=round(mean(changes),12))
         with store.connect() as db:
             db.execute("INSERT OR REPLACE INTO capacity_closes VALUES(?,?)",(day,packed(item)))
     def prior_returns():
-        names = [r for r in prior.get("stocks",[]) if q.get(r["code"],{}).get("change") is None]
-        if not names or not prior.get("complete"):
+        if not prev:
+            return
+        from .emotion_inputs import closing_pool
+        members = limit_turnover.member_lists(root,prev,prev).get(prev)
+        codes = closing_pool(prior,members)
+        listed = {r['code']:r.get('name') for r in prior.get('stocks',[])}
+        if codes is None and prior.get('complete') and prior.get('limit_up') is None:
+            codes = listed
+        missing = [c for c in codes or () if q.get(c,{}).get('change') is None]
+        if not missing:
             return
         b = today()
         with store.connect() as db:
             u = store.get(db,"universe",day,{})
             rows = u.setdefault("rows",{})
-            for r in names:
-                c = r["code"]
+            for c in missing:
                 if c in b and b[c][0]>0 and rows.get(c,{}).get("change") is None:
-                    rows.setdefault(c,dict(code=c,name=r.get("name")))["change"] = b[c][1]
+                    rows.setdefault(c,dict(code=c,name=listed.get(c)))["change"] = b[c][1]
             store.put(db,"universe",day,u)
     def market_turnover():
         if not has_turnover:
@@ -95,7 +157,7 @@ def collect_score_inputs(store, source, day):
     def amount():
         if day not in limit_turnover.totals(root):
             limit_turnover.save(root,day,*limit_turnover.collect(source,day,fact))
-    for title, run in (("容量",capacity),("昨日强势股",prior_returns),("成交额",amount),
+    for title, run in (("评分样本",lambda: collect_score_basis(store,source,day,prev,today)),("容量",capacity),("昨日强势股",prior_returns),("成交额",amount),
                        ("市场成交额",market_turnover),
                        ("非ST",lambda: non_st_limits.backfill(root,day,day)),
                        ("题材",lambda: theme_strength.backfill(root,day,day))):
@@ -106,18 +168,78 @@ def collect_score_inputs(store, source, day):
     return errors
 
 
+def publish_scores(store, db, start, amounts, limits, themes):
+    from .review_store import ReviewStore
+
+    root = store.path.parent
+    warm, end = db.execute('SELECT min(day),max(day) FROM facts').fetchone()
+    def bodies(table):
+        return {d:json.loads(b) for d,b in db.execute(f'SELECT day,body FROM {table} WHERE day BETWEEN ? AND ?',(warm,end))}
+    caps, highs, elastics = (bodies(t) for t in ('capacity_closes','top_gainers_closes','elastic_20cm_closes'))
+    markets = {day:(total,hs) for day,total,hs in db.execute('SELECT day,market_yuan,hs_yuan FROM turnover_closes')}
+    edges = dict(db.execute('SELECT following,day FROM session_edges WHERE following BETWEEN ? AND ?',(warm,end)))
+    dates = [d for d, in db.execute('SELECT day FROM sessions WHERE day BETWEEN ? AND ? ORDER BY day',(warm,end))]
+    basis_rows = bodies('score_basis_closes')
+    history, streaks = {}, {}
+    prior = {}
+    prior_day = None
+    for day in dates:
+        f = ReviewStore.get(db,'facts',day,{})
+        prev = edges.get(day)
+        before = prior if prior_day==prev else {}
+        basis = basis_rows.get(day,{})
+        prior_basis = basis if basis.get('previous')==prev else {}
+        e = elastics.get(day,{})
+        total_yuan, hs_yuan = markets.get(day, (None,None))
+        d = dict(limits.get(day,{}),up=f.get('up'),down=f.get('down'),seal_lu=f.get('limit_up'),
+                 broken=f.get('broken'),wind_members=f.get('leaders_wind'),dd=f.get('kpl_drawdown'),
+                 height=f.get('highest'),amount=amounts.get(day),cap=caps.get(day),theme=themes.get(day),
+                 y1=prior_basis.get('y1'),y2=prior_basis.get('y2'),promotion=prior_basis.get('promotion'),
+                 limit_gap=basis['limit_up']-basis['natural_limit_up'] if basis else None,
+                 gainers=highs.get(day) if highs.get(day,{}).get('previous')==prev and
+                 (not before.get('leaders_wind') or highs.get(day,{}).get('wind')==sorted(before['leaders_wind'])) else None,
+                 elastic=e,market=hs_yuan,market_yuan=total_yuan,
+                 capacity_amount=caps.get(day,{}).get('today_yuan'))
+        prev5, cursor = [], prev
+        while cursor in history and len(prev5)<5:
+            prev5.append(history[cursor])
+            cursor = edges.get(cursor)
+        items = emotion_v2.points(d,prev5)
+        previous,minimum = streaks.get(prev,([None,None],[0,0]))
+        row = emotion_v2.summarize(items,d,prev5,previous,minimum)
+        streaks[day], history[day] = (row['streaks'],row['streak_min']),d
+        if f and day >= start:
+            subs = {}
+            reasons = {}
+            for i, side in enumerate(('ice','climax'),1):
+                subs[side] = []
+                for key, rule, item in zip(emotion_v2.KEYS,emotion_v2.RULES,items):
+                    if item[i] is None:
+                        reasons[key] = item[0]
+                    else:
+                        subs[side].append(dict(key=key,name=rule[0],score=item[i],reading=item[0],rule=rule[i]))
+            score = dict(row, date=day, source='十一项收盘评分', version=emotion_v2.VERSION,
+                         max_score=emotion_v2.MAX_SCORE, ice=row['totals'][0], climax=row['totals'][1],
+                         dimensions=list(zip(emotion_v2.KEYS,[r[0] for r in emotion_v2.RULES])),
+                         subs=subs, missing_reasons=reasons)
+            store.put(db,'scores',day,score)
+        prior, prior_day = f,day
+
+
 def compute_scores(store, *, refresh=()):
     root = store.path.parent
     amounts,limits,themes = limit_turnover.totals(root),non_st_limits.archive(root),theme_strength.archive(root)
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        db.execute("""INSERT OR IGNORE INTO scores_v1 SELECT * FROM scores
+                   WHERE json_extract(body,'$.version')=?""",(VERSION,))
+        db.execute("""INSERT OR IGNORE INTO scores_21_archive SELECT * FROM scores
+                   WHERE json_extract(body,'$.version')='emotion-21-v2'""")
         # Freeze original payloads before replacing them, including published scores.
         db.execute("""INSERT OR IGNORE INTO legacy_scores SELECT * FROM scores
-                   WHERE COALESCE(json_extract(body,'$.version'),'')!=?""",(VERSION,))
-        # A deployment may import scores without the underlying facts. Such dates have
-        # no official 16-point score; the import is still available in legacy_scores.
-        db.execute("""DELETE FROM scores WHERE day NOT IN (SELECT day FROM facts)
-                   AND COALESCE(json_extract(body,'$.version'),'')!=?""",(VERSION,))
+                   WHERE COALESCE(json_extract(body,'$.version'),'') NOT IN (?,?,?)""",(VERSION,emotion_v2.VERSION,'emotion-21-v2'))
+        # Imports without underlying facts remain available in the comparison tables.
+        db.execute("DELETE FROM scores WHERE day NOT IN (SELECT day FROM facts)")
         if not db.execute("SELECT 1 FROM sync_state WHERE key='capacity_seed_v1'").fetchone():
             seed=root/"six-preview.json"
             if seed.is_file():
@@ -130,7 +252,7 @@ def compute_scores(store, *, refresh=()):
             pending.update(d for d, in db.execute(
                 "SELECT day FROM sessions WHERE day>? ORDER BY day LIMIT 5",(day,)))
         pending.update(d for d, in db.execute("""SELECT day FROM score_pending UNION
-            SELECT f.day FROM facts f LEFT JOIN scores s USING(day)
+            SELECT f.day FROM facts f LEFT JOIN scores_v1 s USING(day)
             WHERE coalesce(json_extract(s.body,'$.version'),'')!=?""",(VERSION,)))
         for day in sorted(pending):
             f = store.get(db,"facts",day,{})
@@ -161,8 +283,13 @@ def compute_scores(store, *, refresh=()):
                           for ident,rule,row in zip(KEYS,RULES,items) if row[i] is not None]
                     score["subs"][key]=subs
                     score[key]=sum(x["score"] for x in subs) if subs else None
-                store.put(db,"scores",day,score)
+                store.put(db,"scores_v1",day,score)
             db.execute("DELETE FROM score_pending WHERE day=?",(day,))
+        pending.update(d for d, in db.execute("""SELECT f.day FROM facts f LEFT JOIN scores s USING(day)
+            WHERE coalesce(json_extract(s.body,'$.version'),'')!=?""",(emotion_v2.VERSION,)))
+        if pending and db.execute('SELECT 1 FROM facts LIMIT 1').fetchone():
+            # A historical correction can change streaks and badges beyond the rolling five-day window.
+            publish_scores(store,db,min(pending),amounts,limits,themes)
 
 
 if __name__ == "__main__":

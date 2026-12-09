@@ -42,8 +42,8 @@ const cycleTimeline = (() => {
         const s = d.score || {}, value = s[key], covered = s[key + '_n'];
         const valid = Number.isFinite(value);
         const approx = valid && (s.source === 'kline' || s.source?.includes('近似'));
-        const partial = valid && !(covered >= dims);
-        const text = valid ? (approx ? '≈' : '') + num(value) : '待补';
+        const partial = valid && !(covered >= (s.dimension_count || dims));
+        const text = valid ? (approx ? '≈' : partial && s.dimension_count ? '≥' : '') + num(value) : '待补';
         const hint = (approx ? '日 K 近似回补 · ' : '') + (partial ? '分项不全 · ' : '') + '查看当日评分明细';
         return '<div class="cycle-score ' + key + (partial ? ' partial' : '') + '"><dt>' +
             '<button type="button" data-score-day="' + d.day + '" title="' + hint + '" aria-label="' +

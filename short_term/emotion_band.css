@@ -1,0 +1,152 @@
+:is(#heat,.axis-band) {
+    overflow-x: auto;
+    margin: 12px 0;
+}
+:is(#heat,.axis-band) table {
+    width: 100%;
+    min-width: calc(85px + var(--band-days, 0) * 56px);
+    table-layout: fixed;
+}
+:is(#heat,.axis-band) th, :is(#heat,.axis-band) td {
+    width: auto;
+    padding: 2px;
+    text-align: center;
+    font-size: 12px;
+}
+:is(#heat,.axis-band) th:first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 2;
+    width: 85px;
+    text-align: left;
+    background: #f8fafb;
+    color: #294756;
+}
+:is(#heat,.axis-band) thead th { white-space: nowrap; }
+:is(#heat,.axis-band) thead th[aria-current="date"] {
+    color: var(--mint,#086873);
+    box-shadow: inset 0 -2px currentColor;
+}
+:is(#heat,.axis-band) .band-tags td {
+    color: var(--soft,#516778);
+    font-weight: 400;
+    vertical-align: top;
+    white-space: normal;
+    line-height: 1.35;
+    padding: 6px 2px;
+}
+:is(#heat,.axis-band) .band-tags span {
+    display: block;
+    color: var(--text,#294756);
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+}
+:is(#heat,.axis-band) .band-tags span + span { margin-top: 4px; }
+:is(#heat,.axis-band) button:focus-visible { outline: 2px solid var(--mint,#086873); outline-offset: -2px; }
+#emotionPanel :is(#heat,.axis-band) { margin: 6px 0 12px; }
+:is(#heat,.axis-band) button {
+    width: 100%;
+    min-height: 24px;
+    padding: 3px 0;
+    border: 0;
+    border-radius: 3px;
+    background: #eef2f4;
+    color: #354954;
+    cursor: pointer;
+}
+:is(#heat,.axis-band) button[data-state="重冰"] { background: #176441; color: white; }
+:is(#heat,.axis-band) button[data-state="重潮"] { background: #9e3444; color: white; }
+:is(#heat,.axis-band) button[data-state="偏冰"] { background: #e2f2e9; color: #18593d; border: 1px dashed #538268; }
+:is(#heat,.axis-band) button[data-state="偏潮"] { background: #fce9e9; color: #872735; border: 1px dashed #aa6370; }
+:is(#heat,.axis-band) button[data-state*="缺"] { border: 1px dashed #87969c; }
+:root[data-appearance="dark"] :is(#heat,.axis-band) th:first-child { background: var(--panel); color: var(--text); }
+:root[data-appearance="dark"] :is(#heat,.axis-band) button { background: #29383b; color: #dbe3e4; }
+:root[data-appearance="dark"] :is(#heat,.axis-band) button[data-state="重冰"] { background: #216944; color: white; }
+:root[data-appearance="dark"] :is(#heat,.axis-band) button[data-state="重潮"] { background: #96394c; color: white; }
+:root[data-appearance="dark"] :is(#heat,.axis-band) button[data-state="偏冰"] { background: #183d31; color: #afe6c8; }
+:root[data-appearance="dark"] :is(#heat,.axis-band) button[data-state="偏潮"] { background: #4d2932; color: #f7c2cd; }
+#lights { margin: 8px 0; color: #294756; }
+#scorechart, #largeCurve, [data-expanded-plot] { position:relative; }
+.band-score-marker {
+    position:absolute; z-index:3; width:0; pointer-events:none;
+    border-left:1px dashed var(--mint,#527a87);
+}
+.band-score-marker span {
+    position:absolute; left:5px; top:-1.65em; white-space:nowrap;
+    padding:2px 6px; border-radius:3px; color:var(--text,#193246);
+    background:var(--panel,#fff); font:600 12px/1.4 system-ui,sans-serif;
+    box-shadow:0 0 0 1px var(--line,#b1c7cc); font-variant-numeric:tabular-nums;
+}
+.band-score-marker i {
+    position:absolute; left:-1px; transform:translate(-50%,-50%);
+    width:14px; height:14px; box-sizing:border-box; border-radius:50%;
+    border:3px solid currentColor; background:var(--panel,#fff);
+}
+.band-score-marker i:last-child { width:8px; height:8px; border-width:2px; }
+
+/* One track per visible category. The two outer widths come from the live plot. */
+:is(#heat,.axis-band).axis-band { overflow: clip; margin-block: 6px 12px; }
+:is(#heat,.axis-band).axis-band table {
+    display: block;
+    width: calc(100% - var(--end-space));
+    min-width: 0;
+}
+.axis-band tbody { display: block; }
+.axis-band thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+.axis-band tbody tr {
+    display: grid;
+    grid-template-columns: var(--label-width) repeat(var(--band-days), minmax(0, 1fr));
+    align-items: stretch;
+}
+:is(#heat,.axis-band).axis-band tbody th {
+    position: static;
+    width: auto;
+    align-content: center;
+}
+:is(#heat,.axis-band).axis-band td { min-width: 0; overflow: hidden; padding-inline: 0; }
+.axis-band button { overflow: hidden; white-space: nowrap; }
+:is(#heat,.axis-band).axis-band button { display: block; min-width: 0; }
+.axis-band:is([data-density="strip"],[data-density="narrow"]) button {
+    font-size: 0;
+    border-radius: 1px;
+}
+.axis-band[data-density="narrow"] button::after { content: attr(data-short); font-size: 11px; }
+.axis-band .band-reading { min-height: 1.5em; margin: 4px 0 0; font-size: 12px; color: var(--soft); }
+:is(#heat,.axis-band).axis-band:not([data-density="full"]) .band-tags td {
+    align-content: center;
+    padding: 3px 0;
+    font-size: 0;
+}
+.axis-band:not([data-density="full"]) .band-tags td:has(span)::after {
+    content: '';
+    display: block;
+    height: 6px;
+    margin-inline: 8%;
+    background: var(--mint,#086873);
+    border-radius: 2px;
+}
+:is(#heat,.axis-band).axis-band:not([data-density="full"]) .band-tags span { margin: 0; }
+
+:is(#heat,.axis-band) .band-hover {
+    --band-cursor: #234a88;
+    position: relative;
+}
+:root[data-appearance="dark"] :is(#heat,.axis-band) .band-hover { --band-cursor: #ffe19a; }
+:is(#heat,.axis-band) .band-hover::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    border-inline: 2px solid var(--band-cursor);
+    background: color-mix(in srgb, var(--band-cursor) 14%, transparent);
+}
+:is(#heat,.axis-band) thead .band-hover::before,
+.axis-band tbody tr:first-child .band-hover::before { border-top: 2px solid var(--band-cursor); }
+:is(#heat,.axis-band) .band-tags .band-hover::before { border-bottom: 2px solid var(--band-cursor); }

@@ -4,7 +4,7 @@ from datetime import datetime
 from .official_scores import compute_scores, yesterday
 from .point_preview import preview
 from .review_jobs import ReviewJobs
-from .review_points import VERSION
+from .emotion_v2 import VERSION
 from .review_store import ReviewStore
 from .review_sync import save_scores
 
@@ -19,8 +19,9 @@ def test_migration_and_repeat_sync(tmp_path):
     compute_scores(store)
     with store.connect() as db:
         score=store.get(db,"scores",d)
-        assert (score["version"],score["max_score"],score["ice"],score["climax"])==(VERSION,16,7,0)
-        assert len(score["items"])==10 and len(score["subs"]["ice"])==4
+        assert (score["version"],score["max_score"],score["ice"],score["climax"])==(VERSION,19,5,0)
+        assert len(score["items"])==11 and len(score["subs"]["ice"])==3
+        assert store.get(db,"scores_v1",d)["max_score"]==16
         assert store.get(db,"legacy_scores",d)["ice"]==22
         version=store.publication(db,d)
     assert preview(tmp_path)["rows"][0]["old"]==[22,3]
@@ -66,7 +67,10 @@ def test_collect_missing_yesterday_returns_with_capacity_already_stored(tmp_path
     monkeypatch.setattr(scorer.limit_turnover, "totals", lambda _: {day: 1})
     for module in (scorer.non_st_limits, scorer.theme_strength):
         monkeypatch.setattr(module, "backfill", lambda *args: None)
-    assert scorer.collect_score_inputs(store, None, day) == []
+    from types import SimpleNamespace
+    source = SimpleNamespace(fetch_rise_fall=lambda _: dict(limit_up=11, natural_limit_up=9),
+                             fetch_resumption=lambda *a, **kw: dict(complete=True, themes=[]))
+    assert scorer.collect_score_inputs(store, source, day) == []
     assert seen == [day]
     with store.connect() as db:
         assert store.get(db, "universe", day)["rows"]["000001"]["change"] == -2.0
@@ -86,5 +90,6 @@ def test_turnover_series_is_dated_and_excludes_non_stock_codes(tmp_path):
     save_market_turnover(store, days[2], quotes)
     with store.connect() as db:
         series = chart_series(db, days[1])
+        assert db.execute("SELECT hs_yuan FROM turnover_closes WHERE day=?",(days[0],)).fetchone()[0]==100
     assert [(row["day"], row["market_yuan"], row["top10_yuan"]) for row in series] == [
         (days[0], 120, 110), (days[1], None, None)]

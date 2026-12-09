@@ -604,7 +604,6 @@ def run(
         for day in days:
             if day + " 15:10" <= datetime.now(TZ).strftime("%Y-%m-%d %H:%M"):
                 errors.extend(collect_score_inputs(store, source, day))
-    compute_scores(store, refresh=days)
     # Upgrade existing archives once. Subsequent fact and quote writes refresh their own summary.
     with store.connect() as db:
         pending = db.execute("""SELECT day FROM (SELECT day FROM facts UNION SELECT day FROM universe)
@@ -612,6 +611,17 @@ def run(
         for (d,) in pending:
             store.update_cycle(db, d)
         latest = db.execute("SELECT MAX(day) FROM facts").fetchone()[0]
+    if market:
+        from .emotion_inputs import CloseHistory, collect
+        cutoff = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+        with CloseHistory(source) as history:
+            for day in days:
+                if day + " 15:10" <= cutoff:
+                    try:
+                        collect(store, history, day)
+                    except (OSError, ValueError, KeyError, TypeError, SourceError) as exc:
+                        errors.append(f"{day} 19 分收盘行情: {exc}")
+    compute_scores(store, refresh=days)
     if index_days and (days or latest):
         archive_indices(store, max(days) if days else latest, index_days)
     elif market:
@@ -623,7 +633,7 @@ def run(
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="盘后整理复盘快照及十项正式评分")
+    parser = argparse.ArgumentParser(description="盘后整理复盘快照及十一项正式评分")
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--scores", type=Path)
     parser.add_argument("--calendar", type=Path)

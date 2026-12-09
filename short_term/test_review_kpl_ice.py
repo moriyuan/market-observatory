@@ -13,7 +13,7 @@ def test_wind_ice_threshold(avg, expected):
         assert _ice_dims(None, None, rows, "")[0]["score"] == 0
 
 
-def test_only_verified_wind_affects_official_scores(tmp_path):
+def test_current_wind_only_affects_16_point_comparison(tmp_path):
     store = ReviewStore(tmp_path)
     day = "2026-12-04"
     fact = dict(date=day, complete=False, stocks=[], kpl_drawdown=49)
@@ -33,9 +33,10 @@ def test_only_verified_wind_affects_official_scores(tmp_path):
     compute_scores(store)
     with store.connect() as db:
         fallback = store.get(db, "scores", day)
-    assert fallback["ice"] == 3 and fallback["climax"] == before["climax"]
-    leader = next(x for x in fallback["subs"]["ice"] if x["key"] == "wind")
-    assert leader["reading"] == "-8.0000%" and leader["score"] == 2
+        comparison = store.get(db, "scores_v1", day)
+    assert fallback["ice"] == before["ice"] == 1 and fallback["climax"] == before["climax"]
+    assert "gainers" in fallback["missing_reasons"]
+    assert next(r for r in comparison["subs"]["ice"] if r["key"] == "wind")["score"] == 2
     for invalid in [dict(day="2026-12-03"), dict(total=4), dict(complete=False),
                     dict(rows=rows + [dict(code="000001", change=5)])]:
         with pytest.raises(ValueError):
@@ -46,8 +47,8 @@ def test_only_verified_wind_affects_official_scores(tmp_path):
     with store.connect() as db:
         score = store.get(db, "scores", day)
     dims = {r["key"]: r for r in score["subs"]["ice"]}
-    assert dims["wind"] == leader
-    assert dims["drawdown"]["reading"] == "49 只" and score["ice"] == 3
+    assert "wind" not in dims and "gainers" not in dims
+    assert dims["drawdown"]["reading"].startswith("49 只") and score["ice"] == 1
     assert score["climax"] == before["climax"]
 
 

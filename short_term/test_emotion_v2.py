@@ -193,9 +193,34 @@ def test_theme_unanimity(changes,expected):
     assert points({'theme':{'top':top}},[])[9][1:] == expected
 
 
-@pytest.mark.parametrize('sealed,ice,hot', [(57,2,0),(58,1,0),(65,0,0),(84,0,0),(88,0,1),(89,0,2)])
-def test_seal_calibration(sealed,ice,hot):
-    assert points(dict(seal_lu=sealed,broken=100-sealed),[])[2][1:]==[ice,hot]
+@pytest.mark.parametrize('sealed,broken,ice,hot', [
+    (57,43,2,0), (58,42,1,0), (65,35,0,0), (83,17,0,0),
+    (8301,1699,0,1), (87,13,0,1), (8701,1299,0,2),
+    (59,0,0,0), (60,12,0,1), (60,0,0,2),
+    (5,1,None,0), (59,None,None,0), (60,None,None,None), (None,5,None,None),
+])
+def test_seal_calibration(sealed,broken,ice,hot):
+    assert points(dict(seal_lu=sealed,broken=broken),[])[2][1:]==[ice,hot]
+
+
+def test_existing_19_point_scores_refresh_after_seal_revision(tmp_path):
+    from .official_scores import compute_scores
+    from .review_store import ReviewStore
+
+    store = ReviewStore(tmp_path)
+    day = '2026-12-04'
+    with store.connect() as db:
+        store.put(db,'facts',day,dict(limit_up=59,broken=0))
+    compute_scores(store)
+    with store.connect() as db:
+        old = store.get(db,'scores',day)
+        old.pop('rules_revision')
+        old['climax'] = 2
+        store.put(db,'scores',day,old)
+    compute_scores(store)
+    with store.connect() as db:
+        updated = store.get(db,'scores',day)
+        assert updated['climax'] == 0 and updated['items'][2][2] == 0
 
 
 def test_turnover_uses_mean_of_daily_ratios_and_strict_boundaries():

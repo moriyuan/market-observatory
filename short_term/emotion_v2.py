@@ -6,12 +6,14 @@ from . import review_points as v1
 from .micro_close import verified_micro
 
 VERSION = 'emotion-19-v2'
+RULES_REVISION = 2
 MAX_SCORE = 19
 KEYS = (*v1.KEYS[:3], 'gainers', *v1.KEYS[4:], 'elastic')
 WEIGHTS = (2,2,2,2,1,1,1,2,2,2,2)
 RULES = list(v1.RULES)
 RULES[1] = (RULES[1][0], RULES[1][1]+'；非 ST 涨停 <30 且全市场下跌 >3800 也得 1 分',RULES[1][2])
-RULES[2] = ('封板率（至少 10 只）','<65% 得 1 分，<58% 得 2 分','>84% 得 1 分，>88% 得 2 分')
+RULES[2] = ('封板率','涨停与炸板合计至少 10 只，<65% 得 1 分，<58% 得 2 分',
+            '当日涨停 ≥60 只时，83.01% 至 87% 得 1 分，>87% 得 2 分，其余得 0 分')
 RULES[3] = ('高位人气与抱团标杆（昨日三份名单并集）','中位数 ≤−3.5% 或大跌占比 ≥40% 得 1；≤−5% 或占比 ≥55% 得 2',
             '中位数 ≥2.5% 或大涨占比 ≥35% 得 1；≥4% 或占比 ≥45% 得 2。大涨、大跌以 5% 计')
 RULES[5] = ('涨停成交额占比','<1.5%，或 <2% 且低于前五日平均占比的 40%','>5.2%，或 >3% 且达到前五日平均占比的 2.5 倍')
@@ -95,7 +97,11 @@ def points(d, history):
     sealed, broken = d.get('seal_lu'), d.get('broken')
     if sealed is not None and broken is not None and sealed+broken>=10:
         rate = Fraction(100*sealed, sealed+broken)
-        rows[2] = [fmt(float(rate)), tier(rate<58,rate<65), tier(rate>88,rate>84)]
+        rows[2] = [fmt(float(rate)), tier(rate<58,rate<65), tier(rate>87,rate>=Fraction('83.01'))]
+    if sealed is not None:
+        rows[2][0] += f' · 当日涨停 {sealed} 只'
+        if sealed < 60:
+            rows[2][2] = 0
     rows[5] = turnover_share_points(d, history)
     zero = compare(d.get('dd'),lambda n:n==0)
     hot = both(zero,compare(d.get('seal_lu'),lambda n:n>=60))

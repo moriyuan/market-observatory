@@ -219,6 +219,7 @@ def publish_scores(store, db, start, amounts, limits, themes):
                     else:
                         subs[side].append(dict(key=key,name=rule[0],score=item[i],reading=item[0],rule=rule[i]))
             score = dict(row, date=day, source='十一项收盘评分', version=emotion_v2.VERSION,
+                         rules_revision=emotion_v2.RULES_REVISION,
                          max_score=emotion_v2.MAX_SCORE, ice=row['totals'][0], climax=row['totals'][1],
                          dimensions=list(zip(emotion_v2.KEYS,[r[0] for r in emotion_v2.RULES])),
                          subs=subs, missing_reasons=reasons)
@@ -286,7 +287,9 @@ def compute_scores(store, *, refresh=()):
                 store.put(db,"scores_v1",day,score)
             db.execute("DELETE FROM score_pending WHERE day=?",(day,))
         pending.update(d for d, in db.execute("""SELECT f.day FROM facts f LEFT JOIN scores s USING(day)
-            WHERE coalesce(json_extract(s.body,'$.version'),'')!=?""",(emotion_v2.VERSION,)))
+            WHERE coalesce(json_extract(s.body,'$.version'),'')!=?
+               OR json_extract(s.body,'$.rules_revision') IS NOT ?""",
+            (emotion_v2.VERSION, emotion_v2.RULES_REVISION)))
         if pending and db.execute('SELECT 1 FROM facts LIMIT 1').fetchone():
             # A historical correction can change streaks and badges beyond the rolling five-day window.
             publish_scores(store,db,min(pending),amounts,limits,themes)
